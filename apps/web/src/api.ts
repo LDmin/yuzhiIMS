@@ -1,0 +1,211 @@
+export interface SessionUser {
+  id: string;
+  username: string;
+  role: "admin" | "viewer" | "super_admin";
+  displayName: string;
+  canQuery: boolean;
+  canInbound: boolean;
+  canOutbound: boolean;
+}
+
+const TOKEN = "yuzhi_web_token";
+const USER = "yuzhi_web_user";
+const AI_CHATS = "yuzhi_web_ai_chats";
+
+export interface CachedChat<T> {
+  id: string;
+  serverId?: string;
+  title: string;
+  updatedAt: number;
+  bubbles: T[];
+}
+
+/**
+ * 读取前台登录令牌。
+ */
+export function getToken() {
+  return localStorage.getItem(TOKEN);
+}
+
+/**
+ * 读取前台当前登录用户。
+ * @returns 已保存的用户；没有会话时为 null
+ */
+export function currentUser(): SessionUser | null {
+  const raw = localStorage.getItem(USER);
+  return raw ? (JSON.parse(raw) as SessionUser) : null;
+}
+
+/**
+ * 保存前台登录令牌和用户。
+ * @param token 访问令牌
+ * @param user 登录用户
+ */
+export function setSession(token: string, user: SessionUser) {
+  localStorage.setItem(TOKEN, token);
+  localStorage.setItem(USER, JSON.stringify(user));
+}
+
+/**
+ * 读取暂存在浏览器里的前台对话。格式不对时当作没有记录。
+ */
+export function loadAiChats<T>(): CachedChat<T>[] {
+  const raw = localStorage.getItem(AI_CHATS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const row = item as CachedChat<T>;
+      if (typeof row.id !== "string" || !Array.isArray(row.bubbles)) return [];
+      return [
+        {
+          id: row.id,
+          serverId: typeof row.serverId === "string" ? row.serverId : undefined,
+          title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 40) : "新对话",
+          updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : 0,
+          bubbles: row.bubbles,
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 把前台对话写进浏览器。空间不够时只保留最近几段。
+ * @param chats 当前会话列表
+ */
+export function saveAiChats<T>(chats: CachedChat<T>[]) {
+  if (!localStorage.getItem(TOKEN)) return;
+  try {
+    localStorage.setItem(AI_CHATS, JSON.stringify(chats.slice(0, 20)));
+  } catch {
+    try {
+      localStorage.setItem(AI_CHATS, JSON.stringify(chats.slice(0, 5)));
+    } catch {
+      localStorage.removeItem(AI_CHATS);
+    }
+  }
+}
+
+/**
+ * 清除前台登录会话，并清掉暂存的 AI 对话。
+ */
+export function clearSession() {
+  localStorage.removeItem(TOKEN);
+  localStorage.removeItem(USER);
+  localStorage.removeItem(AI_CHATS);
+}
+
+/**
+ * 请求查询接口。自动带上令牌；401 时清会话并回到登录页。
+ * @param path 以 /api 开头的路径
+ * @param options fetch 选项，body 会按 JSON 发送
+ * @returns 响应 JSON
+ */
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body) headers.set("Content-Type", "application/json");
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { ...options, headers });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && !path.endsWith("/auth/login")) {
+    clearSession();
+    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+  }
+  if (!response.ok) {
+    const message = (data as { message?: string | string[] }).message;
+    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+  }
+  return data as T;
+}
+
+/**
+ * 把数量格式化成中文数字，空值显示为破折号。
+ * @param value 数量
+ * @param digits 最多保留的小数位，默认 2
+ * @returns 展示用文本
+ */
+export type ChatStreamEvent =
+  | { type: "conversation"; conversationId: string }
+  | { type: "delta"; text: string }
+  | { type: "tool"; id: string; name: string; status: string; result?: { docNo?: string; error?: string; fileId?: string; filename?: string; lineCount?: number } }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+/**
+ * 读取一条 SSE 响应，并把每个 data 事件交给回调。
+ * HTTP 错误仍按 JSON 处理；401 会清掉前台会话。
+ * @param path 以 /api 开头的路径
+ * @param body 请求 JSON
+ * @param signal 取消请求
+ * @param onEvent 每收到一个事件调用一次
+ */
+export async function postEventStream(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+  onEvent: (event: ChatStreamEvent) => void,
+) {
+  const headers = new Headers({ "Content-Type": "application/json", Accept: "text/event-stream" });
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(body), signal });
+  if (response.status === 401) {
+    clearSession();
+    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+  }
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => ({}));
+    const message = (data as { message?: string | string[] }).message;
+    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+    for (const chunk of chunks) {
+      const data = chunk
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (!data) continue;
+      onEvent(JSON.parse(data) as ChatStreamEvent);
+    }
+  }
+}
+
+/**
+ * 带登录令牌下载生成的文件。
+ * @param path 以 /api 开头的路径
+ * @param filename 保存时使用的文件名
+ */
+export async function downloadFile(path: string, filename: string) {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { headers });
+  if (!response.ok) throw new Error("下载失败");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function qty(value: number | null | undefined, digits = 2) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("zh-CN", { maximumFractionDigits: digits });
+}

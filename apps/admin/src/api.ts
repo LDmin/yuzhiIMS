@@ -1,0 +1,242 @@
+import { isAdminRole, type AppRole } from "@yuzhi/shared";
+
+export interface SessionUser {
+  id: string;
+  username: string;
+  role: AppRole;
+  displayName: string;
+  canQuery: boolean;
+  canInbound: boolean;
+  canOutbound: boolean;
+}
+
+/**
+ * 判断当前用户能否进入后台。管理员始终可以；有入库或出库权限的成员也可以。
+ * @param user 当前登录用户
+ * @returns 可以进入后台时为 true
+ */
+export function canEnterAdmin(user: Pick<SessionUser, "role" | "canInbound" | "canOutbound"> | null | undefined) {
+  if (!user) return false;
+  return isAdminRole(user.role) || user.canInbound || user.canOutbound;
+}
+
+/**
+ * 没有查询权限时，后台首页改为出入库。
+ * @param user 当前登录用户
+ * @returns 登录后要进入的路径
+ */
+export function adminHome(user: Pick<SessionUser, "canQuery"> | null | undefined) {
+  return user?.canQuery ? "/" : "/documents";
+}
+
+const TOKEN = "yuzhi_admin_token";
+const USER = "yuzhi_admin_user";
+const AI_CHATS = "yuzhi_admin_ai_chats";
+
+export interface CachedChat<T> {
+  id: string;
+  serverId?: string;
+  title: string;
+  updatedAt: number;
+  bubbles: T[];
+}
+
+/**
+ * 读取后台登录令牌。
+ */
+export function getToken() {
+  return localStorage.getItem(TOKEN);
+}
+
+/**
+ * 读取后台当前登录用户。
+ * @returns 已保存的用户；没有会话时为 null
+ */
+export function currentUser(): SessionUser | null {
+  const raw = localStorage.getItem(USER);
+  return raw ? (JSON.parse(raw) as SessionUser) : null;
+}
+
+/**
+ * 保存后台登录令牌和用户。
+ * @param token 访问令牌
+ * @param user 登录用户
+ */
+export function setSession(token: string, user: SessionUser) {
+  localStorage.setItem(TOKEN, token);
+  localStorage.setItem(USER, JSON.stringify(user));
+}
+
+/**
+ * 读取暂存在浏览器里的后台对话。格式不对时当作没有记录。
+ */
+export function loadAiChats<T>(): CachedChat<T>[] {
+  const raw = localStorage.getItem(AI_CHATS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const row = item as CachedChat<T>;
+      if (typeof row.id !== "string" || !Array.isArray(row.bubbles)) return [];
+      return [
+        {
+          id: row.id,
+          serverId: typeof row.serverId === "string" ? row.serverId : undefined,
+          title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 40) : "新对话",
+          updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : 0,
+          bubbles: row.bubbles,
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 把后台对话写进浏览器。空间不够时只保留最近几段。
+ * @param chats 当前会话列表
+ */
+export function saveAiChats<T>(chats: CachedChat<T>[]) {
+  if (!localStorage.getItem(TOKEN)) return;
+  const payload = JSON.stringify(chats.slice(0, 20));
+  try {
+    localStorage.setItem(AI_CHATS, payload);
+  } catch {
+    try {
+      localStorage.setItem(AI_CHATS, JSON.stringify(chats.slice(0, 5)));
+    } catch {
+      localStorage.removeItem(AI_CHATS);
+    }
+  }
+}
+
+/**
+ * 清除后台登录会话，并清掉暂存的 AI 对话。
+ */
+export function clearSession() {
+  localStorage.removeItem(TOKEN);
+  localStorage.removeItem(USER);
+  localStorage.removeItem(AI_CHATS);
+}
+
+/**
+ * 请求后台接口。自动带上令牌；401 时清会话并回到登录页。
+ * @param path 以 /api 开头的路径
+ * @param options fetch 选项，body 会按 JSON 发送
+ * @returns 响应 JSON
+ */
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body) headers.set("Content-Type", "application/json");
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { ...options, headers });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && !path.endsWith("/auth/login")) {
+    clearSession();
+    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+  }
+  if (!response.ok) {
+    const message = (data as { message?: string | string[] }).message;
+    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+  }
+  return data as T;
+}
+
+/**
+ * 把数量格式化成中文数字，空值显示为破折号。
+ * @param value 数量
+ * @param digits 最多保留的小数位，默认 2
+ * @returns 展示用文本
+ */
+export type ChatStreamEvent =
+  | { type: "conversation"; conversationId: string }
+  | { type: "delta"; text: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      status: "running" | "ok" | "error";
+      result?: { docNo?: string; error?: string; sku?: string; fileId?: string; filename?: string; lineCount?: number };
+    }
+  | {
+      type: "done";
+      usage?: { promptTokens: number; completionTokens: number; costUsd: number | null };
+    }
+  | { type: "error"; message: string };
+
+/**
+ * 读取一条 SSE 响应，并把每个 data 事件交给回调。
+ * HTTP 错误仍按 JSON 处理；401 会清掉后台会话。
+ * @param path 以 /api 开头的路径
+ * @param body 请求 JSON
+ * @param signal 取消请求
+ * @param onEvent 每收到一个事件调用一次
+ */
+export async function postEventStream(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+  onEvent: (event: ChatStreamEvent) => void,
+) {
+  const headers = new Headers({ "Content-Type": "application/json", Accept: "text/event-stream" });
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(body), signal });
+  if (response.status === 401) {
+    clearSession();
+    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+  }
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => ({}));
+    const message = (data as { message?: string | string[] }).message;
+    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+    for (const chunk of chunks) {
+      const data = chunk
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (!data) continue;
+      onEvent(JSON.parse(data) as ChatStreamEvent);
+    }
+  }
+}
+
+/**
+ * 带登录令牌下载生成的文件。
+ * @param path 以 /api 开头的路径
+ * @param filename 保存时使用的文件名
+ */
+export async function downloadFile(path: string, filename: string) {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { headers });
+  if (!response.ok) throw new Error("下载失败");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function qty(value: number | null | undefined, digits = 2) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("zh-CN", { maximumFractionDigits: digits });
+}

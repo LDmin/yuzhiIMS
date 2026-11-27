@@ -1,0 +1,74 @@
+export const FORECAST_METHODS = [
+  "last_period",
+  "moving_average",
+  "weighted_moving_average",
+  "exponential_smoothing",
+  "regression",
+  "eight_step",
+] as const;
+
+export type ForecastMethod = (typeof FORECAST_METHODS)[number];
+
+export const FORECAST_METHOD_LABEL: Record<ForecastMethod, string> = {
+  last_period: "上期法",
+  moving_average: "移动平均",
+  weighted_moving_average: "加权移动平均",
+  exponential_smoothing: "指数平滑",
+  regression: "回归分析",
+  eight_step: "八步法",
+};
+
+export const ADMIN_TOOL_NAMES = [
+  "search_items",
+  "get_stock",
+  "create_inbound",
+  "create_outbound",
+  "post_stock_batch",
+  "adjust_stock",
+  "create_download",
+  "list_transactions",
+  "get_reorder_suggestions",
+  "explain_planning",
+] as const;
+
+export const PORTAL_TOOL_NAMES = [
+  "search_items",
+  "get_stock",
+  "explain_planning",
+  "create_download",
+] as const;
+
+export type AiChannel = "admin" | "portal";
+export type AppRole = "admin" | "viewer" | "super_admin";
+
+/**
+ * 判断角色能否进入后台并执行出入库。超级管理员包含管理员权限。
+ * @param role 当前用户角色
+ * @returns 管理员或超级管理员时为 true
+ */
+export function isAdminRole(role: AppRole): boolean {
+  return role === "admin" || role === "super_admin";
+}
+
+/**
+ * 按入口和角色返回允许调用的 AI 工具名。
+ * 只有后台入口且角色为管理员或超级管理员时才能出入库；其余情况只返回查询工具。
+ * @param channel 对话入口，admin 为后台，portal 为前台
+ * @param role 当前用户角色
+ * @returns 允许的工具名列表
+ */
+export function toolsFor(channel: AiChannel, role: AppRole): readonly string[] {
+  if (channel === "admin" && isAdminRole(role)) return ADMIN_TOOL_NAMES;
+  return PORTAL_TOOL_NAMES;
+}
+
+/**
+ * 判断当前入口和角色能否调用指定工具。
+ * @param channel 对话入口
+ * @param role 当前用户角色
+ * @param name 工具名
+ * @returns 允许调用时为 true
+ */
+export function isToolAllowed(channel: AiChannel, role: AppRole, name: string): boolean {
+  return toolsFor(channel, role).includes(name);
+}

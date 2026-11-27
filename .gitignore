@@ -1,0 +1,11 @@
+node_modules
+dist
+.turbo
+.DS_Store
+*.tsbuildinfo
+.env
+apps/api/src/generated
+apps/api/uploads
+apps/api/generated
+apps/admin/dist
+apps/web/dist

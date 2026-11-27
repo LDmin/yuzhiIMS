@@ -1,0 +1,436 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum UserRole {
+  admin
+  viewer
+  super_admin
+}
+
+enum MetadataTarget {
+  item
+  warehouse
+  supplier
+}
+
+enum MetadataFieldType {
+  text
+  number
+  date
+  boolean
+  select
+}
+
+enum AbcClass {
+  A
+  B
+  C
+}
+
+enum ItemStatus {
+  active
+  discontinued
+}
+
+enum ForecastMethod {
+  last_period
+  moving_average
+  weighted_moving_average
+  exponential_smoothing
+  regression
+  eight_step
+}
+
+enum ForecastInterval {
+  week
+  month
+}
+
+enum GroupType {
+  seasonal
+  trend
+  forecast_config
+}
+
+enum StockDocType {
+  inbound
+  outbound
+  adjust
+}
+
+enum StockDocSource {
+  manual
+  ai
+}
+
+enum AiChannel {
+  admin
+  portal
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique @db.VarChar(64)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  displayName  String   @map("display_name") @db.VarChar(64)
+  role         UserRole
+  enabled      Boolean  @default(true)
+  canQuery     Boolean  @default(true) @map("can_query")
+  canInbound   Boolean  @default(false) @map("can_inbound")
+  canOutbound  Boolean  @default(false) @map("can_outbound")
+  createdAt    DateTime @default(now()) @map("created_at")
+  documents     StockDocument[]
+  conversations AiConversation[]
+  aiFiles       AiFile[]
+
+  @@map("users")
+}
+
+model MetadataField {
+  id          String            @id @default(cuid())
+  target      MetadataTarget
+  code        String            @db.VarChar(64)
+  label       String            @db.VarChar(64)
+  fieldType   MetadataFieldType @map("field_type")
+  required    Boolean           @default(false)
+  options     Json?
+  sortOrder   Int               @default(0) @map("sort_order")
+  enabled     Boolean           @default(true)
+  description String?           @db.VarChar(255)
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+  values      MetadataValue[]
+
+  @@unique([target, code])
+  @@map("metadata_fields")
+}
+
+model MetadataValue {
+  id      String        @id @default(cuid())
+  fieldId String        @map("field_id")
+  itemId  String        @map("item_id")
+  value   String        @db.Text
+  field   MetadataField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  item    Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([fieldId, itemId])
+  @@map("metadata_values")
+}
+
+model Warehouse {
+  id        String             @id @default(cuid())
+  code      String             @unique @db.VarChar(32)
+  name      String             @db.VarChar(128)
+  balances  InventoryBalance[]
+  documents StockDocument[]
+
+  @@map("warehouses")
+}
+
+model Supplier {
+  id    String         @id @default(cuid())
+  code  String         @unique @db.VarChar(32)
+  name  String         @db.VarChar(128)
+  items ItemSupplier[]
+
+  @@map("suppliers")
+}
+
+model ItemGroup {
+  id       String            @id @default(cuid())
+  code     String            @unique @db.VarChar(32)
+  name     String            @db.VarChar(128)
+  type     GroupType
+  members  ItemGroupMember[]
+  seasonal SeasonalIndex[]
+
+  @@map("item_groups")
+}
+
+model Item {
+  id         String                 @id @default(cuid())
+  sku        String                 @unique @db.VarChar(64)
+  name       String                 @db.VarChar(128)
+  abcClass   AbcClass               @map("abc_class")
+  unitCost   Decimal                @map("unit_cost") @db.Decimal(18, 4)
+  uom        String                 @default("件") @db.VarChar(16)
+  status     ItemStatus             @default(active)
+  createdAt  DateTime               @default(now()) @map("created_at")
+  suppliers  ItemSupplier[]
+  groups     ItemGroupMember[]
+  policy     PlanningPolicy?
+  demands    DemandPeriod[]
+  events     EventIndex[]
+  balances   InventoryBalance[]
+  lines      StockDocumentLine[]
+  txns       InventoryTransaction[]
+  runs       ForecastRun[]
+  snapshots  PlanningSnapshot[]
+  metadata   MetadataValue[]
+  images     ItemImage[]
+
+  @@map("items")
+}
+
+model ItemImage {
+  id        String @id @default(cuid())
+  itemId    String @map("item_id")
+  url       String @db.VarChar(255)
+  sortOrder Int    @default(0) @map("sort_order")
+  item      Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId])
+  @@map("item_images")
+}
+
+model ItemSupplier {
+  id           String   @id @default(cuid())
+  itemId       String   @map("item_id")
+  supplierId   String   @map("supplier_id")
+  leadTimeDays Int      @map("lead_time_days")
+  moq          Decimal  @db.Decimal(18, 4)
+  isPrimary    Boolean  @default(false) @map("is_primary")
+  item         Item     @relation(fields: [itemId], references: [id])
+  supplier     Supplier @relation(fields: [supplierId], references: [id])
+
+  @@unique([itemId, supplierId])
+  @@map("item_suppliers")
+}
+
+model ItemGroupMember {
+  itemId  String    @map("item_id")
+  groupId String    @map("group_id")
+  item    Item      @relation(fields: [itemId], references: [id])
+  group   ItemGroup @relation(fields: [groupId], references: [id])
+
+  @@id([itemId, groupId])
+  @@map("item_group_members")
+}
+
+model PlanningPolicy {
+  id                   String           @id @default(cuid())
+  itemId               String           @unique @map("item_id")
+  serviceLevel         Decimal          @map("service_level") @db.Decimal(8, 4)
+  orderCycleDays       Int              @map("order_cycle_days")
+  leadTimeDays         Int              @map("lead_time_days")
+  forecastInterval     ForecastInterval @map("forecast_interval")
+  forecastMethod       ForecastMethod   @map("forecast_method")
+  alpha                Decimal          @db.Decimal(8, 4)
+  beta                 Decimal          @db.Decimal(8, 4)
+  movingWindow         Int              @default(3) @map("moving_window")
+  orderCost            Decimal          @map("order_cost") @db.Decimal(18, 4)
+  carryingCostRate     Decimal          @map("carrying_cost_rate") @db.Decimal(8, 4)
+  annualDemandOverride Decimal?         @map("annual_demand_override") @db.Decimal(18, 4)
+  item                 Item             @relation(fields: [itemId], references: [id])
+
+  @@map("planning_policies")
+}
+
+model SeasonalIndex {
+  id         String    @id @default(cuid())
+  groupId    String    @map("group_id")
+  seasonKey  Int       @map("season_key")
+  indexValue Decimal   @map("index_value") @db.Decimal(18, 6)
+  group      ItemGroup @relation(fields: [groupId], references: [id])
+
+  @@unique([groupId, seasonKey])
+  @@map("seasonal_indices")
+}
+
+model EventIndex {
+  id          String   @id @default(cuid())
+  itemId      String   @map("item_id")
+  periodStart DateTime @map("period_start") @db.Date
+  name        String   @db.VarChar(128)
+  indexValue  Decimal  @map("index_value") @db.Decimal(18, 6)
+  item        Item     @relation(fields: [itemId], references: [id])
+
+  @@unique([itemId, periodStart])
+  @@map("event_indices")
+}
+
+model DemandPeriod {
+  id           String   @id @default(cuid())
+  itemId       String   @map("item_id")
+  periodStart  DateTime @map("period_start") @db.Date
+  actualDemand Decimal  @map("actual_demand") @db.Decimal(18, 4)
+  salesQty     Decimal  @map("sales_qty") @db.Decimal(18, 4)
+  stockoutFlag Boolean  @default(false) @map("stockout_flag")
+  oneTimeFlag  Boolean  @default(false) @map("one_time_flag")
+  returnQty    Decimal  @default(0) @map("return_qty") @db.Decimal(18, 4)
+  covariate    Decimal? @db.Decimal(18, 4)
+  item         Item     @relation(fields: [itemId], references: [id])
+
+  @@unique([itemId, periodStart])
+  @@map("demand_periods")
+}
+
+model ForecastRun {
+  id        String             @id @default(cuid())
+  itemId    String             @map("item_id")
+  method    ForecastMethod
+  createdAt DateTime           @default(now()) @map("created_at")
+  item      Item               @relation(fields: [itemId], references: [id])
+  points    ForecastPoint[]
+  snapshot  PlanningSnapshot?
+
+  @@map("forecast_runs")
+}
+
+model ForecastPoint {
+  id          String      @id @default(cuid())
+  runId       String      @map("run_id")
+  periodStart DateTime    @map("period_start") @db.Date
+  isFuture    Boolean     @default(false) @map("is_future")
+  actualD     Decimal?    @map("actual_d") @db.Decimal(18, 4)
+  n           Decimal?    @db.Decimal(18, 4)
+  b           Decimal?    @db.Decimal(18, 4)
+  g           Decimal?    @db.Decimal(18, 4)
+  t           Decimal?    @db.Decimal(18, 4)
+  a           Decimal?    @db.Decimal(18, 4)
+  s           Decimal     @db.Decimal(18, 6)
+  e           Decimal     @db.Decimal(18, 6)
+  f           Decimal?    @db.Decimal(18, 4)
+  errorPct    Decimal?    @map("error_pct") @db.Decimal(18, 6)
+  run         ForecastRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, periodStart])
+  @@map("forecast_points")
+}
+
+model PlanningSnapshot {
+  id             String      @id @default(cuid())
+  itemId         String      @map("item_id")
+  runId          String      @unique @map("run_id")
+  sigma          Decimal     @db.Decimal(18, 6)
+  serviceLevel   Decimal     @map("service_level") @db.Decimal(8, 4)
+  asl            Decimal     @db.Decimal(8, 4)
+  z              Decimal     @db.Decimal(18, 6)
+  safetyStock    Decimal     @map("safety_stock") @db.Decimal(18, 4)
+  leadTimeDemand Decimal     @map("lead_time_demand") @db.Decimal(18, 4)
+  reorderPoint   Decimal     @map("reorder_point") @db.Decimal(18, 4)
+  annualDemand   Decimal     @map("annual_demand") @db.Decimal(18, 4)
+  orderCost      Decimal     @map("order_cost") @db.Decimal(18, 4)
+  carryingCost   Decimal     @map("carrying_cost") @db.Decimal(18, 4)
+  eoq            Decimal     @db.Decimal(18, 4)
+  createdAt      DateTime    @default(now()) @map("created_at")
+  item           Item        @relation(fields: [itemId], references: [id])
+  run            ForecastRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([itemId, createdAt])
+  @@map("planning_snapshots")
+}
+
+model InventoryBalance {
+  id          String    @id @default(cuid())
+  warehouseId String    @map("warehouse_id")
+  itemId      String    @map("item_id")
+  onHand      Decimal   @default(0) @map("on_hand") @db.Decimal(18, 4)
+  allocated   Decimal   @default(0) @db.Decimal(18, 4)
+  inTransit   Decimal   @default(0) @map("in_transit") @db.Decimal(18, 4)
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  item        Item      @relation(fields: [itemId], references: [id])
+
+  @@unique([warehouseId, itemId])
+  @@map("inventory_balances")
+}
+
+model StockDocument {
+  id             String                   @id @default(cuid())
+  docNo          String                   @unique @map("doc_no") @db.VarChar(40)
+  type           StockDocType
+  source         StockDocSource
+  warehouseId    String                   @map("warehouse_id")
+  note           String?                  @db.VarChar(500)
+  createdById    String?                  @map("created_by_id")
+  conversationId String?                  @map("conversation_id") @db.VarChar(64)
+  createdAt      DateTime                 @default(now()) @map("created_at")
+  warehouse      Warehouse                @relation(fields: [warehouseId], references: [id])
+  createdBy      User?                    @relation(fields: [createdById], references: [id])
+  lines          StockDocumentLine[]
+  transactions   InventoryTransaction[]
+
+  @@map("stock_documents")
+}
+
+model StockDocumentLine {
+  id         String        @id @default(cuid())
+  documentId String        @map("document_id")
+  itemId     String        @map("item_id")
+  qty        Decimal       @db.Decimal(18, 4)
+  document   StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  item       Item          @relation(fields: [itemId], references: [id])
+
+  @@map("stock_document_lines")
+}
+
+model InventoryTransaction {
+  id          String        @id @default(cuid())
+  documentId  String        @map("document_id")
+  itemId      String        @map("item_id")
+  warehouseId String        @map("warehouse_id")
+  qtyDelta    Decimal       @map("qty_delta") @db.Decimal(18, 4)
+  onHandAfter Decimal       @map("on_hand_after") @db.Decimal(18, 4)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  document    StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  item        Item          @relation(fields: [itemId], references: [id])
+
+  @@index([itemId, createdAt])
+  @@map("inventory_transactions")
+}
+
+model AiConversation {
+  id        String      @id @default(cuid())
+  channel   AiChannel
+  userId    String      @map("user_id")
+  title     String      @db.VarChar(200)
+  createdAt DateTime    @default(now()) @map("created_at")
+  user      User        @relation(fields: [userId], references: [id])
+  messages  AiMessage[]
+  toolCalls AiToolCall[]
+
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String         @id @default(cuid())
+  conversationId String         @map("conversation_id")
+  role           String         @db.VarChar(16)
+  content        String         @db.Text
+  createdAt      DateTime       @default(now()) @map("created_at")
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@map("ai_messages")
+}
+
+model AiFile {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  filename   String   @db.VarChar(120)
+  mime       String   @db.VarChar(120)
+  storedName String   @map("stored_name") @db.VarChar(80)
+  createdAt  DateTime @default(now()) @map("created_at")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("ai_files")
+}
+
+model AiToolCall {
+  id             String         @id @default(cuid())
+  conversationId String         @map("conversation_id")
+  name           String         @db.VarChar(64)
+  arguments      Json
+  result         Json
+  status         String         @db.VarChar(16)
+  createdAt      DateTime       @default(now()) @map("created_at")
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@map("ai_tool_calls")
+}

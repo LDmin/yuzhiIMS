@@ -1,0 +1,86 @@
+import { App, Card, Empty, Input, Typography } from "antd";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, qty } from "../api";
+
+interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  unitCost: number;
+  images: Array<{ id: string; url: string }>;
+  groups: Array<{ name: string; type: string }>;
+}
+
+/**
+ * 按名称或 SKU 搜索商品，并用封面图展示。
+ */
+export function ProductsPage() {
+  const navigate = useNavigate();
+  const { message } = App.useApp();
+  const [rows, setRows] = useState<Product[]>([]);
+  const [keyword, setKeyword] = useState("");
+
+  /**
+   * 按关键字拉取商品。为空时列出全部。
+   * @param q SKU 或名称
+   */
+  async function load(q = "") {
+    try {
+      setKeyword(q);
+      setRows(await api<Product[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "查询失败");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <>
+      <Input.Search
+        size="large"
+        placeholder="搜索衣服、裤子、帽子或围巾，例如 TEE-Black"
+        allowClear
+        onSearch={(value) => void load(value)}
+        style={{ marginBottom: 20 }}
+      />
+      {rows.length === 0 ? (
+        <Empty description={keyword ? `没有找到「${keyword}」` : "还没有商品"} />
+      ) : (
+        <div className="product-grid">
+          {rows.map((item) => {
+            const cover = item.images[0];
+            const category = item.groups.find((group) => group.type === "seasonal")?.name;
+            return (
+              <Card
+                key={item.id}
+                hoverable
+                cover={
+                  cover ? (
+                    <img className="product-cover" src={cover.url} alt={item.name} />
+                  ) : (
+                    <div className="product-cover product-cover-empty">{item.name}</div>
+                  )
+                }
+                onClick={() => navigate(`/products/${item.id}`)}
+              >
+                <Card.Meta
+                  title={item.name}
+                  description={
+                    <>
+                      <Typography.Text type="secondary">{[item.sku, category].filter(Boolean).join(" · ")}</Typography.Text>
+                      <div className="product-price">¥{qty(item.unitCost)}</div>
+                    </>
+                  }
+                />
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}

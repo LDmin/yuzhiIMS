@@ -1,0 +1,49 @@
+{
+  "name": "@yuzhi/api",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "predev": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build && prisma generate",
+    "dev": "nest start --watch",
+    "build": "nest build",
+    "start": "node dist/main.js",
+    "db:setup": "prisma generate && prisma migrate deploy && prisma db seed"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "latest",
+    "@nestjs/config": "latest",
+    "@nestjs/core": "latest",
+    "@nestjs/jwt": "latest",
+    "@nestjs/passport": "latest",
+    "@nestjs/platform-express": "latest",
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@yuzhi/planning": "workspace:*",
+    "@yuzhi/shared": "workspace:*",
+    "bcryptjs": "latest",
+    "class-transformer": "latest",
+    "class-validator": "latest",
+    "openai": "latest",
+    "passport": "latest",
+    "passport-jwt": "latest",
+    "pptxgenjs": "^4.0.1",
+    "puppeteer-core": "^25.19.0",
+    "reflect-metadata": "latest",
+    "rxjs": "latest",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "latest",
+    "@nestjs/schematics": "latest",
+    "@types/bcryptjs": "latest",
+    "@types/express": "latest",
+    "@types/node": "latest",
+    "@types/passport-jwt": "latest",
+    "prisma": "7.10.1",
+    "tsx": "latest",
+    "typescript": "^6.0.0"
+  }
+}
