@@ -93,6 +93,7 @@ export function UsersPage() {
         ]}
       />
       <Modal
+        width="min(520px, calc(100vw - 32px))"
         title="添加成员"
         open={open}
         okText="保存"
@@ -129,7 +130,7 @@ export function UsersPage() {
           <Form.Item label="密码" name="password" rules={[{ required: true, min: 6, message: "密码至少 6 位" }]}>
             <Input.Password />
           </Form.Item>
-          <div className="staff-flags">
+          <div className="grid grid-cols-1 sm:grid-cols-3">
             <Form.Item label="查询" name="canQuery" valuePropName="checked">
               <Switch />
             </Form.Item>

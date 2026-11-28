@@ -11,8 +11,13 @@ export function LoginPage() {
   const { message } = App.useApp();
   const [loading, setLoading] = useState(false);
   return (
-    <div className="login-shell">
-      <Card title="库存查询" style={{ width: 380 }}>
+    <div
+      className="grid min-h-dvh place-items-center bg-cover bg-center p-4"
+      style={{
+        backgroundImage: "linear-gradient(180deg, rgba(23, 53, 44, 0.58), rgba(23, 53, 44, 0.28)), url(/login-bg.jpg)",
+      }}
+    >
+      <Card title="库存查询" className="w-full max-w-[380px]">
         <p>能使用的功能由账号权限决定。没有入库或出库权限时，只能查询商品和库存。</p>
         <Form
           layout="vertical"

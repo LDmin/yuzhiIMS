@@ -29,9 +29,16 @@ interface ChatBubble {
 }
 
 const prompts = [
-  { key: "overview", label: "检查库存信息" },
-  { key: "sku", label: "查询 TEE-Black 的库存" },
+  { key: "stock", label: "查询 TEE-Black 的库存和再订货点" },
+  { key: "explain", label: "解释 TEE-Black 的安全库存是怎么算的" },
+  { key: "txns", label: "看一下 TEE-Black 最近的出入库流水" },
   { key: "inbound", label: "给 TEE-Black 入库 30" },
+  { key: "outbound", label: "TEE-White 出库 10" },
+  { key: "exceptions", label: "今天有哪些需求突变或连续卖不动的物料" },
+  { key: "replenish", label: "按供应商列出补货建议，先不要入库" },
+  { key: "simulate", label: "如果 TEE-Black 的提前期变成 14 天，再订货点会怎样" },
+  { key: "method", label: "比较 TEE-Black 该用哪种预测方法" },
+  { key: "audit", label: "检查主数据：缺供应商、需求不足或名称重复" },
 ];
 
 const toolLabels: Record<string, string> = {
@@ -45,6 +52,11 @@ const toolLabels: Record<string, string> = {
   post_stock_batch: "批量出入库",
   adjust_stock: "调整库存",
   create_download: "生成文件",
+  list_exceptions: "例外简报",
+  suggest_replenishment: "按供应商补货",
+  simulate_plan: "情景试算",
+  compare_forecast_methods: "比较预测方法",
+  audit_master_data: "主数据体检",
 };
 
 const streamingOn = { streaming: true };
@@ -58,10 +70,10 @@ const streamingOff = { streaming: false };
 function renderAssistant(content: unknown, info?: { extraInfo?: { streaming?: boolean } }) {
   const text = typeof content === "string" ? content : "";
   const streaming = Boolean(info?.extraInfo?.streaming);
-  if (!text.trim()) return streaming ? <span className="ai-wait">正在查询…</span> : null;
+  if (!text.trim()) return streaming ? <span className="text-muted">正在查询…</span> : null;
   return (
     <XMarkdown
-      className="x-markdown-light ai-markdown"
+      className="x-markdown-light overflow-x-auto [&_h1]:mt-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_table]:mb-2 [&_table]:w-max [&_table]:min-w-full [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
       content={text}
       streaming={streaming ? { hasNextChunk: true, incompleteMarkdown: "complete", incremental: true, tail: true } : false}
     />
@@ -147,10 +159,22 @@ interface Desk {
 }
 
 /**
+ * 生成会话和消息编号。页面走 HTTP 时浏览器没有 randomUUID。
+ */
+function newId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
  * 建一段还没说话的会话。
  */
 function blankChat(): CachedChat<ChatBubble> {
-  return { id: crypto.randomUUID(), title: "新对话", updatedAt: Date.now(), bubbles: [] };
+  return { id: newId(), title: "新对话", updatedAt: Date.now(), bubbles: [] };
 }
 
 /**
@@ -256,7 +280,7 @@ export function AiPage() {
     const messageText = content || "请根据附件处理。";
     const localId = activeRef.current.id;
     const serverId = activeRef.current.serverId;
-    const assistantId = crypto.randomUUID();
+    const assistantId = newId();
     const userText = files.length ? `${messageText}\n附件：${files.map((file) => file.name).join("、")}` : messageText;
     setText("");
     setAttachments([]);
@@ -268,7 +292,7 @@ export function AiPage() {
         localId,
         (items) => [
           ...items,
-          { id: crypto.randomUUID(), role: "user", content: userText },
+          { id: newId(), role: "user", content: userText },
           { id: assistantId, role: "assistant", content: "", streaming: true, toolCalls: [] },
         ],
         { title: named ? chat?.title : chatTitle(messageText), updatedAt: Date.now() },
@@ -359,7 +383,7 @@ export function AiPage() {
     extraInfo: bubble.streaming ? streamingOn : streamingOff,
     footer:
       bubble.toolCalls?.length || bubble.usage ? (
-        <div className="ai-tools">
+        <div className="flex flex-col gap-1 text-xs text-muted">
           {groupToolCalls(bubble.toolCalls ?? []).map((group) => (
             <span key={group.key}>
               {toolLine(group.call)}
@@ -439,7 +463,7 @@ export function AiPage() {
   }
 
   const shortcutButtons = (
-    <div className="ai-drafts">
+    <div className="flex flex-wrap items-center gap-2">
       <Upload
         multiple
         showUploadList={false}
@@ -526,9 +550,13 @@ export function AiPage() {
   }
 
   return (
-    <Card title="后台 AI 助手" extra="可以查询，也可以办理入库、出库和调整">
-      <div className="ai-desk">
-        <aside className="ai-sessions">
+    <Card
+      title="后台 AI 助手"
+      extra="可以查询，也可以办理入库、出库和调整"
+      className="[&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
+    >
+      <div className="flex min-h-[70dvh] flex-col gap-3 md:h-[calc(100dvh-13rem)] md:min-h-[420px] md:flex-row md:gap-4">
+        <aside className="max-h-40 w-full shrink-0 overflow-auto md:max-h-none md:w-[220px]">
           <Conversations
             items={desk.chats.map((chat) => ({ key: chat.id, label: chat.title }))}
             activeKey={active.id}
@@ -543,9 +571,9 @@ export function AiPage() {
             })}
           />
         </aside>
-        <div className="ai-chat">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 [&_.ant-bubble-start]:pe-0">
         {bubbles.length === 0 ? (
-          <div className="ai-empty">
+          <div className="grid flex-1 place-items-center">
             <Prompts
               title="可以这样问"
               items={prompts}
@@ -559,7 +587,7 @@ export function AiPage() {
           <Bubble.List autoScroll items={items} role={roles} style={{ flex: 1, minHeight: 0 }} />
         )}
         {attachments.length ? (
-          <div className="ai-file-tags">
+          <div className="flex flex-wrap gap-2">
             {attachments.map((file, index) => (
               <Tag
                 key={`${file.name}-${index}`}
@@ -572,9 +600,9 @@ export function AiPage() {
           </div>
         ) : null}
         {draft ? (
-          <div className="ai-stock-bar">
-            <div className="ai-stock-main">
-            <div className="ai-stock-fields">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[#d9d9d9] bg-white px-3 py-2.5">
+            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 [&_.ant-typography]:shrink-0 [&_.ant-typography]:whitespace-nowrap">
               <Flex align="center" gap={4}>
                 <Typography.Text>办理{draft}，SKU：</Typography.Text>
                 <Select
@@ -585,7 +613,7 @@ export function AiPage() {
                   loading={!catalogReady}
                   allowClear
                   placeholder="物料编码"
-                  style={{ width: 220 }}
+                  className="w-full sm:!w-[220px]"
                   popupMatchSelectWidth={false}
                   value={sku}
                   options={catalog.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` }))}
@@ -604,14 +632,14 @@ export function AiPage() {
                   allowClear
                   placeholder="可选"
                   value={note}
-                  style={{ width: 140 }}
+                  className="w-full sm:!w-[140px]"
                   onChange={(event) => setNote(event.target.value)}
                   onPressEnter={submitDraft}
                 />
               </Flex>
             </div>
               <Button
-                className={stockReady ? "ai-stock-send" : "ai-stock-send ai-stock-send-idle"}
+                className={stockReady ? "ms-auto shrink-0 shadow-none!" : "ms-auto shrink-0 border-transparent! bg-moss/45! text-white! shadow-none! hover:border-transparent! hover:bg-moss/45! hover:text-white!"}
                 type="primary"
                 shape="circle"
                 icon={<ArrowUpOutlined />}

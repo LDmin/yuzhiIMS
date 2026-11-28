@@ -27,22 +27,50 @@ function Shell() {
       .catch(() => undefined);
   }, []);
 
+  const linkClass = ({ isActive }: { isActive: boolean }) =>
+    `shrink-0 no-underline ${isActive ? "font-semibold text-white" : "text-[#d7e3dc]"}`;
   return (
-    <>
-      <header className="topbar">
-        <strong>库存查询</strong>
-        <nav>
-          {user?.canQuery ? <NavLink to="/products">商品</NavLink> : null}
+    <div className="flex min-h-dvh flex-col">
+      <header className="flex flex-col gap-2 bg-pine px-4 py-3 text-[#f6f3ec] md:h-16 md:flex-row md:items-center md:justify-between md:px-7 md:py-0">
+        <div className="flex items-center justify-between gap-3">
+          <strong>库存查询</strong>
+          <span className="flex items-center gap-2 md:hidden">
+            <span className="max-w-28 truncate text-sm">{user?.displayName}</span>
+            <Button
+              size="small"
+              onClick={() => {
+                clearSession();
+                navigate("/login");
+              }}
+            >
+              退出
+            </Button>
+          </span>
+        </div>
+        <nav className="flex gap-4 overflow-x-auto pb-1 md:pb-0">
           {user?.canQuery ? (
-            <NavLink to="/" end>
+            <NavLink to="/products" className={linkClass}>
+              商品
+            </NavLink>
+          ) : null}
+          {user?.canQuery ? (
+            <NavLink to="/" end className={linkClass}>
               查询
             </NavLink>
           ) : null}
-          {user?.canInbound || user?.canOutbound ? <NavLink to="/stock">办理</NavLink> : null}
-          {user?.canQuery ? <NavLink to="/ai">问库存</NavLink> : null}
+          {user?.canInbound || user?.canOutbound ? (
+            <NavLink to="/stock" className={linkClass}>
+              办理
+            </NavLink>
+          ) : null}
+          {user?.canQuery ? (
+            <NavLink to="/ai" className={linkClass}>
+              问库存
+            </NavLink>
+          ) : null}
         </nav>
-        <span>
-          {user?.displayName}{" "}
+        <span className="hidden items-center gap-2 md:flex">
+          {user?.displayName}
           <Button
             size="small"
             onClick={() => {
@@ -54,10 +82,10 @@ function Shell() {
           </Button>
         </span>
       </header>
-      <main className="page">
+      <main className="mx-auto box-border flex w-full max-w-[1080px] flex-1 flex-col px-4 py-5 pb-12 md:px-5 md:py-7">
         <Outlet context={user} />
       </main>
-    </>
+    </div>
   );
 }
 

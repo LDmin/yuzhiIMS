@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { BadRequestException } from "@nestjs/common";
 import puppeteer from "puppeteer-core";
@@ -27,6 +27,40 @@ const MIME: Record<DownloadFormat, string> = {
 };
 
 export const generatedDir = join(process.cwd(), "generated");
+const retentionMs = 24 * 60 * 60 * 1000;
+
+/**
+ * 删掉超过 1 天的生成文件，并交给调用方清掉对应的下载记录。
+ * @param removeRecords 按截止时间删除数据库记录，返回磁盘文件名
+ */
+export async function purgeExpiredDownloads(removeRecords: (cutoff: Date) => Promise<string[]>) {
+  const cutoff = new Date(Date.now() - retentionMs);
+  const storedNames = await removeRecords(cutoff);
+  for (const name of storedNames) removeFile(name);
+  if (!existsSync(generatedDir)) return;
+  for (const name of readdirSync(generatedDir)) {
+    const path = join(generatedDir, name);
+    try {
+      const stat = statSync(path);
+      if (!stat.isFile() || stat.mtimeMs >= cutoff.getTime()) continue;
+      unlinkSync(path);
+    } catch {
+      // 文件可能刚被删掉，下一轮再试。
+    }
+  }
+}
+
+/**
+ * 删除一份生成文件。文件已经不在时忽略。
+ * @param name 磁盘文件名
+ */
+function removeFile(name: string) {
+  try {
+    unlinkSync(join(generatedDir, name));
+  } catch {
+    // 记录还在但文件已经不在，继续清下一条。
+  }
+}
 
 /**
  * 按模型给出的结构生成可下载文件。

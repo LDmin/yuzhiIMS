@@ -37,25 +37,25 @@ export function ProductPage() {
 
   return (
     <Card>
-      <div className="product-detail">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(260px,0.9fr)] lg:gap-7">
         <div>
           {current ? (
             <Image.PreviewGroup items={item.images.map((image) => image.url)}>
-              <Image className="product-hero" src={current.url} alt={item.name} />
+              <Image className="aspect-[16/10] w-full rounded-lg bg-paper object-cover" src={current.url} alt={item.name} />
             </Image.PreviewGroup>
           ) : (
-            <div className="product-cover product-cover-empty">{item.name}</div>
+            <div className="grid aspect-[16/10] w-full place-items-center rounded-lg bg-paper p-4 text-center text-muted">{item.name}</div>
           )}
           {item.images.length > 1 ? (
-            <div className="product-thumbs">
+            <div className="mt-3 flex gap-2 overflow-x-auto">
               {item.images.map((image, index) => (
                 <button
                   key={image.id}
                   type="button"
-                  className={index === active ? "is-active" : undefined}
+                  className={`h-[60px] w-24 shrink-0 cursor-pointer overflow-hidden rounded-md border bg-paper p-0 ${index === active ? "border-moss" : "border-transparent"}`}
                   onClick={() => setActive(index)}
                 >
-                  <img src={image.url} alt="" />
+                  <img className="h-full w-full object-cover" src={image.url} alt="" />
                 </button>
               ))}
             </div>
@@ -66,7 +66,7 @@ export function ProductPage() {
           <Typography.Title level={3} style={{ marginTop: 4 }}>
             {item.name}
           </Typography.Title>
-          <div className="product-price">¥{qty(item.unitCost)}</div>
+          <div className="mt-1.5 font-semibold text-moss">¥{qty(item.unitCost)}</div>
           <div style={{ margin: "12px 0 20px" }}>
             <Tag color={item.available > 0 ? "green" : "default"}>{item.available > 0 ? `可售 ${qty(item.available)} ${item.uom}` : "暂无库存"}</Tag>
             <Tag>{item.sku}</Tag>

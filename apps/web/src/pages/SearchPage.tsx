@@ -50,6 +50,7 @@ export function SearchPage() {
       />
       <Table
         rowKey="id"
+        scroll={{ x: "max-content" }}
         dataSource={rows}
         onRow={(row) => ({ onClick: () => navigate(`/items/${row.id}`), style: { cursor: "pointer" } })}
         columns={[

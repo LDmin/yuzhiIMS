@@ -1,255 +1,37 @@
-body {
-  margin: 0;
-  background: #f3f1ea;
-  color: #1c2430;
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f3f1ea;
+  --color-cream: #f7f5f0;
+  --color-ink: #1c2430;
+  --color-muted: #5c675f;
+  --color-moss: #1f6b4a;
+  --color-pine: #16352c;
+  --color-sand: #efeae2;
 }
 
-.brand {
-  padding: 22px 18px 12px;
-  color: #f6f3ec;
-}
-
-.brand strong {
-  display: block;
-  font-size: 18px;
-}
-
-.brand span {
-  display: block;
-  margin-top: 4px;
-  color: #c5d2cb;
-  font-size: 12px;
-}
-
-.page {
-  padding: 20px 24px 48px;
-}
-
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.login-shell {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: 1.1fr 0.9fr;
-  background: url("/login-bg.jpg") center / cover no-repeat;
-}
-
-.login-copy {
-  padding: 72px;
-  background: linear-gradient(160deg, rgba(22, 53, 44, 0.82), rgba(22, 53, 44, 0.46));
-  color: #f6f3ec;
-}
-
-.login-copy h1 {
-  margin: 12px 0;
-  font-size: 42px;
-  font-weight: 650;
-}
-
-.login-copy p {
-  max-width: 460px;
-  line-height: 1.7;
-  color: #e4ece8;
-}
-
-.login-panel {
-  display: grid;
-  place-items: center;
-  padding: 32px;
-  background: linear-gradient(180deg, rgba(243, 241, 234, 0.72), rgba(243, 241, 234, 0.9));
-}
-
-.staff-flags {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.ai-desk {
-  display: flex;
-  gap: 16px;
-  height: calc(100vh - 210px);
-  min-height: 420px;
-}
-
-.ai-sessions {
-  width: 220px;
-  flex: none;
-  min-height: 0;
-  overflow: auto;
-}
-
-.ai-chat {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  min-height: 0;
-}
-
-.ai-chat .ant-bubble-start {
-  padding-inline-end: 0;
-}
-
-.ai-empty {
-  flex: 1;
-  display: grid;
-  place-items: center;
-}
-
-.ai-markdown {
-  overflow-x: auto;
-}
-
-.ai-markdown table {
-  width: max-content;
-  min-width: 100%;
-  margin-bottom: 8px;
-}
-
-.ai-markdown th,
-.ai-markdown td {
-  white-space: nowrap;
-}
-
-.ai-markdown h1,
-.ai-markdown h2,
-.ai-markdown h3 {
-  margin-top: 0;
-}
-
-.ai-wait {
-  color: #5c675f;
-}
-
-.ai-drafts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.ai-stock-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px;
-  background: #fff;
-  border: 1px solid #d9d9d9;
-  border-radius: 12px;
-}
-
-.ai-stock-main {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.ai-stock-fields {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  min-width: 0;
-}
-
-.ai-stock-send,
-.ai-stock-send:hover,
-.ai-stock-send:focus,
-.ai-stock-send:focus-visible,
-.ai-stock-send:active {
-  flex: none;
-  margin-inline-start: auto;
-  box-shadow: none !important;
-}
-
-.ai-stock-send.ai-stock-send-idle {
-  background: rgba(31, 107, 74, 0.45);
-  border-color: transparent;
-  color: #fff;
-}
-
-.ai-stock-send.ai-stock-send-idle:hover {
-  background: rgba(31, 107, 74, 0.45) !important;
-  border-color: transparent !important;
-  color: #fff !important;
-}
-
-.ai-stock-fields .ant-typography {
-  white-space: nowrap;
-  flex: none;
-}
-
-.item-photos {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 16px;
-}
-
-.item-photos figure {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.metadata-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  column-gap: 16px;
-}
-
-.metadata-fields .ant-form-item {
-  margin-bottom: 8px;
-}
-
-.metadata-editor .ant-form-item {
-  margin-bottom: 16px;
-}
-
-.metadata-editor-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 16px;
-}
-
-.metadata-editor-flags {
-  padding-bottom: 16px;
-}
-
-.metadata-editor-flags .ant-form-item {
-  margin-bottom: 0;
-}
-
-.ai-file-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.ai-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: #5c675f;
-  font-size: 12px;
-}
-
-@media (max-width: 900px) {
-  .login-shell {
-    grid-template-columns: 1fr;
+@layer base {
+  body {
+    margin: 0;
+    background: var(--color-paper);
+    color: var(--color-ink);
   }
-  .login-copy {
-    padding: 32px 24px;
+}
+
+@keyframes live-pulse {
+  70% {
+    box-shadow: 0 0 0 8px rgb(31 107 74 / 0);
   }
-  .stat-grid {
-    grid-template-columns: 1fr;
+  100% {
+    box-shadow: 0 0 0 0 rgb(31 107 74 / 0);
+  }
+}
+
+@keyframes live-flash {
+  from {
+    background: #dce8e2;
+  }
+  to {
+    background: #f7f5f0;
   }
 }

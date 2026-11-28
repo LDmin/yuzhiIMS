@@ -1,13 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AiChannel, AppRole, isAdminRole, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 import { AuthUser } from "../auth/auth.decorators";
 import { InventoryService } from "../inventory/inventory.service";
 import { ItemsService } from "../items/items.service";
+import { PlanningService } from "../planning/planning.service";
 import { PrismaService } from "../prisma/prisma.module";
 import { IncomingAttachment, prepareAttachments } from "./attachments";
-import { writeDownload } from "./downloads";
+import { purgeExpiredDownloads, writeDownload } from "./downloads";
+import { auditMasterData, listExceptions } from "./insights";
 
 export type ChatEvent =
   | { type: "conversation"; conversationId: string }
@@ -38,23 +40,71 @@ interface PendingToolCall {
   arguments: string;
 }
 
-const READ_TOOLS = new Set(["search_items", "get_stock", "explain_planning", "list_transactions", "get_reorder_suggestions"]);
+const READ_TOOLS = new Set([
+  "search_items",
+  "get_stock",
+  "explain_planning",
+  "list_transactions",
+  "get_reorder_suggestions",
+  "list_exceptions",
+  "suggest_replenishment",
+  "simulate_plan",
+  "compare_forecast_methods",
+  "audit_master_data",
+]);
 
 @Injectable()
-export class AiService {
+export class AiService implements OnModuleInit, OnModuleDestroy {
+  private purgeTimer?: ReturnType<typeof setInterval>;
+
   /**
    * 注入配置、数据库、物料和库存服务。
    * @param config 环境配置
    * @param prisma 数据库客户端
    * @param items 物料服务
    * @param inventory 库存服务
+   * @param planning 计划试算，不负责写入
    */
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly items: ItemsService,
     private readonly inventory: InventoryService,
+    private readonly planning: PlanningService,
   ) {}
+
+  /**
+   * 启动时清一次过期文件，之后每小时再清。
+   */
+  onModuleInit() {
+    void this.purgeGenerated();
+    this.purgeTimer = setInterval(() => void this.purgeGenerated(), 60 * 60 * 1000);
+  }
+
+  /**
+   * 停止定时清理。
+   */
+  onModuleDestroy() {
+    if (this.purgeTimer) clearInterval(this.purgeTimer);
+  }
+
+  /**
+   * 删除超过 1 天的生成文件和下载记录。
+   */
+  private async purgeGenerated() {
+    try {
+      await purgeExpiredDownloads(async (cutoff) => {
+        const stale = await this.prisma.aiFile.findMany({
+          where: { createdAt: { lt: cutoff } },
+          select: { storedName: true },
+        });
+        await this.prisma.aiFile.deleteMany({ where: { createdAt: { lt: cutoff } } });
+        return stale.map((row) => row.storedName);
+      });
+    } catch {
+      // 数据库暂时不可用时跳过，下一小时再清。
+    }
+  }
 
   /**
    * 返回当前用户在指定入口下最近 20 段对话。
@@ -265,6 +315,30 @@ export class AiService {
       tool("get_stock", "查看一个 SKU 的库存、再订货点和 EOQ", { sku: { type: "string" } }, ["sku"]),
       tool("list_transactions", "查看某个 SKU 的近期出入库流水", { sku: { type: "string" } }, ["sku"]),
       tool("get_reorder_suggestions", "列出现存量加在途量已经降到再订货点及以下的物料", {}, []),
+      tool("list_exceptions", "列出需求突变、连续零需求、调整过多或预测误差变大的物料。只读，不改数据。", {}, []),
+      tool(
+        "suggest_replenishment",
+        "把跌破再订货点的物料按供应商归成补货建议。只返回建议，不生成入库单。",
+        {},
+        [],
+      ),
+      tool(
+        "simulate_plan",
+        "按新的提前期或需求倍数试算安全库存、再订货点和订货量。不写入计划。leadTimeDays 与 demandFactor 至少给一个。",
+        {
+          sku: { type: "string" },
+          leadTimeDays: { type: "number" },
+          demandFactor: { type: "number" },
+        },
+        ["sku"],
+      ),
+      tool(
+        "compare_forecast_methods",
+        "比较六种预测方法的历史误差，并建议是否更换。不修改物料上的方法。",
+        { sku: { type: "string" } },
+        ["sku"],
+      ),
+      tool("audit_master_data", "检查缺少供应商、需求不足、预测过期或名称重复的物料。只读。", {}, []),
       tool("explain_planning", "解释某个 SKU 的预测、安全库存、再订货点和 EOQ", { sku: { type: "string" } }, ["sku"]),
       tool("create_inbound", "办理一行入库", { sku: { type: "string" }, qty: { type: "number" }, note: { type: "string" } }, ["sku", "qty"]),
       tool("create_outbound", "办理一行出库", { sku: { type: "string" }, qty: { type: "number" }, note: { type: "string" } }, ["sku", "qty"]),
@@ -369,6 +443,11 @@ export class AiService {
     if (name === "get_stock" || name === "explain_planning") return this.explain(String(args.sku ?? ""));
     if (name === "list_transactions") return this.inventory.transactions(String(args.sku ?? ""));
     if (name === "get_reorder_suggestions") return (await this.inventory.overview()).suggestions;
+    if (name === "list_exceptions") return listExceptions(this.prisma);
+    if (name === "suggest_replenishment") return this.suggestReplenishment();
+    if (name === "simulate_plan") return this.simulatePlan(args);
+    if (name === "compare_forecast_methods") return this.planning.compareMethods(String(args.sku ?? ""));
+    if (name === "audit_master_data") return auditMasterData(this.prisma);
     if (name === "post_stock_batch") return this.postBatch(args, user, conversationId);
     if (name === "create_download") return this.createDownload(args, user.id);
     const sku = String(args.sku ?? "");
@@ -470,6 +549,47 @@ export class AiService {
         ? `再订货点 ${detail.snapshot.reorderPoint.toFixed(2)} = 提前期需求 ${detail.snapshot.leadTimeDemand.toFixed(2)} + 安全库存 ${detail.snapshot.safetyStock.toFixed(2)}。建议每次订货 ${detail.snapshot.eoq.toFixed(2)}。`
         : "还没有计划快照。",
     };
+  }
+
+  /**
+   * 把需要补货的物料按主供应商归组。只给建议数量，不生成单据。
+   * @returns 分组后的补货建议
+   */
+  private async suggestReplenishment() {
+    const items = await this.items.list();
+    const groups = new Map<string, { supplier: string; lines: Array<Record<string, unknown>> }>();
+    for (const item of items) {
+      if (!item.belowReorder) continue;
+      const supplier = item.supplier?.name ?? "未指定供应商";
+      const cover = item.onHand + item.inTransit;
+      const gap = item.snapshot ? Math.max(0, item.snapshot.reorderPoint - cover) : null;
+      const suggestedQty = item.snapshot ? Math.ceil(Math.max(gap ?? 0, item.snapshot.eoq)) : null;
+      const bucket = groups.get(supplier) ?? { supplier, lines: [] };
+      bucket.lines.push({
+        sku: item.sku,
+        name: item.name,
+        onHand: item.onHand,
+        inTransit: item.inTransit,
+        reorderPoint: item.snapshot?.reorderPoint ?? null,
+        suggestedQty,
+      });
+      groups.set(supplier, bucket);
+    }
+    return { saved: false, groups: [...groups.values()] };
+  }
+
+  /**
+   * 试算提前期或需求变化后的补货参数。两个假设都缺时拒绝。
+   * @param args 物料编码、提前期天数和需求倍数
+   * @returns 当前快照与试算结果
+   */
+  private simulatePlan(args: Record<string, unknown>) {
+    const leadTimeDays = args.leadTimeDays == null ? undefined : Number(args.leadTimeDays);
+    const demandFactor = args.demandFactor == null ? undefined : Number(args.demandFactor);
+    if (leadTimeDays == null && demandFactor == null) {
+      throw new BadRequestException("请给出提前期天数或需求倍数");
+    }
+    return this.planning.simulate(String(args.sku ?? ""), { leadTimeDays, demandFactor });
   }
 }
 
@@ -581,9 +701,9 @@ function systemPrompt(channel: AiChannel, role: AppRole) {
   const files =
     "用户可能附上表格或图片。表格内容已经转成文本，图片附在消息里。需要下载的报告、表格、PPT 或图片，调用 create_download，不要把整份文件贴进回复。用户要图片、海报或 PNG 时，format 用 png，content 写完整 HTML：内联样式，宽度约 960 像素，使用系统字体，不要外链、脚本和 100vh。";
   if (channel === "admin" && isAdminRole(role)) {
-    return `你是库存管理系统的后台助手。可以查询库存，并调用工具办理入库、出库和调整。不要编造单据号、SKU 或数量。工具失败时说明原因。再订货点等于提前期需求加安全库存，建议订货量是 EOQ。单行出入库在 SKU 和数量明确时直接调用对应工具。多行明细调用一次 post_stock_batch，type 用 inbound 或 outbound。${files}`;
+    return `你是库存管理系统的后台助手。可以查询库存，并调用工具办理入库、出库和调整。不要编造单据号、SKU 或数量。工具失败时说明原因。再订货点等于提前期需求加安全库存，建议订货量是 EOQ。单行出入库在 SKU 和数量明确时直接调用对应工具。多行明细调用一次 post_stock_batch，type 用 inbound 或 outbound。例外、按供应商补货、情景试算、预测方法比较和主数据体检只读，不要据此自动入库。${files}`;
   }
-  return `你是库存查询助手。只能查询库存、流水和计划结果，不能办理出入库。${files}`;
+    return `你是库存查询助手。只能查询库存、流水和计划结果，不能办理出入库。可以用 list_exceptions、suggest_replenishment、simulate_plan、compare_forecast_methods 和 audit_master_data 做只读分析，这些结果都不会写入系统。${files}`;
 }
 
 /**

@@ -49,6 +49,17 @@ export class InventoryController {
   }
 
   /**
+   * 按当前用户权限返回总览图表和实时动态。
+   * @param user 当前登录用户
+   * @returns 库存、出入库、人员和 AI 统计
+   */
+  @Staff("query", "inbound", "outbound")
+  @Get("dashboard")
+  dashboard(@CurrentUser() user: AuthUser) {
+    return this.inventory.dashboard(user);
+  }
+
+  /**
    * 返回最近的库存单据。
    */
   @Staff("query", "inbound", "outbound")

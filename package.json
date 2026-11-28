@@ -3,16 +3,18 @@
   "private": true,
   "packageManager": "pnpm@10.11.0",
   "pnpm": {
-    "onlyBuiltDependencies": ["@prisma/client", "@prisma/engines", "prisma", "esbuild"]
+    "onlyBuiltDependencies": ["@prisma/client", "@prisma/engines", "prisma", "esbuild", "better-sqlite3"]
   },
   "scripts": {
     "build:packages": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build",
+    "build:frontend": "pnpm --filter @yuzhi/shared build && pnpm --parallel --filter @yuzhi/admin --filter @yuzhi/web build",
+    "deploy:frontend": "bash scripts/deploy-frontend.sh",
     "test": "pnpm --filter @yuzhi/planning test",
     "dev": "pnpm build:packages && pnpm --filter @yuzhi/api exec prisma generate && pnpm --parallel --filter \"./apps/*\" --config.enable-pre-post-scripts=false run dev",
     "dev:api": "pnpm --filter @yuzhi/api dev",
     "dev:admin": "pnpm --filter @yuzhi/admin dev",
     "dev:web": "pnpm --filter @yuzhi/web dev",
-    "db:up": "docker compose up -d",
+    "db:up": "pnpm db:setup",
     "db:setup": "pnpm build:packages && pnpm --filter @yuzhi/api db:setup"
   }
 }

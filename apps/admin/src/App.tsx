@@ -1,6 +1,6 @@
 import { isAdminRole } from "@yuzhi/shared";
-import { Button, Layout, Menu } from "antd";
-import type { ReactNode } from "react";
+import { Button, Drawer, Layout, Menu } from "antd";
+import { useState, type ReactNode } from "react";
 import { Navigate, Outlet, RouterProvider, createBrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { adminHome, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
 import { AiPage } from "./pages/AiPage";
@@ -21,6 +21,7 @@ function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
   const user = currentUser();
+  const [navOpen, setNavOpen] = useState(false);
   const selected = location.pathname.startsWith("/items")
     ? "/items"
     : location.pathname.startsWith("/documents")
@@ -34,30 +35,44 @@ function Shell() {
             : "/";
   const admin = isAdminRole(user?.role ?? "viewer");
   const menuItems = [
-    ...(user?.canQuery ? [{ key: "/", label: "总览" }] : []),
+    { key: "/", label: "总览" },
     { key: "/items", label: "物料与计划" },
     { key: "/documents", label: "出入库" },
     ...(admin ? [{ key: "/users", label: "人员" }, { key: "/ai", label: "AI 助手" }] : []),
     ...(user?.role === "super_admin" ? [{ key: "/metadata", label: "元数据" }] : []),
   ];
+  const menu = (
+    <Menu
+      theme="dark"
+      className="!bg-transparent"
+      selectedKeys={[selected]}
+      items={menuItems}
+      onClick={({ key }) => {
+        setNavOpen(false);
+        navigate(key);
+      }}
+    />
+  );
+  const brand = (
+    <div className="px-[18px] pb-3 pt-[22px] text-[#f6f3ec]">
+      <strong className="block text-lg">库存管理系统</strong>
+      <span className="mt-1 block text-xs text-[#c5d2cb]">计划、补货与出入库</span>
+    </div>
+  );
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Sider width={220} style={{ background: "#16352c" }}>
-        <div className="brand">
-          <strong>库存管理系统</strong>
-          <span>计划、补货与出入库</span>
-        </div>
-        <Menu
-          theme="dark"
-          style={{ background: "transparent" }}
-          selectedKeys={[selected]}
-          items={menuItems}
-          onClick={({ key }) => navigate(key)}
-        />
+    <Layout className="min-h-dvh">
+      <Sider width={220} className="!sticky !top-0 !h-dvh !overflow-auto !bg-pine max-lg:!hidden lg:!flex lg:!flex-col">
+        {brand}
+        {menu}
       </Sider>
       <Layout>
-        <Header style={{ background: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span>{user?.displayName ?? "管理员"}</span>
+        <Header className="!flex !h-14 !items-center !justify-between !bg-white !px-4 !leading-none md:!px-6">
+          <span className="flex min-w-0 items-center gap-3">
+            <Button className="lg:!hidden" onClick={() => setNavOpen(true)}>
+              菜单
+            </Button>
+            <span className="truncate">{user?.displayName ?? "管理员"}</span>
+          </span>
           <Button
             onClick={() => {
               clearSession();
@@ -67,10 +82,21 @@ function Shell() {
             退出
           </Button>
         </Header>
-        <Content className="page">
+        <Content className="!p-3 sm:!p-4 md:!px-6 md:!pb-12 md:!pt-5">
           <Outlet />
         </Content>
       </Layout>
+      <Drawer
+        placement="left"
+        open={navOpen}
+        onClose={() => setNavOpen(false)}
+        size={240}
+        className="lg:!hidden"
+        styles={{ body: { padding: 0, background: "#16352c" }, header: { background: "#16352c", color: "#f6f3ec" } }}
+        title="库存管理系统"
+      >
+        {menu}
+      </Drawer>
     </Layout>
   );
 }
@@ -84,11 +110,9 @@ function RequireAdmin() {
 }
 
 /**
- * 没有查询权限时打开出入库，避免总览接口被拒绝。
+ * 总览按当前账号的查询、入库、出库权限展示不同内容。
  */
 function Home() {
-  const user = currentUser();
-  if (!user?.canQuery) return <Navigate to="/documents" replace />;
   return <DashboardPage />;
 }
 

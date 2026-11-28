@@ -44,7 +44,7 @@ export function StockPage() {
   const options = catalog.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` }));
 
   return (
-    <div className="stock-grid">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
       {user?.canInbound ? (
         <Card title="入库">
           <StockForm form={inboundForm} options={options} onFinish={(values) => submit("inbound", values)} action="办理入库" />

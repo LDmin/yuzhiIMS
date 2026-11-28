@@ -71,6 +71,7 @@ export function DetailPage() {
       <Table
         size="small"
         rowKey="periodStart"
+        scroll={{ x: "max-content" }}
         pagination={{ pageSize: 8 }}
         dataSource={item.forecast.filter((row) => row.isFuture)}
         columns={[

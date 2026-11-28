@@ -50,7 +50,7 @@ export function ProductsPage() {
       {rows.length === 0 ? (
         <Empty description={keyword ? `没有找到「${keyword}」` : "还没有商品"} />
       ) : (
-        <div className="product-grid">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {rows.map((item) => {
             const cover = item.images[0];
             const category = item.groups.find((group) => group.type === "seasonal")?.name;
@@ -60,9 +60,9 @@ export function ProductsPage() {
                 hoverable
                 cover={
                   cover ? (
-                    <img className="product-cover" src={cover.url} alt={item.name} />
+                    <img className="aspect-[16/10] w-full bg-paper object-cover" src={cover.url} alt={item.name} />
                   ) : (
-                    <div className="product-cover product-cover-empty">{item.name}</div>
+                    <div className="grid aspect-[16/10] w-full place-items-center bg-paper p-4 text-center text-muted">{item.name}</div>
                   )
                 }
                 onClick={() => navigate(`/products/${item.id}`)}
@@ -72,7 +72,7 @@ export function ProductsPage() {
                   description={
                     <>
                       <Typography.Text type="secondary">{[item.sku, category].filter(Boolean).join(" · ")}</Typography.Text>
-                      <div className="product-price">¥{qty(item.unitCost)}</div>
+                      <div className="mt-1.5 font-semibold text-moss">¥{qty(item.unitCost)}</div>
                     </>
                   }
                 />

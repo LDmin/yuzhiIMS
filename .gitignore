@@ -7,5 +7,9 @@ dist
 apps/api/src/generated
 apps/api/uploads
 apps/api/generated
+apps/api/prisma/*.db
+apps/api/prisma/*.db-journal
+apps/api/prisma/*.db-wal
+apps/api/prisma/*.db-shm
 apps/admin/dist
 apps/web/dist

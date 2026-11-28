@@ -32,10 +32,22 @@ interface Desk {
 }
 
 /**
+ * 生成会话和消息编号。页面走 HTTP 时浏览器没有 randomUUID。
+ */
+function newId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
  * 建一段还没说话的会话。
  */
 function blankChat(): CachedChat<ChatBubble> {
-  return { id: crypto.randomUUID(), title: "新对话", updatedAt: Date.now(), bubbles: [] };
+  return { id: newId(), title: "新对话", updatedAt: Date.now(), bubbles: [] };
 }
 
 /**
@@ -79,9 +91,16 @@ function updateBubbles(
 }
 
 const prompts = [
-  { key: "stock", label: "TEE-Black 现在还能发多少？" },
-  { key: "why", label: "为什么 TEE-Black 低于再订货点？" },
-  { key: "reorder", label: "哪些物料该补货？" },
+  { key: "stock", label: "TEE-Black 现在还能发多少" },
+  { key: "why", label: "为什么 TEE-Black 低于再订货点" },
+  { key: "explain", label: "解释 TEE-White 的安全库存和订货量" },
+  { key: "reorder", label: "哪些物料该补货" },
+  { key: "supplier", label: "按供应商整理一份补货建议" },
+  { key: "exceptions", label: "最近有没有需求突然变大或连续没卖动的物料" },
+  { key: "simulate", label: "如果 TEE-Black 的需求高 20%，再订货点会怎样" },
+  { key: "method", label: "比较 TEE-Black 六种预测方法哪个误差更小" },
+  { key: "audit", label: "有没有缺供应商或长期没跑预测的物料" },
+  { key: "report", label: "把低于再订货点的物料做成一张表" },
 ];
 
 const streamingOn = { streaming: true };
@@ -95,10 +114,10 @@ const streamingOff = { streaming: false };
 function renderAssistant(content: unknown, info?: { extraInfo?: { streaming?: boolean } }) {
   const text = typeof content === "string" ? content : "";
   const streaming = Boolean(info?.extraInfo?.streaming);
-  if (!text.trim()) return streaming ? <span className="ai-wait">正在查询…</span> : null;
+  if (!text.trim()) return streaming ? <span className="text-muted">正在查询…</span> : null;
   return (
     <XMarkdown
-      className="x-markdown-light ai-markdown"
+      className="x-markdown-light overflow-x-auto [&_h1]:mt-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_table]:mb-2 [&_table]:w-max [&_table]:min-w-full [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
       content={text}
       streaming={streaming ? { hasNextChunk: true, incompleteMarkdown: "complete", incremental: true, tail: true } : false}
     />
@@ -151,7 +170,7 @@ export function AiPage() {
     const messageText = content || "请根据附件处理。";
     const localId = activeRef.current.id;
     const serverId = activeRef.current.serverId;
-    const assistantId = crypto.randomUUID();
+    const assistantId = newId();
     const userText = files.length ? `${messageText}\n附件：${files.map((file) => file.name).join("、")}` : messageText;
     setText("");
     setAttachments([]);
@@ -163,7 +182,7 @@ export function AiPage() {
         localId,
         (items) => [
           ...items,
-          { id: crypto.randomUUID(), role: "user", content: userText },
+          { id: newId(), role: "user", content: userText },
           { id: assistantId, role: "assistant", content: "", streaming: true, files: [] },
         ],
         { title: named ? chat?.title : chatTitle(messageText), updatedAt: Date.now() },
@@ -296,7 +315,7 @@ export function AiPage() {
     content: bubble.content,
     extraInfo: bubble.streaming ? streamingOn : streamingOff,
     footer: bubble.files?.length ? (
-      <div className="ai-tools">
+      <div className="flex flex-col gap-1 text-xs text-muted">
         {bubble.files.map((file) => (
           <Button
             key={file.id}
@@ -317,9 +336,13 @@ export function AiPage() {
   }));
 
   return (
-    <Card className="ai-card" title="问库存" extra="可以上传附件并生成报告，不能办理出入库">
-      <div className="ai-desk">
-        <aside className="ai-sessions">
+    <Card
+      className="flex min-h-[calc(100dvh-8.5rem)] flex-1 flex-col [&_.ant-card-body]:flex [&_.ant-card-body]:min-h-0 [&_.ant-card-body]:flex-1 [&_.ant-card-body]:flex-col [&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
+      title="问库存"
+      extra="可以上传附件并生成报告，不能办理出入库"
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
+        <aside className="max-h-40 w-full shrink-0 overflow-auto md:max-h-none md:w-[200px]">
           <Conversations
             items={desk.chats.map((chat) => ({ key: chat.id, label: chat.title }))}
             activeKey={active.id}
@@ -334,9 +357,9 @@ export function AiPage() {
             })}
           />
         </aside>
-        <div className="ai-chat">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 [&_.ant-bubble-start]:pe-0">
         {bubbles.length === 0 ? (
-          <div className="ai-empty">
+          <div className="grid flex-1 place-items-center">
             <Prompts
               title="可以这样问"
               items={prompts}
@@ -350,7 +373,7 @@ export function AiPage() {
           <Bubble.List autoScroll items={items} role={roles} style={{ flex: 1, minHeight: 0 }} />
         )}
         {attachments.length ? (
-          <div className="ai-file-tags">
+          <div className="flex flex-wrap gap-2">
             {attachments.map((file, index) => (
               <Tag key={`${file.name}-${index}`} closable onClose={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
                 {file.name}

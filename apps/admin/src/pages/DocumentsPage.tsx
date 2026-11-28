@@ -97,6 +97,7 @@ export function DocumentsPage() {
       <Card title="最近单据">
         <Table
           rowKey="id"
+          scroll={{ x: "max-content" }}
           dataSource={rows}
           columns={[
             { title: "单据号", dataIndex: "docNo" },

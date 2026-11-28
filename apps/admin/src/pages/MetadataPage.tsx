@@ -97,6 +97,7 @@ export function MetadataPage() {
       </Space>
       <Table
         rowKey="id"
+        scroll={{ x: "max-content" }}
         dataSource={visible}
         pagination={false}
         columns={[
@@ -167,7 +168,7 @@ export function MetadataPage() {
       <Modal
         title={editing ? "编辑元数据" : "新建元数据"}
         open={open}
-        width={560}
+        width="min(560px, calc(100vw - 32px))"
         okText="保存"
         cancelText="取消"
         onOk={() => form.submit()}
@@ -178,7 +179,7 @@ export function MetadataPage() {
           key={editing?.id ?? "create"}
           form={form}
           layout="vertical"
-          className="metadata-editor"
+          className="[&_.ant-form-item]:mb-4"
           initialValues={
             editing
               ? { ...editing, description: editing.description ?? "" }
@@ -204,7 +205,7 @@ export function MetadataPage() {
             }
           }}
         >
-          <div className="metadata-editor-grid">
+          <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
             <Form.Item name="target" label="适用对象" rules={[{ required: true }]}>
               <Select options={Object.entries(TARGET_LABEL).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
@@ -230,11 +231,11 @@ export function MetadataPage() {
           <Form.Item name="description" label="说明">
             <Input.TextArea rows={2} maxLength={255} placeholder="选填，显示在物料详情的字段下方" />
           </Form.Item>
-          <div className="metadata-editor-grid">
+          <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
             <Form.Item name="sortOrder" label="排序">
               <InputNumber min={0} style={{ width: "100%" }} />
             </Form.Item>
-            <Flex gap={32} align="start" className="metadata-editor-flags">
+            <Flex gap={32} align="start" className="pb-4 [&_.ant-form-item]:mb-0">
               <Form.Item name="required" label="必填" valuePropName="checked">
                 <Switch />
               </Form.Item>

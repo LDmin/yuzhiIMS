@@ -158,9 +158,9 @@ export function ItemDetailPage() {
           </Upload>
         ) : null}
         <Image.PreviewGroup>
-          <div className="item-photos">
+          <div className="mt-4 flex flex-wrap gap-3">
             {item.images.map((image) => (
-              <figure key={image.id}>
+              <figure key={image.id} className="m-0 flex flex-col items-center">
                 <Image src={image.url} alt={item.name} width={160} height={100} style={{ objectFit: "cover" }} />
                 {admin ? (
                   <Button
@@ -196,7 +196,7 @@ export function ItemDetailPage() {
           <Form
             form={metadataForm}
             layout="vertical"
-            className="metadata-fields"
+            className="grid grid-cols-1 gap-x-4 sm:grid-cols-2 xl:grid-cols-3 [&_.ant-form-item]:mb-2"
             disabled={!admin}
             onFinish={async (values: Record<string, unknown>) => {
               try {
@@ -231,6 +231,7 @@ export function ItemDetailPage() {
           size="small"
           rowKey="periodStart"
           pagination={{ pageSize: 8 }}
+          scroll={{ x: "max-content" }}
           dataSource={item.forecast}
           columns={[
             { title: "周期", dataIndex: "periodStart" },
@@ -248,6 +249,7 @@ export function ItemDetailPage() {
           size="small"
           rowKey="id"
           pagination={false}
+          scroll={{ x: "max-content" }}
           dataSource={item.transactions}
           columns={[
             { title: "单据", dataIndex: "docNo" },

@@ -145,5 +145,9 @@ describe("讲稿例题", () => {
     expect(isToolAllowed("portal", "viewer", "create_download")).toBe(true);
     expect(isToolAllowed("portal", "admin", "post_stock_batch")).toBe(false);
     expect(isToolAllowed("admin", "admin", "post_stock_batch")).toBe(true);
+    expect(isToolAllowed("portal", "viewer", "list_exceptions")).toBe(true);
+    expect(isToolAllowed("portal", "viewer", "simulate_plan")).toBe(true);
+    expect(isToolAllowed("admin", "viewer", "audit_master_data")).toBe(true);
+    expect(isToolAllowed("portal", "viewer", "create_inbound")).toBe(false);
   });
 });

@@ -29,6 +29,11 @@ export const ADMIN_TOOL_NAMES = [
   "list_transactions",
   "get_reorder_suggestions",
   "explain_planning",
+  "list_exceptions",
+  "suggest_replenishment",
+  "simulate_plan",
+  "compare_forecast_methods",
+  "audit_master_data",
 ] as const;
 
 export const PORTAL_TOOL_NAMES = [
@@ -36,6 +41,11 @@ export const PORTAL_TOOL_NAMES = [
   "get_stock",
   "explain_planning",
   "create_download",
+  "list_exceptions",
+  "suggest_replenishment",
+  "simulate_plan",
+  "compare_forecast_methods",
+  "audit_master_data",
 ] as const;
 
 export type AiChannel = "admin" | "portal";

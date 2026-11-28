@@ -21,12 +21,11 @@ export function canEnterAdmin(user: Pick<SessionUser, "role" | "canInbound" | "c
 }
 
 /**
- * 没有查询权限时，后台首页改为出入库。
- * @param user 当前登录用户
+ * 后台首页是总览。没有查询权限的人只会看到自己能办理的图表。
  * @returns 登录后要进入的路径
  */
-export function adminHome(user: Pick<SessionUser, "canQuery"> | null | undefined) {
-  return user?.canQuery ? "/" : "/documents";
+export function adminHome(_user?: Pick<SessionUser, "canQuery"> | null) {
+  return "/";
 }
 
 const TOKEN = "yuzhi_admin_token";

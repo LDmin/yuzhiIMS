@@ -64,6 +64,7 @@ export function ItemsPage() {
       </Space>
       <Table
         rowKey="id"
+        scroll={{ x: "max-content" }}
         dataSource={rows}
         onRow={(row) => ({ onClick: () => navigate(`/items/${row.id}`), style: { cursor: "pointer" } })}
         columns={[
@@ -81,7 +82,7 @@ export function ItemsPage() {
           },
         ]}
       />
-      <Modal title="新建物料" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
+      <Modal title="新建物料" width="min(520px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
         <Form
           form={form}
           layout="vertical"
