@@ -1,6 +1,6 @@
-import { PlusOutlined } from "@ant-design/icons";
+import { PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { FORECAST_METHODS, FORECAST_METHOD_LABEL, isAdminRole } from "@yuzhi/shared";
-import { App, Button, Card, DatePicker, Descriptions, Form, Image, Input, InputNumber, Select, Space, Switch, Table, Tag, Typography, Upload } from "antd";
+import { App, Button, Card, DatePicker, Descriptions, Form, Image, Input, InputNumber, Popover, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -58,6 +58,60 @@ interface MetadataFieldValue {
   value: string | null;
 }
 
+const POLICY_HINTS = {
+  forecastMethod:
+    "用哪套算法把历史需求推成下一期需求。上期法取上一期实际；移动平均看最近几期的平均；加权移动平均让越近的期权重越高；指数平滑用 α 给近期更高权重；回归分析拟合一条趋势线；八步法会先去掉季节，再平滑水平和趋势。",
+  forecastInterval: "需求和预测按周还是按月归集。算安全库存时，一周按 7 天、一月按 30 天。",
+  serviceLevel: "希望补货周期内不缺货的概率。0.95 表示 95%。系统会按提前期和订货周期把它换成 Z 值，再算安全库存。",
+  leadTimeDays: "从下单到货到入库要几天。天数越长，提前期需求和安全库存越高，再订货点也越高。",
+  orderCycleDays: "两次订货相隔的天数。它和提前期一起，把服务水平换算成这次订单要达到的服务水平。",
+  alpha: "水平平滑系数，介于 0 和 1。越大越跟着最近一期需求走。指数平滑和八步法会用到。",
+  beta: "趋势平滑系数，介于 0 和 1。越大，趋势越快跟上最近的变化。只有八步法会用到。",
+  movingWindow: "移动平均和加权移动平均往回看几期。窗口还没攒满的期不会给出预测。",
+  orderCost: "下一张订单的固定成本，不随买多少件变化。和年需求、持有成本一起算经济订货量。",
+  carryingCostRate: "一件货存一年的成本占单位成本的比例。0.20 表示每年持有成本是单位成本的 20%，用来算经济订货量。",
+};
+
+const METRIC_HINTS = {
+  onHand: "仓库里现在实际有的数量。入库增加，出库减少，调整按正数增加、负数减少。",
+  available: "现存减去已经分配、还没出库的数量。出库不能超过可用量。",
+  inTransit: "已经采购、还没入库的数量。判断是否该补货时，用现存加上在途，再和再订货点比较。",
+  unitCost: "一件货的成本。乘以持有成本率，得到每件每年的持有成本，用来算 EOQ。",
+  safetyStock: "Z × 误差标准差 × √(提前期天数 / 间隔天数)。用来挡住预测偏差。周按 7 天、月按 30 天。Z、误差或间隔不大于 0 时为 0。",
+  leadTimeDemand: "提前期里预计会卖掉的数量。用每期预测的平均值乘以提前期天数，再除以间隔天数。没有未来预测时，用历史需求的平均值。",
+  reorderPoint: "提前期需求加上安全库存。现存加在途降到这个数及以下，就该补货。",
+  eoq: "经济订货量，建议每次订多少。等于 √(2 × 年需求 × 每单订货成本 / 每件每年的持有成本)。年需求、订货成本或持有成本不大于 0 时为 0。",
+  sigma: "预测误差的标准差。把每一期的实际需求减去预测，平方后加总，除以有效期数减 1，再开方。有效期不足 2 期时为 0。",
+  asl: "按提前期和订货周期修正后的服务水平。先算 1 减去 (1 − 服务水平) 的 (提前期 ÷ 订货周期) 次方，再限制在 50% 到 99.9%。这个值用来查出 Z。",
+  z: "修正服务水平对应的标准正态分位数。安全库存用它放大误差标准差。修正服务水平是 50% 时，Z 为 0，安全库存也是 0。",
+  groups: "这条物料所属的分组。季节分组上的季节指数会按周或按月乘进预测。",
+};
+
+/**
+ * 指标名。点击后弹出这个数字怎么来的。
+ */
+function MetricLabel({ text, hint }: { text: string; hint: string }) {
+  return (
+    <Popover trigger="click" content={<div className="max-w-[280px] leading-6">{hint}</div>}>
+      <span className="cursor-pointer">{text}</span>
+    </Popover>
+  );
+}
+
+/**
+ * 字段名旁边的问号。悬停时说明这个参数怎么参与计划。
+ */
+function FieldLabel({ text, hint }: { text: string; hint: string }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      {text}
+      <Tooltip title={hint}>
+        <QuestionCircleOutlined className="cursor-help text-[#8a938c]" />
+      </Tooltip>
+    </span>
+  );
+}
+
 /**
  * 物料计划策略、预测和流水。
  */
@@ -92,18 +146,18 @@ export function ItemDetailPage() {
         extra={item.belowReorder ? <Tag color="volcano">低于再订货点</Tag> : <Tag color="green">库存充足</Tag>}
       >
         <Descriptions column={4}>
-          <Descriptions.Item label="现存">{qty(item.onHand)}</Descriptions.Item>
-          <Descriptions.Item label="可用">{qty(item.available)}</Descriptions.Item>
-          <Descriptions.Item label="在途">{qty(item.inTransit)}</Descriptions.Item>
-          <Descriptions.Item label="单位成本">{qty(item.unitCost)}</Descriptions.Item>
-          <Descriptions.Item label="安全库存">{qty(item.snapshot?.safetyStock)}</Descriptions.Item>
-          <Descriptions.Item label="提前期需求">{qty(item.snapshot?.leadTimeDemand)}</Descriptions.Item>
-          <Descriptions.Item label="再订货点">{qty(item.snapshot?.reorderPoint)}</Descriptions.Item>
-          <Descriptions.Item label="EOQ">{qty(item.snapshot?.eoq)}</Descriptions.Item>
-          <Descriptions.Item label="误差标准差">{qty(item.snapshot?.sigma, 3)}</Descriptions.Item>
-          <Descriptions.Item label="修正服务水平">{item.snapshot ? `${(item.snapshot.asl * 100).toFixed(1)}%` : "—"}</Descriptions.Item>
-          <Descriptions.Item label="Z">{qty(item.snapshot?.z, 3)}</Descriptions.Item>
-          <Descriptions.Item label="分组">{item.groups.map((group) => group.name).join("、") || "—"}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="现存" hint={METRIC_HINTS.onHand} />}>{qty(item.onHand)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="可用" hint={METRIC_HINTS.available} />}>{qty(item.available)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="在途" hint={METRIC_HINTS.inTransit} />}>{qty(item.inTransit)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="单位成本" hint={METRIC_HINTS.unitCost} />}>{qty(item.unitCost)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="安全库存" hint={METRIC_HINTS.safetyStock} />}>{qty(item.snapshot?.safetyStock)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="提前期需求" hint={METRIC_HINTS.leadTimeDemand} />}>{qty(item.snapshot?.leadTimeDemand)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="再订货点" hint={METRIC_HINTS.reorderPoint} />}>{qty(item.snapshot?.reorderPoint)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="EOQ" hint={METRIC_HINTS.eoq} />}>{qty(item.snapshot?.eoq)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="误差标准差" hint={METRIC_HINTS.sigma} />}>{qty(item.snapshot?.sigma, 3)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="修正服务水平" hint={METRIC_HINTS.asl} />}>{item.snapshot ? `${(item.snapshot.asl * 100).toFixed(1)}%` : "—"}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="Z" hint={METRIC_HINTS.z} />}>{qty(item.snapshot?.z, 3)}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text="分组" hint={METRIC_HINTS.groups} />}>{item.groups.map((group) => group.name).join("、") || "—"}</Descriptions.Item>
         </Descriptions>
       </Card>
       <Card title="计划策略">
@@ -123,20 +177,36 @@ export function ItemDetailPage() {
           }}
         >
           <Space wrap align="start">
-            <Form.Item name="forecastMethod" label="预测方法">
+            <Form.Item name="forecastMethod" label={<FieldLabel text="预测方法" hint={POLICY_HINTS.forecastMethod} />}>
               <Select style={{ width: 180 }} options={FORECAST_METHODS.map((value) => ({ value, label: FORECAST_METHOD_LABEL[value] }))} />
             </Form.Item>
-            <Form.Item name="forecastInterval" label="间隔">
+            <Form.Item name="forecastInterval" label={<FieldLabel text="间隔" hint={POLICY_HINTS.forecastInterval} />}>
               <Select style={{ width: 120 }} options={[{ value: "week", label: "周" }, { value: "month", label: "月" }]} />
             </Form.Item>
-            <Form.Item name="serviceLevel" label="服务水平"><InputNumber min={0.5} max={0.999} step={0.01} /></Form.Item>
-            <Form.Item name="leadTimeDays" label="提前期天数"><InputNumber min={1} /></Form.Item>
-            <Form.Item name="orderCycleDays" label="订货周期天数"><InputNumber min={1} /></Form.Item>
-            <Form.Item name="alpha" label="α"><InputNumber min={0.01} max={0.99} step={0.05} /></Form.Item>
-            <Form.Item name="beta" label="β"><InputNumber min={0.01} max={0.99} step={0.05} /></Form.Item>
-            <Form.Item name="movingWindow" label="移动窗口"><InputNumber min={1} /></Form.Item>
-            <Form.Item name="orderCost" label="每单订货成本"><InputNumber min={0} /></Form.Item>
-            <Form.Item name="carryingCostRate" label="持有成本率"><InputNumber min={0} step={0.01} /></Form.Item>
+            <Form.Item name="serviceLevel" label={<FieldLabel text="服务水平" hint={POLICY_HINTS.serviceLevel} />}>
+              <InputNumber min={0.5} max={0.999} step={0.01} />
+            </Form.Item>
+            <Form.Item name="leadTimeDays" label={<FieldLabel text="提前期天数" hint={POLICY_HINTS.leadTimeDays} />}>
+              <InputNumber min={1} />
+            </Form.Item>
+            <Form.Item name="orderCycleDays" label={<FieldLabel text="订货周期天数" hint={POLICY_HINTS.orderCycleDays} />}>
+              <InputNumber min={1} />
+            </Form.Item>
+            <Form.Item name="alpha" label={<FieldLabel text="α" hint={POLICY_HINTS.alpha} />}>
+              <InputNumber min={0.01} max={0.99} step={0.05} />
+            </Form.Item>
+            <Form.Item name="beta" label={<FieldLabel text="β" hint={POLICY_HINTS.beta} />}>
+              <InputNumber min={0.01} max={0.99} step={0.05} />
+            </Form.Item>
+            <Form.Item name="movingWindow" label={<FieldLabel text="移动窗口" hint={POLICY_HINTS.movingWindow} />}>
+              <InputNumber min={1} />
+            </Form.Item>
+            <Form.Item name="orderCost" label={<FieldLabel text="每单订货成本" hint={POLICY_HINTS.orderCost} />}>
+              <InputNumber min={0} />
+            </Form.Item>
+            <Form.Item name="carryingCostRate" label={<FieldLabel text="持有成本率" hint={POLICY_HINTS.carryingCostRate} />}>
+              <InputNumber min={0} step={0.01} />
+            </Form.Item>
           </Space>
           {admin ? <Button type="primary" htmlType="submit">保存并重算</Button> : null}
         </Form>

@@ -1,16 +1,10 @@
-import { DownloadOutlined, PaperClipOutlined } from "@ant-design/icons";
+import { DownloadOutlined } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
-import { App, Button, Card, Tag, Upload } from "antd";
+import { App, Button, Card } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
 import "@ant-design/x-markdown/themes/light.css";
-
-interface ChatAttachment {
-  name: string;
-  mime: string;
-  dataUrl: string;
-}
 
 interface ChatFile {
   id: string;
@@ -141,7 +135,6 @@ export function AiPage() {
   const [text, setText] = useState("");
   const [desk, setDesk] = useState(readDesk);
   const [loading, setLoading] = useState(false);
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const active = desk.chats.find((chat) => chat.id === desk.activeId) ?? desk.chats[0];
   const bubbles = active.bubbles;
@@ -164,16 +157,12 @@ export function AiPage() {
    * @param raw 用户输入或快捷问题
    */
   async function send(raw: string) {
-    const content = raw.trim();
-    const files = attachments;
-    if ((!content && !files.length) || loading) return;
-    const messageText = content || "请根据附件处理。";
+    const messageText = raw.trim();
+    if (!messageText || loading) return;
     const localId = activeRef.current.id;
     const serverId = activeRef.current.serverId;
     const assistantId = newId();
-    const userText = files.length ? `${messageText}\n附件：${files.map((file) => file.name).join("、")}` : messageText;
     setText("");
-    setAttachments([]);
     setDesk((current) => {
       const chat = current.chats.find((item) => item.id === localId);
       const named = chat?.bubbles.some((bubble) => bubble.role === "user");
@@ -182,7 +171,7 @@ export function AiPage() {
         localId,
         (items) => [
           ...items,
-          { id: newId(), role: "user", content: userText },
+          { id: newId(), role: "user", content: messageText },
           { id: assistantId, role: "assistant", content: "", streaming: true, files: [] },
         ],
         { title: named ? chat?.title : chatTitle(messageText), updatedAt: Date.now() },
@@ -195,7 +184,7 @@ export function AiPage() {
     try {
       await postEventStream(
         "/api/ai/chat",
-        { message: messageText, channel: "portal", conversationId: serverId, attachments: files },
+        { message: messageText, channel: "portal", conversationId: serverId },
         abort.signal,
         (event) => applyEvent(assistantId, event),
       );
@@ -248,7 +237,6 @@ export function AiPage() {
     abortRef.current = null;
     setLoading(false);
     setText("");
-    setAttachments([]);
   }
 
   /**
@@ -287,28 +275,6 @@ export function AiPage() {
     });
   }
 
-  /**
-   * 读取一个本地附件。超过 2MB 或超过 4 个时只提示。
-   * @param file 选择的文件
-   */
-  async function addAttachment(file: File) {
-    if (attachments.length >= 4) {
-      message.warning("一次最多附加 4 个文件");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      message.error("单个附件不能超过 2MB");
-      return;
-    }
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-    setAttachments((current) => [...current, { name: file.name, mime: file.type || "application/octet-stream", dataUrl }]);
-  }
-
   const items = bubbles.map((bubble) => ({
     key: bubble.id,
     role: bubble.role,
@@ -337,12 +303,12 @@ export function AiPage() {
 
   return (
     <Card
-      className="flex min-h-[calc(100dvh-8.5rem)] flex-1 flex-col [&_.ant-card-body]:flex [&_.ant-card-body]:min-h-0 [&_.ant-card-body]:flex-1 [&_.ant-card-body]:flex-col [&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
+      className="flex h-[calc(100dvh-12.5rem)] flex-col overflow-hidden md:h-[calc(100dvh-8.5rem)] [&_.ant-card-body]:flex [&_.ant-card-body]:min-h-0 [&_.ant-card-body]:flex-1 [&_.ant-card-body]:flex-col [&_.ant-card-body]:overflow-hidden [&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
       title="问库存"
-      extra="可以上传附件并生成报告，不能办理出入库"
+      extra="可以生成报告，不能办理出入库"
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
-        <aside className="max-h-40 w-full shrink-0 overflow-auto md:max-h-none md:w-[200px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden md:flex-row md:gap-4">
+        <aside className="max-h-40 w-full shrink-0 overflow-auto md:h-full md:max-h-none md:min-h-0 md:w-[200px]">
           <Conversations
             items={desk.chats.map((chat) => ({ key: chat.id, label: chat.title }))}
             activeKey={active.id}
@@ -357,9 +323,9 @@ export function AiPage() {
             })}
           />
         </aside>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 [&_.ant-bubble-start]:pe-0">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden [&_.ant-bubble-start]:pe-0">
         {bubbles.length === 0 ? (
-          <div className="grid flex-1 place-items-center">
+          <div className="grid min-h-0 flex-1 place-items-center overflow-auto">
             <Prompts
               title="可以这样问"
               items={prompts}
@@ -370,43 +336,20 @@ export function AiPage() {
             />
           </div>
         ) : (
-          <Bubble.List autoScroll items={items} role={roles} style={{ flex: 1, minHeight: 0 }} />
+          <Bubble.List autoScroll items={items} role={roles} style={{ flex: 1, minHeight: 0, height: "100%", overflow: "hidden" }} />
         )}
-        {attachments.length ? (
-          <div className="flex flex-wrap gap-2">
-            {attachments.map((file, index) => (
-              <Tag key={`${file.name}-${index}`} closable onClose={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
-                {file.name}
-              </Tag>
-            ))}
-          </div>
-        ) : null}
         <Sender
           value={text}
           loading={loading}
-          placeholder="可以提问，或附加表格、图片后让助手分析"
+          placeholder="输入想问的库存问题"
           onChange={setText}
           onCancel={() => abortRef.current?.abort()}
           onSubmit={(value) => void send(value)}
+          onPasteFile={() => message.warning("这里只能输入文字")}
           suffix={(_, { components }) => {
             const { SendButton, LoadingButton } = components;
-            return loading ? <LoadingButton /> : <SendButton disabled={!text.trim() && !attachments.length} />;
+            return loading ? <LoadingButton /> : <SendButton disabled={!text.trim()} />;
           }}
-          footer={
-            <Upload
-              multiple
-              showUploadList={false}
-              accept="image/png,image/jpeg,image/webp,image/gif,.csv,.txt,.xlsx,.xls,.json"
-              beforeUpload={(file) => {
-                void addAttachment(file).catch(() => message.error("附件读取失败"));
-                return false;
-              }}
-            >
-              <Button size="small" icon={<PaperClipOutlined />} disabled={loading}>
-                附件
-              </Button>
-            </Upload>
-          }
         />
         </div>
       </div>

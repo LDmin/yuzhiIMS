@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { AiChannel, AppRole, isAdminRole, isToolAllowed } from "@yuzhi/shared";
+import { AiChannel, AppRole, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 import { AuthUser } from "../auth/auth.decorators";
 import { InventoryService } from "../inventory/inventory.service";
@@ -10,6 +10,8 @@ import { PrismaService } from "../prisma/prisma.module";
 import { IncomingAttachment, prepareAttachments } from "./attachments";
 import { purgeExpiredDownloads, writeDownload } from "./downloads";
 import { auditMasterData, listExceptions } from "./insights";
+import { loadSystemPrompts } from "./prompts";
+import { buildToolSchemas } from "./tools";
 
 export type ChatEvent =
   | { type: "conversation"; conversationId: string }
@@ -141,8 +143,9 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
     input: { conversationId?: string; message?: string; channel: AiChannel; attachments?: IncomingAttachment[] },
     signal?: AbortSignal,
   ): AsyncGenerator<ChatEvent> {
-    const prepared = prepareAttachments(input.message ?? "", input.attachments);
     const channel = input.channel;
+    if (channel === "portal" && input.attachments?.length) throw new BadRequestException("前台只能输入文字");
+    const prepared = prepareAttachments(input.message ?? "", channel === "portal" ? [] : input.attachments);
     const role = user.role as AppRole;
     let conversation = input.conversationId
       ? await this.prisma.aiConversation.findFirst({ where: { id: input.conversationId, userId: user.id, channel } })
@@ -167,6 +170,7 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       where: { conversationId: conversation.id },
       orderBy: { createdAt: "asc" },
     });
+    const systemPrompt = await loadSystemPrompts(this.prisma);
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: "system", content: systemPrompt(channel, role) },
       ...history.map((message) => ({ role: message.role as "user" | "assistant", content: message.content })),
@@ -186,7 +190,7 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       baseURL: this.config.get<string>("AI_BASE_URL") || "https://api.openai.com/v1",
     });
     const model = this.config.get<string>("AI_MODEL") || "gpt-4o-mini";
-    const tools = this.toolSchemas(channel, role);
+    const tools = buildToolSchemas(channel, role);
     let reply = "";
     let saved = false;
     const usage = emptyUsage();
@@ -304,86 +308,6 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 按入口和角色筛出模型可以调用的工具定义。
-   * @param channel 对话入口
-   * @param role 当前用户角色
-   * @returns 工具的 JSON Schema 列表
-   */
-  private toolSchemas(channel: AiChannel, role: AppRole): OpenAI.Chat.Completions.ChatCompletionTool[] {
-    const all: OpenAI.Chat.Completions.ChatCompletionTool[] = [
-      tool("search_items", "按 SKU 或名称搜索物料和库存", { query: { type: "string" } }, ["query"]),
-      tool("get_stock", "查看一个 SKU 的库存、再订货点和 EOQ", { sku: { type: "string" } }, ["sku"]),
-      tool("list_transactions", "查看某个 SKU 的近期出入库流水", { sku: { type: "string" } }, ["sku"]),
-      tool("get_reorder_suggestions", "列出现存量加在途量已经降到再订货点及以下的物料", {}, []),
-      tool("list_exceptions", "列出需求突变、连续零需求、调整过多或预测误差变大的物料。只读，不改数据。", {}, []),
-      tool(
-        "suggest_replenishment",
-        "把跌破再订货点的物料按供应商归成补货建议。只返回建议，不生成入库单。",
-        {},
-        [],
-      ),
-      tool(
-        "simulate_plan",
-        "按新的提前期或需求倍数试算安全库存、再订货点和订货量。不写入计划。leadTimeDays 与 demandFactor 至少给一个。",
-        {
-          sku: { type: "string" },
-          leadTimeDays: { type: "number" },
-          demandFactor: { type: "number" },
-        },
-        ["sku"],
-      ),
-      tool(
-        "compare_forecast_methods",
-        "比较六种预测方法的历史误差，并建议是否更换。不修改物料上的方法。",
-        { sku: { type: "string" } },
-        ["sku"],
-      ),
-      tool("audit_master_data", "检查缺少供应商、需求不足、预测过期或名称重复的物料。只读。", {}, []),
-      tool("explain_planning", "解释某个 SKU 的预测、安全库存、再订货点和 EOQ", { sku: { type: "string" } }, ["sku"]),
-      tool("create_inbound", "办理一行入库", { sku: { type: "string" }, qty: { type: "number" }, note: { type: "string" } }, ["sku", "qty"]),
-      tool("create_outbound", "办理一行出库", { sku: { type: "string" }, qty: { type: "number" }, note: { type: "string" } }, ["sku", "qty"]),
-      tool(
-        "post_stock_batch",
-        "按表格或图片中的多行明细，一次办理入库或出库。不要逐行调用。",
-        {
-          type: { type: "string", enum: ["inbound", "outbound"] },
-          note: { type: "string" },
-          lines: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: { sku: { type: "string" }, qty: { type: "number" } },
-              required: ["sku", "qty"],
-            },
-          },
-        },
-        ["type", "lines"],
-      ),
-      tool("adjust_stock", "按带符号的数量调整库存，正数增加，负数减少", { sku: { type: "string" }, qty: { type: "number" }, note: { type: "string" } }, ["sku", "qty"]),
-      tool(
-        "create_download",
-        "生成可下载的报告、表格、演示文稿或图片。格式用 csv、md、html、txt、xlsx、pptx 或 png。png 的 content 必须是完整 HTML，服务端会把它渲染成图片。",
-        {
-          filename: { type: "string" },
-          format: { type: "string", enum: ["csv", "md", "html", "txt", "xlsx", "pptx", "png"] },
-          title: { type: "string" },
-          content: { type: "string" },
-          rows: { type: "array", items: { type: "array", items: { type: "string" } } },
-          slides: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: { title: { type: "string" }, bullets: { type: "array", items: { type: "string" } } },
-            },
-          },
-        },
-        ["filename", "format"],
-      ),
-    ];
-    return all.filter((item) => item.type === "function" && isToolAllowed(channel, role, item.function.name));
-  }
-
-  /**
    * 执行流式响应里累计好的一次工具调用，并记下结果。
    * 参数无法解析时不抛出，改记为失败，保证每个工具调用都有一条结果。
    * @param call 累计后的工具调用
@@ -451,14 +375,14 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
     if (name === "post_stock_batch") return this.postBatch(args, user, conversationId);
     if (name === "create_download") return this.createDownload(args, user.id);
     const sku = String(args.sku ?? "");
-    const qty = Number(args.qty);
+    const quantity = Number(args.quantity);
     const note = args.note ? String(args.note) : "AI 办理";
     const type = name === "create_inbound" ? "inbound" : name === "create_outbound" ? "outbound" : "adjust";
     return this.inventory.createDocument({
       type,
       source: "ai",
       note,
-      lines: [{ sku, qty }],
+      lines: [{ sku, qty: quantity }],
       userId: user.id,
       conversationId,
     });
@@ -478,10 +402,10 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException("一次请提交 1 到 100 行明细");
     }
     const lines = args.lines.map((line) => {
-      const row = line && typeof line === "object" ? (line as { sku?: unknown; qty?: unknown }) : {};
-      const qty = Number(row.qty);
-      if (!row.sku || !Number.isFinite(qty) || qty <= 0) throw new BadRequestException("每一行都需要 SKU 和大于 0 的数量");
-      return { sku: String(row.sku), qty };
+      const row = line && typeof line === "object" ? (line as { sku?: unknown; quantity?: unknown }) : {};
+      const quantity = Number(row.quantity);
+      if (!row.sku || !Number.isFinite(quantity) || quantity <= 0) throw new BadRequestException("每一行都需要 SKU 和大于 0 的数量");
+      return { sku: String(row.sku), qty: quantity };
     });
     return this.inventory.createDocument({
       type,
@@ -692,21 +616,6 @@ function toolSummary(result: unknown): { docNo?: string; error?: string; sku?: s
 }
 
 /**
- * 按入口生成系统提示。附件分析和文件生成两边都可用，批量出入库只在后台。
- * @param channel 对话入口
- * @param role 当前用户角色
- * @returns 系统提示
- */
-function systemPrompt(channel: AiChannel, role: AppRole) {
-  const files =
-    "用户可能附上表格或图片。表格内容已经转成文本，图片附在消息里。需要下载的报告、表格、PPT 或图片，调用 create_download，不要把整份文件贴进回复。用户要图片、海报或 PNG 时，format 用 png，content 写完整 HTML：内联样式，宽度约 960 像素，使用系统字体，不要外链、脚本和 100vh。";
-  if (channel === "admin" && isAdminRole(role)) {
-    return `你是库存管理系统的后台助手。可以查询库存，并调用工具办理入库、出库和调整。不要编造单据号、SKU 或数量。工具失败时说明原因。再订货点等于提前期需求加安全库存，建议订货量是 EOQ。单行出入库在 SKU 和数量明确时直接调用对应工具。多行明细调用一次 post_stock_batch，type 用 inbound 或 outbound。例外、按供应商补货、情景试算、预测方法比较和主数据体检只读，不要据此自动入库。${files}`;
-  }
-    return `你是库存查询助手。只能查询库存、流水和计划结果，不能办理出入库。可以用 list_exceptions、suggest_replenishment、simulate_plan、compare_forecast_methods 和 audit_master_data 做只读分析，这些结果都不会写入系统。${files}`;
-}
-
-/**
  * 判断模型是否因为不支持图片而拒绝了这次请求。
  * @param error 模型接口抛出的错误
  * @returns 像是图片能力不支持时为 true
@@ -714,28 +623,4 @@ function systemPrompt(channel: AiChannel, role: AppRole) {
 function visionRejected(error: unknown) {
   const text = error instanceof Error ? error.message : "";
   return /image|vision|multimodal|image_url/i.test(text);
-}
-
-/**
- * 组装一个 OpenAI function 工具定义。
- * @param name 工具名
- * @param description 给模型看的用途说明
- * @param properties 参数字段
- * @param required 必填字段
- * @returns 函数工具定义
- */
-function tool(
-  name: string,
-  description: string,
-  properties: Record<string, unknown>,
-  required: string[],
-): OpenAI.Chat.Completions.ChatCompletionTool {
-  return {
-    type: "function",
-    function: {
-      name,
-      description,
-      parameters: { type: "object", properties, required, additionalProperties: false },
-    },
-  };
 }

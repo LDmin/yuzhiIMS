@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: "127.0.0.1",
       port: Number(env.ADMIN_PORT || 5173),
-      proxy: { "/api": `http://127.0.0.1:${apiPort}` },
+      proxy: { "/api": { target: `http://127.0.0.1:${apiPort}`, timeout: 300_000, proxyTimeout: 300_000 } },
     },
   };
 });

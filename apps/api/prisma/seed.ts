@@ -3,6 +3,7 @@ import { join } from "path";
 import { AbcClass } from "../src/generated/prisma/client";
 import bcrypt from "bcryptjs";
 import { planItem } from "@yuzhi/planning";
+import { DEFAULT_AI_PROMPTS } from "../src/ai/prompts";
 import { createPrismaClient } from "../src/prisma/create-client";
 
 const prisma = createPrismaClient();
@@ -105,6 +106,7 @@ function productPhotos(sku: string, name: string, group: "TOP" | "PANTS" | "HAT"
  */
 async function main() {
   await prisma.aiToolCall.deleteMany();
+  await prisma.aiPrompt.deleteMany();
   await prisma.aiFile.deleteMany();
   await prisma.aiMessage.deleteMany();
   await prisma.aiConversation.deleteMany();
@@ -130,6 +132,7 @@ async function main() {
   await prisma.metadataField.deleteMany();
   await prisma.user.deleteMany();
 
+  await prisma.aiPrompt.createMany({ data: DEFAULT_AI_PROMPTS.map((item) => ({ ...item })) });
   await prisma.user.createMany({
     data: [
       {

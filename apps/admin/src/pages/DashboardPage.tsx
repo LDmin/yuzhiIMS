@@ -307,11 +307,6 @@ export function DashboardPage() {
             <TrendChart points={stock.demand} series={[{ key: "demand", name: "需求", color: "#1f6b4a" }]} emptyText="还没有需求记录" />
           </Card>
         ) : null}
-        {data.people ? (
-          <Card title="成员权限">
-            <Columns rows={data.people.bars.map((row) => ({ label: row.name, value: row.count }))} />
-          </Card>
-        ) : null}
       </div>
 
       <div className={stock ? "grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(280px,420px)_minmax(0,1fr)]" : "grid grid-cols-1 items-start gap-3"}>
@@ -470,41 +465,6 @@ function RankBars(props: { rows: Array<{ label: string; hint: string; value: num
         data: props.rows.map((row) => row.value),
         barWidth: 14,
         itemStyle: { color: "#1f6b4a", borderRadius: [0, 6, 6, 0] },
-      },
-    ],
-  };
-  return <EChart option={option} />;
-}
-
-/**
- * 纵向柱，用来比较人数或单据数。
- * @param rows 标签和数值
- */
-function Columns(props: { rows: Array<{ label: string; value: number }> }) {
-  const option: echarts.EChartsOption = {
-    tooltip: { trigger: "axis", ...tip, valueFormatter: (value) => qty(asNumber(value), 0) },
-    grid: { left: 36, right: 12, top: 16, bottom: 28 },
-    xAxis: {
-      type: "category",
-      data: props.rows.map((row) => row.label),
-      axisLabel: { color: "#5c675f", fontSize: 11 },
-      axisLine: { lineStyle: { color: "#efeae2" } },
-      axisTick: { show: false },
-    },
-    yAxis: {
-      type: "value",
-      minInterval: 1,
-      axisLabel: { color: "#5c675f", fontSize: 11 },
-      splitLine: { lineStyle: { color: "#efeae2" } },
-      axisLine: { show: false },
-      axisTick: { show: false },
-    },
-    series: [
-      {
-        type: "bar",
-        data: props.rows.map((row) => row.value),
-        barWidth: 28,
-        itemStyle: { color: "#1f6b4a", borderRadius: [6, 6, 0, 0] },
       },
     ],
   };

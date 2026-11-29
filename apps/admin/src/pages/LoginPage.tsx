@@ -61,7 +61,7 @@ export function LoginPage() {
             description={
               <>
                 <div>管理员 admin / admin123</div>
-                <div>超级管理员 superadmin / super123，可配置元数据</div>
+                <div>超级管理员 superadmin / super123，可配置元数据和评测</div>
                 <div>有入库或出库权限的成员可以进入后台</div>
                 <div>只有查询权限的账号不能进入后台</div>
               </>

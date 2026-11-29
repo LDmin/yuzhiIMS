@@ -7,7 +7,9 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "node dist/main.js",
-    "db:setup": "prisma generate && prisma migrate deploy && prisma db seed"
+    "db:setup": "prisma generate && prisma migrate deploy && prisma db seed",
+    "eval": "tsx src/ai/eval/run.ts",
+    "eval:score": "tsx --test src/ai/eval/score.test.ts src/ai/eval/file.test.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

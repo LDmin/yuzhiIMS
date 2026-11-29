@@ -386,6 +386,16 @@ model InventoryTransaction {
   @@map("inventory_transactions")
 }
 
+model AiPrompt {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  content   String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_prompts")
+}
+
 model AiConversation {
   id        String      @id @default(cuid())
   channel   AiChannel

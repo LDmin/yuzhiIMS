@@ -9,7 +9,9 @@ import { DocumentsPage } from "./pages/DocumentsPage";
 import { ItemDetailPage } from "./pages/ItemDetailPage";
 import { ItemsPage } from "./pages/ItemsPage";
 import { LoginPage } from "./pages/LoginPage";
+import { EvalPage } from "./pages/EvalPage";
 import { MetadataPage } from "./pages/MetadataPage";
+import { PromptsPage } from "./pages/PromptsPage";
 import { UsersPage } from "./pages/UsersPage";
 
 const { Header, Sider, Content } = Layout;
@@ -30,16 +32,26 @@ function Shell() {
         ? "/ai"
         : location.pathname.startsWith("/metadata")
           ? "/metadata"
-          : location.pathname.startsWith("/users")
-            ? "/users"
-            : "/";
+          : location.pathname.startsWith("/prompts")
+            ? "/prompts"
+            : location.pathname.startsWith("/eval")
+            ? "/eval"
+            : location.pathname.startsWith("/users")
+              ? "/users"
+              : "/";
   const admin = isAdminRole(user?.role ?? "viewer");
   const menuItems = [
     { key: "/", label: "总览" },
     { key: "/items", label: "物料与计划" },
     { key: "/documents", label: "出入库" },
     ...(admin ? [{ key: "/users", label: "人员" }, { key: "/ai", label: "AI 助手" }] : []),
-    ...(user?.role === "super_admin" ? [{ key: "/metadata", label: "元数据" }] : []),
+    ...(user?.role === "super_admin"
+      ? [
+          { key: "/metadata", label: "元数据" },
+          { key: "/prompts", label: "AI 提示词" },
+          { key: "/eval", label: "模型评测" },
+        ]
+      : []),
   ];
   const menu = (
     <Menu
@@ -125,11 +137,11 @@ function RequireFullAdmin(props: { children: ReactNode }) {
 }
 
 /**
- * 元数据只对超级管理员开放。
+ * 元数据和评测只对超级管理员开放。
  */
-function RequireSuperAdmin() {
+function RequireSuperAdmin(props: { children: ReactNode }) {
   if (currentUser()?.role !== "super_admin") return <Navigate to={adminHome(currentUser())} replace />;
-  return <MetadataPage />;
+  return props.children;
 }
 
 const router = createBrowserRouter([
@@ -144,7 +156,9 @@ const router = createBrowserRouter([
       { path: "documents", element: <DocumentsPage /> },
       { path: "users", element: <RequireFullAdmin><UsersPage /></RequireFullAdmin> },
       { path: "ai", element: <RequireFullAdmin><AiPage /></RequireFullAdmin> },
-      { path: "metadata", element: <RequireSuperAdmin /> },
+      { path: "metadata", element: <RequireSuperAdmin><MetadataPage /></RequireSuperAdmin> },
+      { path: "prompts", element: <RequireSuperAdmin><PromptsPage /></RequireSuperAdmin> },
+      { path: "eval", element: <RequireSuperAdmin><EvalPage /></RequireSuperAdmin> },
     ],
   },
 ]);
