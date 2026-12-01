@@ -8,6 +8,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { ProductPage } from "./pages/ProductPage";
 import { ProductsPage } from "./pages/ProductsPage";
 import { SearchPage } from "./pages/SearchPage";
+import { SsoPage } from "./pages/SsoPage";
 import { StockPage } from "./pages/StockPage";
 
 /**
@@ -122,6 +123,7 @@ function Allow(props: { query?: boolean; stock?: boolean; children: ReactNode })
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
+  { path: "/sso", element: <SsoPage /> },
   {
     path: "/",
     element: <RequireUser />,

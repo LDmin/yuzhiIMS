@@ -2,7 +2,7 @@ import { isAdminRole } from "@yuzhi/shared";
 import { Button, Drawer, Layout, Menu } from "antd";
 import { useState, type ReactNode } from "react";
 import { Navigate, Outlet, RouterProvider, createBrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { adminHome, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
+import { adminHome, api, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
 import { AiPage } from "./pages/AiPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
@@ -85,14 +85,29 @@ function Shell() {
             </Button>
             <span className="truncate">{user?.displayName ?? "管理员"}</span>
           </span>
-          <Button
-            onClick={() => {
-              clearSession();
-              navigate("/login");
-            }}
-          >
-            退出
-          </Button>
+          <span className="flex items-center gap-2">
+            <Button
+              onClick={() => {
+                void api<{ portalUrl: string }>("/api/auth/sso/portal", { method: "POST" })
+                  .then((result) => {
+                    window.open(result.portalUrl, "_blank", "noopener,noreferrer");
+                  })
+                  .catch((err: unknown) => {
+                    window.alert(err instanceof Error ? err.message : "进入前台失败");
+                  });
+              }}
+            >
+              进入前台
+            </Button>
+            <Button
+              onClick={() => {
+                clearSession();
+                navigate("/login");
+              }}
+            >
+              退出
+            </Button>
+          </span>
         </Header>
         <Content className="!p-3 sm:!p-4 md:!px-6 md:!pb-12 md:!pt-5">
           <Outlet />

@@ -86,6 +86,7 @@ model User {
   canOutbound   Boolean          @default(false) @map("can_outbound")
   createdAt     DateTime         @default(now()) @map("created_at")
   accounts      Account[]
+  ssoTickets    SsoTicket[]
   documents     StockDocument[]
   conversations AiConversation[]
   aiFiles       AiFile[]
@@ -110,6 +111,21 @@ model Account {
   @@unique([provider, providerAccountId])
   @@index([userId])
   @@map("accounts")
+}
+
+/// 后台跳前台的一次性票据。purpose 固定为 portal，不支持反向。
+model SsoTicket {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  userId    String    @map("user_id")
+  purpose   String
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sso_tickets")
 }
 
 model MetadataField {

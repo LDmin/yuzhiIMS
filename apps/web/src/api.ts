@@ -113,9 +113,11 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(path, { ...options, headers });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401 && !path.endsWith("/auth/login")) {
+  if (response.status === 401 && !path.endsWith("/auth/login") && !path.endsWith("/auth/sso/exchange")) {
     clearSession();
-    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+    if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/sso")) {
+      window.location.href = "/login";
+    }
   }
   if (!response.ok) {
     const message = (data as { message?: string | string[] }).message;
