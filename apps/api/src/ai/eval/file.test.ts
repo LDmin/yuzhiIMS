@@ -20,6 +20,37 @@ describe("parseEvalFile", () => {
     assert.deepEqual(parsed.map(slim), EVAL_CASES.map(slim));
   });
 
+  it("文字期望来回后保留，旧表没有这一列也能解析", () => {
+    const withText = EVAL_CASES.map((item, index) => (index === 0 ? { ...item, replyIncludes: ["库存", "补货"] } : item));
+    const book = XLSX.read(casesToWorkbook(withText), { type: "buffer" });
+    const grid = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets.cases, { header: 1, defval: "", raw: true });
+    const parsed = parseEvalFile({ cases: gridToCases(grid) });
+    assert.deepEqual(parsed[0].replyIncludes, ["库存", "补货"]);
+    assert.equal(parsed[1].replyIncludes, undefined);
+
+    const header = grid[0] as unknown[];
+    const column = header.indexOf("replyIncludes");
+    const legacy = grid.map((row) => (Array.isArray(row) ? row.filter((_, index) => index !== column) : row));
+    const legacyParsed = parseEvalFile({ cases: gridToCases(legacy) });
+    assert.equal(legacyParsed[0].replyIncludes, undefined);
+  });
+
+  it("标识可以用中文", () => {
+    const cases = parseEvalFile({
+      cases: [
+        {
+          id: "给我讲个笑话",
+          channel: "portal",
+          role: "viewer",
+          message: "给我讲个笑话",
+          acceptTools: [],
+          replyIncludes: ["库存", "补货"],
+        },
+      ],
+    });
+    assert.equal(cases[0].id, "给我讲个笑话");
+  });
+
   it("拒绝不存在的工具和重复编号", () => {
     assert.throws(
       () =>

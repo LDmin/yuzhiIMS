@@ -28,6 +28,7 @@ async function main() {
       const detail = result.calls.length ? result.calls.map((call) => `${call.name} ${JSON.stringify(call.arguments)}`).join(" | ") : "无工具调用";
       console.log(`${result.pass ? "通过" : "失败"}  ${result.id}`);
       console.log(`  ${detail}`);
+      if (result.reply) console.log(`  回复：${result.reply}`);
       for (const reason of result.reasons) console.log(`  ${reason}`);
     }
     console.log(`\n${report.passed}/${report.total} 通过，模型 ${report.model}`);

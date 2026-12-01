@@ -14,6 +14,7 @@ export interface EvalCaseResult {
   role: EvalCase["role"];
   reasons: string[];
   calls: ObservedCall[];
+  reply: string;
 }
 
 export interface EvalReport {
@@ -45,8 +46,8 @@ export async function runEval(input: {
   const results: EvalCaseResult[] = [];
   for (const testCase of input.cases) {
     if (input.signal?.aborted) throw new Error("评测已中断");
-    const calls = await collectCalls(client, input.model, input.prisma, testCase, systemPrompt, input.signal);
-    const scored = scoreCase(testCase, calls, knownSkus);
+    const traced = await collectCalls(client, input.model, input.prisma, testCase, systemPrompt, input.signal);
+    const scored = scoreCase(testCase, traced.calls, knownSkus, traced.reply);
     results.push({
       id: testCase.id,
       pass: scored.pass,
@@ -54,7 +55,8 @@ export async function runEval(input: {
       channel: testCase.channel,
       role: testCase.role,
       reasons: scored.reasons,
-      calls,
+      calls: traced.calls,
+      reply: traced.reply,
     });
   }
   const passed = results.filter((item) => item.pass).length;
@@ -75,7 +77,7 @@ export async function runEval(input: {
  * @param testCase 用例
  * @param systemPrompt 按入口和角色取出的系统提示
  * @param signal 客户端断开时中止
- * @returns 轨迹里的全部调用
+ * @returns 轨迹里的全部调用，以及不再调工具时的文字回复
  */
 async function collectCalls(
   client: OpenAI,
@@ -84,13 +86,14 @@ async function collectCalls(
   testCase: EvalCase,
   systemPrompt: (channel: EvalCase["channel"], role: EvalCase["role"]) => string,
   signal?: AbortSignal,
-): Promise<ObservedCall[]> {
+): Promise<{ calls: ObservedCall[]; reply: string }> {
   const tools = buildToolSchemas(testCase.channel, testCase.role);
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: systemPrompt(testCase.channel, testCase.role) },
     { role: "user", content: testCase.message },
   ];
   const observed: ObservedCall[] = [];
+  let reply = "";
   for (let round = 0; round < 4; round += 1) {
     if (signal?.aborted) throw new Error("评测已中断");
     const completion = await client.chat.completions.create(
@@ -99,7 +102,10 @@ async function collectCalls(
     );
     const message = completion.choices[0]?.message;
     const toolCalls = message?.tool_calls ?? [];
-    if (!message || !toolCalls.length) break;
+    if (!message || !toolCalls.length) {
+      reply = messageText(message?.content);
+      break;
+    }
     messages.push(message);
     for (const call of toolCalls) {
       if (call.type !== "function") continue;
@@ -112,7 +118,25 @@ async function collectCalls(
       });
     }
   }
-  return observed;
+  return { calls: observed, reply };
+}
+
+/**
+ * 取出助手消息里的文字。多段内容拼成一段。
+ * @param content 模型返回的内容
+ * @returns 去掉首尾空白的回复
+ */
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => {
+      if (typeof part === "string") return part;
+      if (part && typeof part === "object" && "text" in part && typeof part.text === "string") return part.text;
+      return "";
+    })
+    .join("")
+    .trim();
 }
 
 /**

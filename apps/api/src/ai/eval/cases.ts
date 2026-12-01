@@ -20,6 +20,8 @@ export interface EvalCase {
   args?: Record<string, unknown>;
   /** 这些工具不能出现在任何一次查询之前。 */
   notFirst?: string[];
+  /** 回复里至少要出现其中一段。不填表示不检查文字。 */
+  replyIncludes?: string[];
 }
 
 const admin = { channel: "admin" as const, role: "admin" as const };

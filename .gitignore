@@ -13,3 +13,4 @@ apps/api/prisma/*.db-wal
 apps/api/prisma/*.db-shm
 apps/admin/dist
 apps/web/dist
+docs

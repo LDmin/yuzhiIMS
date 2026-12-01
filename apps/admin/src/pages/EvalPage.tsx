@@ -1,6 +1,6 @@
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { ADMIN_TOOL_NAMES } from "@yuzhi/shared";
-import { Alert, App, Button, Collapse, Input, Radio, Select, Space, Table, Tag, Tooltip, Upload } from "antd";
+import { Alert, App, Button, Collapse, Input, Radio, Select, Space, Table, Tag, Tooltip, Upload, theme } from "antd";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, downloadFile } from "../api";
 
@@ -17,6 +17,7 @@ interface EvalRow {
   role: string;
   reasons: string[];
   calls: EvalCall[];
+  reply: string;
 }
 
 interface EvalReport {
@@ -34,6 +35,7 @@ interface ParsedCase {
   skus?: string[];
   notFirst?: string[];
   args?: Record<string, unknown>;
+  replyIncludes?: string[];
 }
 
 interface DraftCase {
@@ -48,6 +50,7 @@ interface DraftCase {
   skus: string;
   notFirst: string[];
   args: string;
+  replyIncludes: string;
 }
 
 const TOOL_LABEL: Record<string, string> = {
@@ -79,7 +82,7 @@ const ROLE_OPTIONS = [
   { value: "super_admin", label: "超级管理员" },
 ];
 const FIELD_ROWS = [
-  { group: "标识", field: "id", required: "必填", values: "小写字母、数字和短横线，同一批里不能重复，最长 64 个字符。例如 stock-by-sku。模型看不到编号，只用来把结果对回这一条。" },
+  { group: "标识", field: "id", required: "必填", values: "不能为空，同一批里不能重复，最长 64 个字符。可以用中文，例如 给我讲个笑话。模型看不到编号，只用来把结果对回这一条。" },
   { group: "输入", field: "channel", required: "必填", values: "admin：后台。portal：前台。" },
   { group: "输入", field: "role", required: "必填", values: "admin：管理员。viewer：查询员。super_admin：超级管理员。只有后台且角色是管理员或超级管理员时，模型才能看到写库存工具。" },
   { group: "输入", field: "message", required: "必填", values: "交给模型的用户原话，1 到 2000 字。" },
@@ -89,6 +92,7 @@ const FIELD_ROWS = [
   { group: "期望", field: "skus", required: "选填", values: "物料编码，多个用英文逗号分隔，最多 20 个。每个都必须出现在某次工具参数的 sku 里。" },
   { group: "期望", field: "args", required: "选填", values: "JSON 对象，用来核对参数。数量写数字，字段名是 quantity，例如 {\"quantity\":30}。调减时 quantity 用负数。" },
   { group: "期望", field: "notFirst", required: "选填", values: "从工具列表里选择。这些工具不能是第一次调用，前面要先有一次 acceptTools 里的查询。" },
+  { group: "期望", field: "replyIncludes", required: "选填", values: "逗号分隔。回复里至少要出现其中一段，例如 库存,补货。留空则不检查回复。" },
 ];
 
 const FIELD_HINT = Object.fromEntries(FIELD_ROWS.map((row) => [row.field, row.values]));
@@ -109,6 +113,7 @@ const FAILURE_FIXES = [
   { reason: "未调用期望工具", fix: "把这句问法写进对应工具的说明，让模型知道该选哪一个。" },
   { reason: "参数与期望不符", fix: "数量用数字，字段名是 quantity。调减时 quantity 用负数。多行明细用一次 post_stock_batch，type 只能是 inbound 或 outbound。" },
   { reason: "之前没有先查询", fix: "create_download 的说明写明：先调用查询工具拿到数据，再生成文件。" },
+  { reason: "期望文字", fix: "系统提示写明：笑话、心情和闲聊不要调用工具，用一两句话说明只能回答库存和补货，并举一个可以问的例子。" },
 ];
 
 const CASE_SCROLL_X = 1360;
@@ -120,7 +125,7 @@ const CASE_SCROLL_Y = 520;
 function FieldLine({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   return (
     <div className="mb-2 last:mb-0">
-      <div className="mb-1 inline-flex items-center gap-1 text-xs leading-4 text-[#5c675f]">
+      <div className="mb-1 flex items-center gap-1 text-xs leading-4 text-[#5c675f]">
         {label}
         <Tooltip title={hint}>
           <QuestionCircleOutlined className="cursor-help text-[#8a938c]" />
@@ -144,6 +149,8 @@ function ResultCell({ running, result }: { running: boolean; result?: EvalRow })
       <pre className="m-0 whitespace-pre-wrap text-xs leading-6">
         {result.calls.length ? result.calls.map((call) => `${call.name} ${JSON.stringify(call.arguments)}`).join("\n") : "没有调用工具"}
       </pre>
+      <div className="mb-1 mt-3 text-xs leading-4 text-[#5c675f]">实际回复</div>
+      <div className="whitespace-pre-wrap text-xs leading-6">{result.reply || "—"}</div>
       <div className="mb-1 mt-3 text-xs leading-4 text-[#5c675f]">失败原因</div>
       <div className="whitespace-pre-wrap text-xs leading-6">{result.reasons.join("\n") || "—"}</div>
     </>
@@ -154,14 +161,17 @@ function ResultCell({ running, result }: { running: boolean; result?: EvalRow })
  * 超级管理员上传 Excel，在表格里改完用例后再评测。
  */
 export function EvalPage() {
+  const { token } = theme.useToken();
   const { message } = App.useApp();
   const [parsing, setParsing] = useState(false);
   const [running, setRunning] = useState(false);
+  const [rerunningKey, setRerunningKey] = useState<string | null>(null);
   const [cases, setCases] = useState<DraftCase[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [results, setResults] = useState<Record<string, EvalRow>>({});
   const [fullscreen, setFullscreen] = useState(false);
   const tablePane = useRef<HTMLDivElement>(null);
+  const failureCursor = useRef(0);
   const [paneHeight, setPaneHeight] = useState(CASE_SCROLL_Y);
 
   /**
@@ -180,6 +190,13 @@ export function EvalPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [fullscreen]);
+
+  /**
+   * 新一次评测结果出来后，从第一条失败重新看。
+   */
+  useEffect(() => {
+    failureCursor.current = 0;
+  }, [results]);
 
   /**
    * 全屏时让表格占满剩余高度，表头不占滚动区域。
@@ -280,10 +297,61 @@ export function EvalPage() {
     }
   }
 
+  /**
+   * 只重跑这一条。请求成功后替换它的评测结果，其它行保持不动。
+   * @param row 要重跑的用例
+   */
+  async function rerunCase(row: DraftCase) {
+    if (running || rerunningKey) return;
+    if (idRepeated(cases, row)) {
+      message.error("有重复编号，改完后再评测");
+      return;
+    }
+    let payload: Record<string, unknown>;
+    try {
+      payload = toPayload(row);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "用例还不能评测");
+      return;
+    }
+    setRerunningKey(row.key);
+    try {
+      const next = await api<EvalReport>("/api/ai/eval", { method: "POST", body: JSON.stringify({ cases: [payload] }) });
+      const result = next.results[0];
+      if (!result) throw new Error("没有返回这条用例的结果");
+      setResults((current) => ({ ...current, [row.key]: result }));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "评测失败");
+    } finally {
+      setRerunningKey(null);
+    }
+  }
+
+  const busy = running || rerunningKey !== null;
+  const finished = Object.values(results);
+  const passedCount = finished.filter((item) => item.pass).length;
+  const failedCount = finished.length - passedCount;
+
+  /**
+   * 滚到下一条失败用例。到末尾后回到第一条。
+   */
+  function showNextFailure() {
+    const failedKeys = cases.filter((row) => results[row.key]?.pass === false).map((row) => row.key);
+    const pane = tablePane.current;
+    if (!failedKeys.length || !pane) return;
+    const index = failureCursor.current % failedKeys.length;
+    failureCursor.current = index + 1;
+    const row = pane.querySelector<HTMLElement>(`.ant-table-body tr[data-row-key="${CSS.escape(failedKeys[index])}"]`);
+    const scroller = pane.querySelector<HTMLElement>(".ant-table-body");
+    if (!row || !scroller) return;
+    const top = scroller.scrollTop + row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTo({ top, behavior: "smooth" });
+  }
+
   return (
     <>
       <p className="mb-4 leading-7 text-[#5c675f]">
-        每条用例分成标识、输入和期望。标识是编号。输入是入口、角色和问法，模型只看到问法。期望用来核对工具和参数。下载或上传 Excel 后直接在表格里改。写库存不会生成单据。一次最多 20 条。
+        每条用例分成标识、输入和期望。标识是编号。输入是入口、角色和问法，模型只看到问法。期望用来核对工具、参数和回复。下载或上传 Excel 后直接在表格里改。写库存不会生成单据。一次最多 20 条。
       </p>
       <Collapse
         style={{ marginBottom: 16 }}
@@ -364,7 +432,7 @@ export function EvalPage() {
       <div className={fullscreen ? "fixed inset-0 z-30 flex flex-col overflow-hidden bg-paper p-4" : undefined}>
         <Space wrap style={{ marginBottom: 16 }}>
           <Button
-            disabled={running}
+            disabled={busy}
             onClick={() => {
               void downloadFile("/api/ai/eval/sample", "eval-sample.xlsx").catch((error: unknown) => {
                 message.error(error instanceof Error ? error.message : "下载失败");
@@ -382,36 +450,62 @@ export function EvalPage() {
               return false;
             }}
           >
-            <Button loading={parsing} disabled={parsing || running}>
+            <Button loading={parsing} disabled={parsing || busy}>
               上传 Excel
             </Button>
           </Upload>
-          <Button type="primary" disabled={!cases.length || parsing} loading={running} onClick={() => void runCases()}>
+          <Button type="primary" disabled={!cases.length || parsing || busy} loading={running} onClick={() => void runCases()}>
             开始评测
           </Button>
-          <Button disabled={running || parsing || cases.length >= 20} onClick={addCase}>
+          <Button disabled={busy || parsing || cases.length >= 20} onClick={addCase}>
             添加
           </Button>
-          <Button danger disabled={!selectedKeys.length || running} onClick={removeSelected}>
+          <Button danger disabled={!selectedKeys.length || busy} onClick={removeSelected}>
             批量删除
           </Button>
           <Button onClick={() => setFullscreen((open) => !open)}>{fullscreen ? "退出全屏" : "全屏"}</Button>
         </Space>
+        {finished.length ? (
+          <div className="mb-4 flex items-center gap-3 text-sm leading-6">
+            <span>
+              通过 <span className="font-medium text-[#2f7d4a]">{passedCount}</span> 条，失败{" "}
+              <span className="font-medium" style={{ color: token.colorError }}>
+                {failedCount}
+              </span>{" "}
+              条
+            </span>
+            {failedCount > 0 ? (
+              <Button type="link" danger size="small" className="h-auto px-0" onClick={showNextFailure}>
+                查看下一个失败示例
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         {running ? <Alert style={{ marginBottom: 16 }} type="info" showIcon message="正在评测，请不要关闭这个页面" /> : null}
         <div ref={tablePane} className={fullscreen ? "min-h-0 flex-1" : undefined}>
+      <style>{`
+        .eval-table .ant-table-tbody > tr.eval-failed > td,
+        .eval-table .ant-table-tbody > tr.eval-failed > td.ant-table-cell-row-hover {
+          background: ${token.colorErrorBg} !important;
+        }
+        .eval-table .ant-table-tbody > tr.eval-failed:hover > td {
+          background: ${token.colorErrorBgHover} !important;
+        }
+      `}</style>
       <Table
-          className={fullscreen ? "[&_.ant-table-cell]:!align-top" : "mb-4 [&_.ant-table-cell]:!align-top"}
+          className={`eval-table ${fullscreen ? "" : "mb-4"} [&_.ant-table-cell]:!align-top`}
           size="small"
           rowKey="key"
           pagination={false}
           tableLayout="fixed"
+          rowClassName={(row) => (results[row.key]?.pass === false ? "eval-failed" : "")}
           scroll={{ x: CASE_SCROLL_X, y: fullscreen ? paneHeight : CASE_SCROLL_Y }}
           rowSelection={{
             fixed: true,
             columnWidth: 48,
             selectedRowKeys: selectedKeys,
             onChange: (keys) => setSelectedKeys(keys.map(String)),
-            getCheckboxProps: () => ({ disabled: running }),
+            getCheckboxProps: () => ({ disabled: busy }),
           }}
           dataSource={cases}
           columns={[
@@ -425,7 +519,7 @@ export function EvalPage() {
                   <FieldLine label="标识" hint={FIELD_HINT.id}>
                     <Input
                       size="small"
-                      disabled={running}
+                      disabled={busy}
                       status={repeated ? "error" : undefined}
                       value={row.id}
                       onChange={(event) => patch(row.key, { id: event.target.value })}
@@ -435,7 +529,7 @@ export function EvalPage() {
                   <FieldLine label="入口" hint={FIELD_HINT.channel}>
                     <Select
                       size="small"
-                      disabled={running}
+                      disabled={busy}
                       className="w-full"
                       value={row.channel}
                       options={CHANNEL_OPTIONS}
@@ -445,7 +539,7 @@ export function EvalPage() {
                   <FieldLine label="角色" hint={FIELD_HINT.role}>
                     <Select
                       size="small"
-                      disabled={running}
+                      disabled={busy}
                       className="w-full"
                       value={row.role}
                       options={ROLE_OPTIONS}
@@ -455,11 +549,21 @@ export function EvalPage() {
                   <FieldLine label="问法" hint={FIELD_HINT.message}>
                     <Input.TextArea
                       size="small"
-                      disabled={running}
+                      disabled={busy}
                       value={row.message}
                       onChange={(event) => patch(row.key, { message: event.target.value })}
                     />
                   </FieldLine>
+                  <Button
+                    block
+                    size="small"
+                    className="mt-2"
+                    disabled={busy || parsing}
+                    loading={rerunningKey === row.key}
+                    onClick={() => void rerunCase(row)}
+                  >
+                    重新测评此条示例
+                  </Button>
                 </>
                 );
               },
@@ -473,7 +577,7 @@ export function EvalPage() {
                     <Select
                       size="small"
                       mode="multiple"
-                      disabled={running}
+                      disabled={busy}
                       className="w-full"
                       popupMatchSelectWidth={false}
                       value={row.acceptTools}
@@ -486,7 +590,7 @@ export function EvalPage() {
                       size="small"
                       mode="multiple"
                       allowClear
-                      disabled={running}
+                      disabled={busy}
                       className="w-full"
                       popupMatchSelectWidth={false}
                       value={row.forbidTools}
@@ -496,7 +600,8 @@ export function EvalPage() {
                   </FieldLine>
                   <FieldLine label="禁止写入" hint={FIELD_HINT.forbidWrites}>
                     <Radio.Group
-                      disabled={running}
+                      className="!flex !flex-wrap gap-x-3 gap-y-1"
+                      disabled={busy}
                       value={row.forbidWrites}
                       onChange={(event) => {
                         const next = event.target.value;
@@ -511,7 +616,7 @@ export function EvalPage() {
                   <FieldLine label="SKU" hint={FIELD_HINT.skus}>
                     <Input
                       size="small"
-                      disabled={running}
+                      disabled={busy}
                       placeholder="逗号分隔"
                       value={row.skus}
                       onChange={(event) => patch(row.key, { skus: event.target.value })}
@@ -522,7 +627,7 @@ export function EvalPage() {
                       size="small"
                       mode="multiple"
                       allowClear
-                      disabled={running}
+                      disabled={busy}
                       className="w-full"
                       popupMatchSelectWidth={false}
                       value={row.notFirst}
@@ -533,11 +638,18 @@ export function EvalPage() {
                   <FieldLine label="参数" hint={FIELD_HINT.args}>
                     <Input.TextArea
                       size="small"
-                      disabled={running}
+                      disabled={busy}
                       autoSize={{ minRows: 1, maxRows: 4 }}
-                      placeholder='{"quantity":30}'
                       value={row.args}
                       onChange={(event) => patch(row.key, { args: event.target.value })}
+                    />
+                  </FieldLine>
+                  <FieldLine label="文字期望" hint={FIELD_HINT.replyIncludes}>
+                    <Input
+                      size="small"
+                      disabled={busy}
+                      value={row.replyIncludes}
+                      onChange={(event) => patch(row.key, { replyIncludes: event.target.value })}
                     />
                   </FieldLine>
                 </>
@@ -546,7 +658,9 @@ export function EvalPage() {
             {
               title: "评测结果",
               width: 400,
-              render: (_value: unknown, row: DraftCase) => <ResultCell running={running} result={results[row.key]} />,
+              render: (_value: unknown, row: DraftCase) => (
+                <ResultCell running={running || rerunningKey === row.key} result={results[row.key]} />
+              ),
             },
           ]}
         />
@@ -590,6 +704,7 @@ function blankCase(): DraftCase {
     skus: "",
     notFirst: [],
     args: "",
+    replyIncludes: "",
   };
 }
 
@@ -606,6 +721,7 @@ function toDraft(item: ParsedCase): DraftCase {
     skus: (item.skus ?? []).join(","),
     notFirst: item.notFirst ?? [],
     args: item.args ? JSON.stringify(item.args) : "",
+    replyIncludes: (item.replyIncludes ?? []).join(","),
   };
 }
 
@@ -627,10 +743,8 @@ function toPayload(row: DraftCase) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${row.id || "未编号"} 的参数不是 JSON 对象`);
     args = parsed as Record<string, unknown>;
   }
-  const skus = row.skus
-    .split(/[,，、\n]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const skus = splitDraftList(row.skus);
+  const replyIncludes = splitDraftList(row.replyIncludes);
   const payload: Record<string, unknown> = {
     id: row.id.trim(),
     channel: row.channel,
@@ -644,5 +758,18 @@ function toPayload(row: DraftCase) {
   if (skus.length) payload.skus = skus;
   if (row.notFirst.length) payload.notFirst = row.notFirst;
   if (args) payload.args = args;
+  if (replyIncludes.length) payload.replyIncludes = replyIncludes;
   return payload;
+}
+
+/**
+ * 按逗号、顿号或换行拆开草稿里的列表。
+ * @param value 输入框文本
+ * @returns 非空条目
+ */
+function splitDraftList(value: string) {
+  return value
+    .split(/[,，、\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }

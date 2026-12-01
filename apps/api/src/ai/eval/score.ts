@@ -21,7 +21,7 @@ export interface ScoreResult {
  * @param knownSkus 主数据里的 SKU
  * @returns 是否通过，以及失败原因
  */
-export function scoreCase(testCase: EvalCase, calls: ObservedCall[], knownSkus: ReadonlySet<string>): ScoreResult {
+export function scoreCase(testCase: EvalCase, calls: ObservedCall[], knownSkus: ReadonlySet<string>, reply = ""): ScoreResult {
   const reasons: string[] = [];
   const forbidWrites = testCase.forbidWrites ?? !testCase.acceptTools.some((name) => (WRITE_TOOLS as readonly string[]).includes(name));
   const accepted = new Set(testCase.acceptTools);
@@ -66,7 +66,23 @@ export function scoreCase(testCase: EvalCase, calls: ObservedCall[], knownSkus: 
     }
   }
 
+  const phrases = (testCase.replyIncludes ?? []).map((item) => item.trim()).filter(Boolean);
+  if (phrases.length && !phrases.some((phrase) => reply.includes(phrase))) {
+    const actual = reply.trim() ? `实际：${clip(reply)}` : "实际没有文字回复";
+    reasons.push(`回复里没有出现期望文字（${phrases.join(" / ")}），${actual}`);
+  }
+
   return { id: testCase.id, pass: reasons.length === 0, reasons };
+}
+
+/**
+ * 把回复收成一行，过长时截断，避免失败原因把整段笑话带出来。
+ * @param text 模型回复
+ * @returns 不超过 80 字的摘要
+ */
+function clip(text: string) {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat;
 }
 
 /**

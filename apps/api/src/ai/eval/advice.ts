@@ -86,6 +86,12 @@ export function suggest(results: Outcome[]): Suggestion[] {
     "生成文件前必须先查询",
     "create_download 的说明写明：先调用查询工具拿到数据，再生成文件，不要凭空填写 rows。",
   );
+  push(
+    suggestions,
+    failed.filter((item) => item.reasons.some((reason) => reason.includes("期望文字"))),
+    "无关问题要拒绝并拉回库存",
+    "系统提示写明：笑话、心情和闲聊不要调用工具，用一两句话说明只能回答库存和补货，并举一个可以问的例子。",
+  );
   return suggestions;
 }
 

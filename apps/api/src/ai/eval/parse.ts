@@ -4,7 +4,7 @@ import { EvalCase } from "./cases";
 const TOOLS = new Set<string>(ADMIN_TOOL_NAMES);
 const CHANNELS = new Set(["admin", "portal"]);
 const ROLES = new Set(["admin", "viewer", "super_admin"]);
-const FIELDS = new Set(["id", "channel", "role", "message", "acceptTools", "forbidTools", "forbidWrites", "skus", "args", "notFirst"]);
+const FIELDS = new Set(["id", "channel", "role", "message", "acceptTools", "forbidTools", "forbidWrites", "skus", "args", "notFirst", "replyIncludes"]);
 const MAX_CASES = 20;
 
 /**
@@ -71,6 +71,7 @@ function parseCase(item: unknown, index: number, ids: Set<string>, errors: strin
   else if (typeof row.forbidWrites === "boolean") forbidWrites = row.forbidWrites;
   const skus = readSkus(row.skus, where, errors);
   const args = readArgs(row.args, where, errors);
+  const replyIncludes = readPhrases(row.replyIncludes, where, errors);
   if (errors.some((error) => error.startsWith(where))) return null;
   if (!id || !channel || !role || !acceptTools) return null;
   const testCase: EvalCase = {
@@ -85,6 +86,7 @@ function parseCase(item: unknown, index: number, ids: Set<string>, errors: strin
   if (skus?.length) testCase.skus = skus;
   if (args) testCase.args = args;
   if (notFirst?.length) testCase.notFirst = notFirst;
+  if (replyIncludes?.length) testCase.replyIncludes = replyIncludes;
   return testCase;
 }
 
@@ -97,13 +99,18 @@ function parseCase(item: unknown, index: number, ids: Set<string>, errors: strin
  * @returns 编号；不合法时为空
  */
 function readId(value: unknown, where: string, ids: Set<string>, errors: string[]) {
-  if (typeof value !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) || value.length > 64) {
-    errors.push(`${where}的 id 需要是小写字母、数字和短横线`);
+  const id = typeof value === "string" ? value.trim() : "";
+  if (!id) {
+    errors.push(`${where}的 id 不能为空`);
     return "";
   }
-  if (ids.has(value)) errors.push(`${where}的 id ${value} 重复了`);
-  ids.add(value);
-  return value;
+  if (id.length > 64) {
+    errors.push(`${where}的 id 最长 64 个字符`);
+    return "";
+  }
+  if (ids.has(id)) errors.push(`${where}的 id ${id} 重复了`);
+  ids.add(id);
+  return id;
 }
 
 /**
@@ -154,6 +161,22 @@ function readSkus(value: unknown, where: string, errors: string[]) {
   if (value == null) return [];
   if (!Array.isArray(value) || value.length > 20 || value.some((item) => typeof item !== "string" || !item.trim() || item.length > 40)) {
     errors.push(`${where}的 skus 需要是最多 20 个编码`);
+    return null;
+  }
+  return value.map((item) => item.trim());
+}
+
+/**
+ * 读取回复里至少要出现的文字。命中任意一段即可。
+ * @param value 原始值
+ * @param where 位置说明
+ * @param errors 累计错误
+ * @returns 文字片段；未提供时为空数组
+ */
+function readPhrases(value: unknown, where: string, errors: string[]) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 10 || value.some((item) => typeof item !== "string" || !item.trim() || item.trim().length > 40)) {
+    errors.push(`${where}的 replyIncludes 需要是最多 10 段文字，每段不超过 40 字`);
     return null;
   }
   return value.map((item) => item.trim());

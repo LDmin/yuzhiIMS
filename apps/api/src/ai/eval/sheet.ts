@@ -12,6 +12,7 @@ export const SHEET_COLUMNS = [
   "skus",
   "notFirst",
   "args",
+  "replyIncludes",
 ] as const;
 
 const DEFAULT_NOTE = "每条用例分成标识、输入和期望。第一行是字段名，不要修改。多个工具或 SKU 用英文逗号分隔。一次最多 20 条。写库存不会落库。";
@@ -36,13 +37,14 @@ export function casesToWorkbook(cases: EvalCase[], intro = DEFAULT_NOTE): Buffer
       (item.skus ?? []).join(","),
       (item.notFirst ?? []).join(","),
       item.args ? JSON.stringify(item.args) : "",
+      (item.replyIncludes ?? []).join(","),
     ]),
   ];
   const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet["!cols"] = [{ wch: 22 }, { wch: 12 }, { wch: 14 }, { wch: 48 }, { wch: 42 }, { wch: 28 }, { wch: 14 }, { wch: 24 }, { wch: 28 }, { wch: 48 }];
+  sheet["!cols"] = [{ wch: 22 }, { wch: 12 }, { wch: 14 }, { wch: 48 }, { wch: 42 }, { wch: 28 }, { wch: 14 }, { wch: 24 }, { wch: 28 }, { wch: 48 }, { wch: 24 }];
   const note = XLSX.utils.aoa_to_sheet([
     [intro],
-    ["标识", "id", "小写字母、数字和短横线，同一批不能重复。模型看不到编号"],
+    ["标识", "id", "不能为空，同一批不能重复，最长 64 个字符。可以用中文。模型看不到编号"],
     ["输入", "channel", "admin 或 portal"],
     ["输入", "role", "admin、viewer 或 super_admin"],
     ["输入", "message", "用户原话，1 到 2000 字。模型只看到这一列"],
@@ -52,6 +54,7 @@ export function casesToWorkbook(cases: EvalCase[], intro = DEFAULT_NOTE): Buffer
     ["期望", "skus", "选填。逗号分隔，都必须出现在参数里"],
     ["期望", "notFirst", "选填。这些工具必须出现在一次查询之后"],
     ["期望", "args", "选填。JSON 对象，例如 {\"quantity\":30}"],
+    ["期望", "replyIncludes", "选填。逗号分隔，回复里至少出现其中一段，例如 库存,补货"],
   ]);
   note["!cols"] = [{ wch: 8 }, { wch: 16 }, { wch: 56 }];
   const book = XLSX.utils.book_new();
@@ -98,7 +101,8 @@ function readWorkbook(buffer: Buffer): unknown[][] {
 export function gridToCases(grid: unknown[]): Record<string, unknown>[] {
   if (!grid.length || !Array.isArray(grid[0])) throw new Error("表格是空的");
   const header = grid[0].map((cell) => cellText(cell));
-  const missing = SHEET_COLUMNS.filter((column) => !header.includes(column));
+  const required = SHEET_COLUMNS.filter((column) => column !== "replyIncludes");
+  const missing = required.filter((column) => !header.includes(column));
   if (missing.length) throw new Error(`第一行需要包含字段 ${missing.join("、")}`);
   const index = new Map(header.map((name, position) => [name, position]));
   const cases: Record<string, unknown>[] = [];
@@ -124,6 +128,8 @@ export function gridToCases(grid: unknown[]): Record<string, unknown>[] {
     if (skus.length) item.skus = skus;
     const notFirst = splitList(read("notFirst"));
     if (notFirst.length) item.notFirst = notFirst;
+    const phrases = splitList(read("replyIncludes"));
+    if (phrases.length) item.replyIncludes = phrases;
     const args = read("args");
     if (args) {
       try {

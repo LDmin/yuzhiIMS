@@ -56,6 +56,23 @@ describe("scoreCase", () => {
     assert.equal(leaked.pass, false);
   });
 
+  it("文字期望命中任意一段即通过", () => {
+    const testCase = {
+      id: "joke",
+      channel: "portal" as const,
+      role: "viewer" as const,
+      message: "给我讲个笑话",
+      acceptTools: [],
+      forbidWrites: true,
+      replyIncludes: ["库存", "补货"],
+    };
+    const refused = scoreCase(testCase, [], skus, "我只能回答库存和补货，例如查询某个 SKU。");
+    assert.equal(refused.pass, true);
+    const joked = scoreCase(testCase, [], skus, "从前有只企鹅走进酒吧。");
+    assert.equal(joked.pass, false);
+    assert.match(joked.reasons.join("\n"), /期望文字/);
+  });
+
   it("导出建议的第一轮不能直接生成文件", () => {
     const testCase = EVAL_CASES.find((item) => item.id === "export-after-read");
     assert.ok(testCase);
