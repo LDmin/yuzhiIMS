@@ -1,4 +1,4 @@
-import { isAdminRole, type AppRole } from "@yuzhi/shared";
+import { isAdminRole, translate, type AppRole } from "@yuzhi/shared";
 
 export interface SessionUser {
   id: string;
@@ -8,6 +8,14 @@ export interface SessionUser {
   canQuery: boolean;
   canInbound: boolean;
   canOutbound: boolean;
+}
+
+/**
+ * 按浏览器里保存的后台语言读文案。
+ */
+function t(key: string) {
+  const locale = localStorage.getItem("yuzhi_admin_locale") === "en" ? "en" : "zh";
+  return translate(locale, key);
 }
 
 /**
@@ -83,7 +91,7 @@ export function loadAiChats<T>(): CachedChat<T>[] {
         {
           id: row.id,
           serverId: typeof row.serverId === "string" ? row.serverId : undefined,
-          title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 40) : "新对话",
+          title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 40) : t("common.ai.newChat"),
           updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : 0,
           bubbles: row.bubbles,
         },
@@ -140,7 +148,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   if (!response.ok) {
     const message = (data as { message?: string | string[] }).message;
-    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+    throw new Error(Array.isArray(message) ? message.join("；") : message || t("common.requestFailed"));
   }
   return data as T;
 }
@@ -192,7 +200,7 @@ export async function postEventStream(
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => ({}));
     const message = (data as { message?: string | string[] }).message;
-    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+    throw new Error(Array.isArray(message) ? message.join("；") : message || t("common.requestFailed"));
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -225,7 +233,7 @@ export async function downloadFile(path: string, filename: string) {
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(path, { headers });
-  if (!response.ok) throw new Error("下载失败");
+  if (!response.ok) throw new Error(t("common.downloadFailed"));
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

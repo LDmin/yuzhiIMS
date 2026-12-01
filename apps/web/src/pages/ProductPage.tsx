@@ -2,6 +2,7 @@ import { App, Button, Card, Descriptions, Image, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface ProductDetail {
   sku: string;
@@ -21,6 +22,7 @@ export function ProductPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [item, setItem] = useState<ProductDetail | null>(null);
   const [active, setActive] = useState(0);
 
@@ -28,7 +30,7 @@ export function ProductPage() {
     setActive(0);
     void api<ProductDetail>(`/api/items/${id}`)
       .then(setItem)
-      .catch((error) => message.error(error instanceof Error ? error.message : "加载失败"));
+      .catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
   }, [id]);
 
   if (!item) return null;
@@ -68,18 +70,26 @@ export function ProductPage() {
           </Typography.Title>
           <div className="mt-1.5 font-semibold text-moss">¥{qty(item.unitCost)}</div>
           <div style={{ margin: "12px 0 20px" }}>
-            <Tag color={item.available > 0 ? "green" : "default"}>{item.available > 0 ? `可售 ${qty(item.available)} ${item.uom}` : "暂无库存"}</Tag>
+            <Tag color={item.available > 0 ? "green" : "default"}>
+              {item.available > 0 ? t("web.product.forSale", { qty: qty(item.available), uom: item.uom }) : t("web.product.outOfStock")}
+            </Tag>
             <Tag>{item.sku}</Tag>
           </div>
           <Descriptions column={1} size="small">
             {item.metadata.map((field) => (
               <Descriptions.Item key={field.code} label={field.label}>
-                {field.value == null ? "—" : field.fieldType === "boolean" ? (field.value === "true" ? "是" : "否") : field.value}
+                {field.value == null
+                  ? t("common.emDash")
+                  : field.fieldType === "boolean"
+                    ? field.value === "true"
+                      ? t("common.yes")
+                      : t("common.no")
+                    : field.value}
               </Descriptions.Item>
             ))}
           </Descriptions>
           <Button style={{ marginTop: 20 }} onClick={() => navigate("/products")}>
-            返回商品列表
+            {t("web.product.back")}
           </Button>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { App, Button, Card, Form, Input, InputNumber, Select, Space, Table, Tag 
 import { useEffect, useState } from "react";
 import { isAdminRole } from "@yuzhi/shared";
 import { api, currentUser, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface ItemOption {
   sku: string;
@@ -18,19 +19,18 @@ interface DocumentRow {
   lines: Array<{ sku: string; name: string; qty: number }>;
 }
 
-const typeLabel: Record<string, string> = { inbound: "入库", outbound: "出库", adjust: "调整" };
-
 /**
  * 手工办理入库、出库和库存调整。
  */
 export function DocumentsPage() {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const user = currentUser();
   const admin = isAdminRole(user?.role ?? "viewer");
   const typeOptions = [
-    ...(admin || user?.canInbound ? [{ value: "inbound", label: "入库" }] : []),
-    ...(admin || user?.canOutbound ? [{ value: "outbound", label: "出库" }] : []),
-    ...(admin ? [{ value: "adjust", label: "调整" }] : []),
+    ...(admin || user?.canInbound ? [{ value: "inbound", label: t("common.docType.inbound") }] : []),
+    ...(admin || user?.canOutbound ? [{ value: "outbound", label: t("common.docType.outbound") }] : []),
+    ...(admin ? [{ value: "adjust", label: t("common.docType.adjust") }] : []),
   ];
   const [items, setItems] = useState<ItemOption[]>([]);
   const [rows, setRows] = useState<DocumentRow[]>([]);
@@ -49,12 +49,12 @@ export function DocumentsPage() {
   }
 
   useEffect(() => {
-    void load().catch((error) => message.error(error instanceof Error ? error.message : "加载失败"));
+    void load().catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
   }, []);
 
   return (
     <Space direction="vertical" size={16} style={{ display: "flex" }}>
-      <Card title="办理出入库">
+      <Card title={t("admin.documents.formTitle")}>
         <Form
           form={form}
           layout="inline"
@@ -65,19 +65,19 @@ export function DocumentsPage() {
                 method: "POST",
                 body: JSON.stringify({ type: values.type, note: values.note, lines: [{ sku: values.sku, qty: values.qty }] }),
               });
-              message.success(`已过账 ${result.docNo}`);
+              message.success(t("admin.documents.posted", { docNo: result.docNo }));
               form.resetFields();
               form.setFieldsValue({ type: typeOptions[0]?.value ?? "inbound", qty: 1 });
               await load();
             } catch (error) {
-              message.error(error instanceof Error ? error.message : "过账失败");
+              message.error(error instanceof Error ? error.message : t("admin.documents.postFailed"));
             }
           }}
         >
-          <Form.Item name="type" label="类型" rules={[{ required: true }]}>
+          <Form.Item name="type" label={t("admin.documents.field.type")} rules={[{ required: true }]}>
             <Select style={{ width: 120 }} options={typeOptions} />
           </Form.Item>
-          <Form.Item name="sku" label="物料" rules={[{ required: true }]}>
+          <Form.Item name="sku" label={t("admin.documents.field.item")} rules={[{ required: true }]}>
             <Select
               showSearch
               style={{ width: 260 }}
@@ -85,29 +85,40 @@ export function DocumentsPage() {
               optionFilterProp="label"
             />
           </Form.Item>
-          <Form.Item name="qty" label="数量" rules={[{ required: true }]}>
+          <Form.Item name="qty" label={t("admin.documents.field.qty")} rules={[{ required: true }]}>
             <InputNumber />
           </Form.Item>
-          <Form.Item name="note" label="备注">
+          <Form.Item name="note" label={t("admin.documents.field.note")}>
             <Input style={{ width: 220 }} />
           </Form.Item>
-          <Button type="primary" htmlType="submit">过账</Button>
+          <Button type="primary" htmlType="submit">
+            {t("admin.documents.submit")}
+          </Button>
         </Form>
       </Card>
-      <Card title="最近单据">
+      <Card title={t("admin.documents.listTitle")}>
         <Table
           rowKey="id"
           scroll={{ x: "max-content" }}
           dataSource={rows}
           columns={[
-            { title: "单据号", dataIndex: "docNo" },
-            { title: "类型", dataIndex: "type", render: (value: string) => typeLabel[value] ?? value },
-            { title: "来源", dataIndex: "source", render: (value: string) => <Tag>{value === "ai" ? "AI" : "人工"}</Tag> },
+            { title: t("admin.documents.col.docNo"), dataIndex: "docNo" },
             {
-              title: "明细",
+              title: t("admin.documents.col.type"),
+              dataIndex: "type",
+              render: (value: string) =>
+                value === "inbound" || value === "outbound" || value === "adjust" ? t(`common.docType.${value}`) : value,
+            },
+            {
+              title: t("admin.documents.col.source"),
+              dataIndex: "source",
+              render: (value: string) => <Tag>{value === "ai" ? t("common.source.ai") : t("common.source.manual")}</Tag>,
+            },
+            {
+              title: t("admin.documents.col.lines"),
               render: (_v, row: DocumentRow) => row.lines.map((line) => `${line.sku} ${qty(line.qty)}`).join("，"),
             },
-            { title: "备注", dataIndex: "note" },
+            { title: t("admin.documents.col.note"), dataIndex: "note" },
           ]}
         />
       </Card>

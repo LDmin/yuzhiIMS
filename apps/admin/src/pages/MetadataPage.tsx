@@ -1,6 +1,7 @@
 import { App, Button, Flex, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 
 type MetadataTarget = "item" | "warehouse" | "supplier";
 type MetadataFieldType = "text" | "number" | "date" | "boolean" | "select";
@@ -18,25 +19,12 @@ interface MetadataField {
   description: string | null;
 }
 
-const TARGET_LABEL: Record<MetadataTarget, string> = {
-  item: "物料",
-  warehouse: "仓库",
-  supplier: "供应商",
-};
-
-const TYPE_LABEL: Record<MetadataFieldType, string> = {
-  text: "文本",
-  number: "数字",
-  date: "日期",
-  boolean: "是否",
-  select: "下拉",
-};
-
 /**
  * 超级管理员维护自定义元数据字段。
  */
 export function MetadataPage() {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [rows, setRows] = useState<MetadataField[]>([]);
   const [target, setTarget] = useState<MetadataTarget | "all">("all");
   const [open, setOpen] = useState(false);
@@ -52,6 +40,26 @@ export function MetadataPage() {
     options: [] as string[],
     description: "",
   };
+  const targetLabel = useMemo(
+    () =>
+      ({
+        item: t("admin.metadata.target.item"),
+        warehouse: t("admin.metadata.target.warehouse"),
+        supplier: t("admin.metadata.target.supplier"),
+      }) as Record<MetadataTarget, string>,
+    [t],
+  );
+  const typeLabel = useMemo(
+    () =>
+      ({
+        text: t("admin.metadata.type.text"),
+        number: t("admin.metadata.type.number"),
+        date: t("admin.metadata.type.date"),
+        boolean: t("admin.metadata.type.boolean"),
+        select: t("admin.metadata.type.select"),
+      }) as Record<MetadataFieldType, string>,
+    [t],
+  );
 
   /**
    * 重新加载字段定义。
@@ -60,7 +68,7 @@ export function MetadataPage() {
     try {
       setRows(await api<MetadataField[]>("/api/metadata/fields"));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "加载失败");
+      message.error(error instanceof Error ? error.message : t("common.loadFailed"));
     }
   }
 
@@ -87,12 +95,12 @@ export function MetadataPage() {
           style={{ width: 160 }}
           onChange={setTarget}
           options={[
-            { value: "all", label: "全部对象" },
-            ...Object.entries(TARGET_LABEL).map(([value, label]) => ({ value, label })),
+            { value: "all", label: t("admin.metadata.filterAll") },
+            ...Object.entries(targetLabel).map(([value, label]) => ({ value, label })),
           ]}
         />
         <Button type="primary" onClick={() => openEditor()}>
-          新建字段
+          {t("admin.metadata.create")}
         </Button>
       </Space>
       <Table
@@ -101,19 +109,19 @@ export function MetadataPage() {
         dataSource={visible}
         pagination={false}
         columns={[
-          { title: "适用对象", dataIndex: "target", render: (value: MetadataTarget) => TARGET_LABEL[value] },
-          { title: "编码", dataIndex: "code" },
-          { title: "名称", dataIndex: "label" },
-          { title: "类型", dataIndex: "fieldType", render: (value: MetadataFieldType) => TYPE_LABEL[value] },
+          { title: t("admin.metadata.col.target"), dataIndex: "target", render: (value: MetadataTarget) => targetLabel[value] },
+          { title: t("admin.metadata.col.code"), dataIndex: "code" },
+          { title: t("admin.metadata.col.label"), dataIndex: "label" },
+          { title: t("admin.metadata.col.type"), dataIndex: "fieldType", render: (value: MetadataFieldType) => typeLabel[value] },
           {
-            title: "选项",
+            title: t("admin.metadata.col.options"),
             dataIndex: "options",
             render: (value: string[]) => value.map((item) => <Tag key={item}>{item}</Tag>),
           },
-          { title: "必填", dataIndex: "required", render: (value: boolean) => (value ? "是" : "否") },
-          { title: "排序", dataIndex: "sortOrder" },
+          { title: t("admin.metadata.col.required"), dataIndex: "required", render: (value: boolean) => (value ? t("common.yes") : t("common.no")) },
+          { title: t("admin.metadata.col.sort"), dataIndex: "sortOrder" },
           {
-            title: "启用",
+            title: t("admin.metadata.col.enabled"),
             render: (_value, row: MetadataField) => (
               <Switch
                 checked={row.enabled}
@@ -125,14 +133,14 @@ export function MetadataPage() {
                     });
                     await load();
                   } catch (error) {
-                    message.error(error instanceof Error ? error.message : "更新失败");
+                    message.error(error instanceof Error ? error.message : t("admin.metadata.updateFailed"));
                   }
                 }}
               />
             ),
           },
           {
-            title: "操作",
+            title: t("admin.metadata.col.actions"),
             render: (_value, row: MetadataField) => (
               <Space>
                 <Button
@@ -142,22 +150,22 @@ export function MetadataPage() {
                     openEditor(row);
                   }}
                 >
-                  编辑
+                  {t("common.edit")}
                 </Button>
                 <Popconfirm
-                  title="删除这个字段？"
+                  title={t("admin.metadata.confirmDelete")}
                   onConfirm={async () => {
                     try {
                       await api(`/api/metadata/fields/${row.id}`, { method: "DELETE" });
-                      message.success("已删除");
+                      message.success(t("admin.metadata.deleted"));
                       await load();
                     } catch (error) {
-                      message.error(error instanceof Error ? error.message : "删除失败");
+                      message.error(error instanceof Error ? error.message : t("admin.metadata.deleteFailed"));
                     }
                   }}
                 >
                   <Button type="link" danger>
-                    删除
+                    {t("common.delete")}
                   </Button>
                 </Popconfirm>
               </Space>
@@ -166,11 +174,11 @@ export function MetadataPage() {
         ]}
       />
       <Modal
-        title={editing ? "编辑元数据" : "新建元数据"}
+        title={editing ? t("admin.metadata.editTitle") : t("admin.metadata.createTitle")}
         open={open}
         width="min(560px, calc(100vw - 32px))"
-        okText="保存"
-        cancelText="取消"
+        okText={t("common.save")}
+        cancelText={t("common.cancel")}
         onOk={() => form.submit()}
         onCancel={() => setOpen(false)}
         destroyOnHidden
@@ -180,11 +188,7 @@ export function MetadataPage() {
           form={form}
           layout="vertical"
           className="[&_.ant-form-item]:mb-4"
-          initialValues={
-            editing
-              ? { ...editing, description: editing.description ?? "" }
-              : blank
-          }
+          initialValues={editing ? { ...editing, description: editing.description ?? "" } : blank}
           onFinish={async (values: Omit<MetadataField, "id" | "description"> & { description?: string }) => {
             const body = {
               ...values,
@@ -196,50 +200,50 @@ export function MetadataPage() {
                 method: editing ? "PATCH" : "POST",
                 body: JSON.stringify(body),
               });
-              message.success(editing ? "已更新" : "已创建");
+              message.success(editing ? t("common.updated") : t("common.created"));
               setOpen(false);
               form.resetFields();
               await load();
             } catch (error) {
-              message.error(error instanceof Error ? error.message : "保存失败");
+              message.error(error instanceof Error ? error.message : t("common.saveFailed"));
             }
           }}
         >
           <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
-            <Form.Item name="target" label="适用对象" rules={[{ required: true }]}>
-              <Select options={Object.entries(TARGET_LABEL).map(([value, label]) => ({ value, label }))} />
+            <Form.Item name="target" label={t("admin.metadata.col.target")} rules={[{ required: true }]}>
+              <Select options={Object.entries(targetLabel).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
-            <Form.Item name="fieldType" label="类型" rules={[{ required: true }]}>
-              <Select options={Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))} />
+            <Form.Item name="fieldType" label={t("admin.metadata.col.type")} rules={[{ required: true }]}>
+              <Select options={Object.entries(typeLabel).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
             <Form.Item
               name="code"
-              label="编码"
-              rules={[{ required: true, pattern: /^[A-Za-z][A-Za-z0-9_]*$/, message: "以字母开头，只能包含字母、数字和下划线" }]}
+              label={t("admin.metadata.col.code")}
+              rules={[{ required: true, pattern: /^[A-Za-z][A-Za-z0-9_]*$/, message: t("admin.metadata.validation.code") }]}
             >
-              <Input placeholder="例如 color" />
+              <Input placeholder={t("admin.metadata.ph.code")} />
             </Form.Item>
-            <Form.Item name="label" label="名称" rules={[{ required: true }]}>
-              <Input placeholder="例如 颜色" />
+            <Form.Item name="label" label={t("admin.metadata.col.label")} rules={[{ required: true }]}>
+              <Input placeholder={t("admin.metadata.ph.label")} />
             </Form.Item>
           </div>
           {fieldType === "select" ? (
-            <Form.Item name="options" label="选项" rules={[{ required: true, message: "至少填写一个选项" }]}>
-              <Select mode="tags" tokenSeparators={[",", "，"]} placeholder="输入后回车，例如 国产" />
+            <Form.Item name="options" label={t("admin.metadata.col.options")} rules={[{ required: true, message: t("admin.metadata.options.required") }]}>
+              <Select mode="tags" tokenSeparators={[",", "，"]} placeholder={t("admin.metadata.options.ph")} />
             </Form.Item>
           ) : null}
-          <Form.Item name="description" label="说明">
-            <Input.TextArea rows={2} maxLength={255} placeholder="选填，显示在物料详情的字段下方" />
+          <Form.Item name="description" label={t("admin.metadata.description")}>
+            <Input.TextArea rows={2} maxLength={255} placeholder={t("admin.metadata.descriptionPh")} />
           </Form.Item>
           <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
-            <Form.Item name="sortOrder" label="排序">
+            <Form.Item name="sortOrder" label={t("admin.metadata.col.sort")}>
               <InputNumber min={0} style={{ width: "100%" }} />
             </Form.Item>
             <Flex gap={32} align="start" className="pb-4 [&_.ant-form-item]:mb-0">
-              <Form.Item name="required" label="必填" valuePropName="checked">
+              <Form.Item name="required" label={t("admin.metadata.col.required")} valuePropName="checked">
                 <Switch />
               </Form.Item>
-              <Form.Item name="enabled" label="启用" valuePropName="checked">
+              <Form.Item name="enabled" label={t("admin.metadata.col.enabled")} valuePropName="checked">
                 <Switch />
               </Form.Item>
             </Flex>

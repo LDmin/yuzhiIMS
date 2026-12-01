@@ -2,6 +2,7 @@ import { App, Input, Table, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface ItemRow {
   id: string;
@@ -21,6 +22,7 @@ interface ItemRow {
 export function SearchPage() {
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [rows, setRows] = useState<ItemRow[]>([]);
 
   /**
@@ -31,7 +33,7 @@ export function SearchPage() {
     try {
       setRows(await api<ItemRow[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "查询失败");
+      message.error(error instanceof Error ? error.message : t("web.search.failed"));
     }
   }
 
@@ -43,7 +45,7 @@ export function SearchPage() {
     <>
       <Input.Search
         size="large"
-        placeholder="按 SKU 或名称查询，例如 TEE-Black"
+        placeholder={t("web.search.placeholder")}
         allowClear
         onSearch={(value) => void load(value)}
         style={{ marginBottom: 20 }}
@@ -54,16 +56,17 @@ export function SearchPage() {
         dataSource={rows}
         onRow={(row) => ({ onClick: () => navigate(`/items/${row.id}`), style: { cursor: "pointer" } })}
         columns={[
-          { title: "SKU", dataIndex: "sku" },
-          { title: "名称", dataIndex: "name" },
-          { title: "分类", dataIndex: "abcClass" },
-          { title: "现存", dataIndex: "onHand", render: (value: number) => qty(value) },
-          { title: "可用", dataIndex: "available", render: (value: number) => qty(value) },
-          { title: "在途", dataIndex: "inTransit", render: (value: number) => qty(value) },
-          { title: "再订货点", render: (_v, row: ItemRow) => qty(row.snapshot?.reorderPoint) },
+          { title: t("common.col.sku"), dataIndex: "sku" },
+          { title: t("common.col.name"), dataIndex: "name" },
+          { title: t("common.col.category"), dataIndex: "abcClass" },
+          { title: t("common.col.onHand"), dataIndex: "onHand", render: (value: number) => qty(value) },
+          { title: t("common.col.available"), dataIndex: "available", render: (value: number) => qty(value) },
+          { title: t("common.col.inTransit"), dataIndex: "inTransit", render: (value: number) => qty(value) },
+          { title: t("common.col.reorderPoint"), render: (_v, row: ItemRow) => qty(row.snapshot?.reorderPoint) },
           {
-            title: "状态",
-            render: (_v, row: ItemRow) => (row.belowReorder ? <Tag color="volcano">建议补货</Tag> : <Tag color="green">可供应</Tag>),
+            title: t("common.col.status"),
+            render: (_v, row: ItemRow) =>
+              row.belowReorder ? <Tag color="volcano">{t("common.status.reorder")}</Tag> : <Tag color="green">{t("common.status.available")}</Tag>,
           },
         ]}
       />

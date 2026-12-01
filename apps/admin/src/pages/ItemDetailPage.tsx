@@ -1,10 +1,11 @@
 import { PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
-import { FORECAST_METHODS, FORECAST_METHOD_LABEL, isAdminRole } from "@yuzhi/shared";
+import { FORECAST_METHODS, forecastMethodLabel, isAdminRole, type ForecastMethod } from "@yuzhi/shared";
 import { App, Button, Card, DatePicker, Descriptions, Form, Image, Input, InputNumber, Popover, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, currentUser, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface Detail {
   id: string;
@@ -23,7 +24,7 @@ interface Detail {
     orderCycleDays: number;
     leadTimeDays: number;
     forecastInterval: "week" | "month";
-    forecastMethod: string;
+    forecastMethod: ForecastMethod;
     alpha: number;
     beta: number;
     movingWindow: number;
@@ -58,35 +59,6 @@ interface MetadataFieldValue {
   value: string | null;
 }
 
-const POLICY_HINTS = {
-  forecastMethod:
-    "用哪套算法把历史需求推成下一期需求。上期法取上一期实际；移动平均看最近几期的平均；加权移动平均让越近的期权重越高；指数平滑用 α 给近期更高权重；回归分析拟合一条趋势线；八步法会先去掉季节，再平滑水平和趋势。",
-  forecastInterval: "需求和预测按周还是按月归集。算安全库存时，一周按 7 天、一月按 30 天。",
-  serviceLevel: "希望补货周期内不缺货的概率。0.95 表示 95%。系统会按提前期和订货周期把它换成 Z 值，再算安全库存。",
-  leadTimeDays: "从下单到货到入库要几天。天数越长，提前期需求和安全库存越高，再订货点也越高。",
-  orderCycleDays: "两次订货相隔的天数。它和提前期一起，把服务水平换算成这次订单要达到的服务水平。",
-  alpha: "水平平滑系数，介于 0 和 1。越大越跟着最近一期需求走。指数平滑和八步法会用到。",
-  beta: "趋势平滑系数，介于 0 和 1。越大，趋势越快跟上最近的变化。只有八步法会用到。",
-  movingWindow: "移动平均和加权移动平均往回看几期。窗口还没攒满的期不会给出预测。",
-  orderCost: "下一张订单的固定成本，不随买多少件变化。和年需求、持有成本一起算经济订货量。",
-  carryingCostRate: "一件货存一年的成本占单位成本的比例。0.20 表示每年持有成本是单位成本的 20%，用来算经济订货量。",
-};
-
-const METRIC_HINTS = {
-  onHand: "仓库里现在实际有的数量。入库增加，出库减少，调整按正数增加、负数减少。",
-  available: "现存减去已经分配、还没出库的数量。出库不能超过可用量。",
-  inTransit: "已经采购、还没入库的数量。判断是否该补货时，用现存加上在途，再和再订货点比较。",
-  unitCost: "一件货的成本。乘以持有成本率，得到每件每年的持有成本，用来算 EOQ。",
-  safetyStock: "Z × 误差标准差 × √(提前期天数 / 间隔天数)。用来挡住预测偏差。周按 7 天、月按 30 天。Z、误差或间隔不大于 0 时为 0。",
-  leadTimeDemand: "提前期里预计会卖掉的数量。用每期预测的平均值乘以提前期天数，再除以间隔天数。没有未来预测时，用历史需求的平均值。",
-  reorderPoint: "提前期需求加上安全库存。现存加在途降到这个数及以下，就该补货。",
-  eoq: "经济订货量，建议每次订多少。等于 √(2 × 年需求 × 每单订货成本 / 每件每年的持有成本)。年需求、订货成本或持有成本不大于 0 时为 0。",
-  sigma: "预测误差的标准差。把每一期的实际需求减去预测，平方后加总，除以有效期数减 1，再开方。有效期不足 2 期时为 0。",
-  asl: "按提前期和订货周期修正后的服务水平。先算 1 减去 (1 − 服务水平) 的 (提前期 ÷ 订货周期) 次方，再限制在 50% 到 99.9%。这个值用来查出 Z。",
-  z: "修正服务水平对应的标准正态分位数。安全库存用它放大误差标准差。修正服务水平是 50% 时，Z 为 0，安全库存也是 0。",
-  groups: "这条物料所属的分组。季节分组上的季节指数会按周或按月乘进预测。",
-};
-
 /**
  * 指标名。点击后弹出这个数字怎么来的。
  */
@@ -118,6 +90,7 @@ function FieldLabel({ text, hint }: { text: string; hint: string }) {
 export function ItemDetailPage() {
   const { id = "" } = useParams();
   const { message } = App.useApp();
+  const { t, locale } = useI18n();
   const admin = isAdminRole(currentUser()?.role ?? "viewer");
   const [item, setItem] = useState<Detail | null>(null);
   const [form] = Form.useForm();
@@ -134,7 +107,7 @@ export function ItemDetailPage() {
   }
 
   useEffect(() => {
-    void load().catch((error) => message.error(error instanceof Error ? error.message : "加载失败"));
+    void load().catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
   }, [id]);
 
   if (!item) return null;
@@ -143,24 +116,54 @@ export function ItemDetailPage() {
     <Space direction="vertical" size={16} style={{ display: "flex" }}>
       <Card
         title={`${item.sku} ${item.name}`}
-        extra={item.belowReorder ? <Tag color="volcano">低于再订货点</Tag> : <Tag color="green">库存充足</Tag>}
+        extra={
+          item.belowReorder ? (
+            <Tag color="volcano">{t("common.status.belowReorder")}</Tag>
+          ) : (
+            <Tag color="green">{t("admin.item.status.ok")}</Tag>
+          )
+        }
       >
         <Descriptions column={4}>
-          <Descriptions.Item label={<MetricLabel text="现存" hint={METRIC_HINTS.onHand} />}>{qty(item.onHand)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="可用" hint={METRIC_HINTS.available} />}>{qty(item.available)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="在途" hint={METRIC_HINTS.inTransit} />}>{qty(item.inTransit)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="单位成本" hint={METRIC_HINTS.unitCost} />}>{qty(item.unitCost)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="安全库存" hint={METRIC_HINTS.safetyStock} />}>{qty(item.snapshot?.safetyStock)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="提前期需求" hint={METRIC_HINTS.leadTimeDemand} />}>{qty(item.snapshot?.leadTimeDemand)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="再订货点" hint={METRIC_HINTS.reorderPoint} />}>{qty(item.snapshot?.reorderPoint)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="EOQ" hint={METRIC_HINTS.eoq} />}>{qty(item.snapshot?.eoq)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="误差标准差" hint={METRIC_HINTS.sigma} />}>{qty(item.snapshot?.sigma, 3)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="修正服务水平" hint={METRIC_HINTS.asl} />}>{item.snapshot ? `${(item.snapshot.asl * 100).toFixed(1)}%` : "—"}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="Z" hint={METRIC_HINTS.z} />}>{qty(item.snapshot?.z, 3)}</Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text="分组" hint={METRIC_HINTS.groups} />}>{item.groups.map((group) => group.name).join("、") || "—"}</Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.onHand")} hint={t("admin.item.hint.onHand")} />}>
+            {qty(item.onHand)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.available")} hint={t("admin.item.hint.available")} />}>
+            {qty(item.available)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.inTransit")} hint={t("admin.item.hint.inTransit")} />}>
+            {qty(item.inTransit)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.unitCost")} hint={t("admin.item.hint.unitCost")} />}>
+            {qty(item.unitCost)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.safetyStock")} hint={t("admin.item.hint.safetyStock")} />}>
+            {qty(item.snapshot?.safetyStock)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.leadTimeDemand")} hint={t("admin.item.hint.leadTimeDemand")} />}>
+            {qty(item.snapshot?.leadTimeDemand)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.reorderPoint")} hint={t("admin.item.hint.reorderPoint")} />}>
+            {qty(item.snapshot?.reorderPoint)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.eoq")} hint={t("admin.item.hint.eoq")} />}>
+            {qty(item.snapshot?.eoq)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.errorStd")} hint={t("admin.item.hint.errorStd")} />}>
+            {qty(item.snapshot?.sigma, 3)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.adjustedServiceLevel")} hint={t("admin.item.hint.adjustedServiceLevel")} />}>
+            {item.snapshot ? `${(item.snapshot.asl * 100).toFixed(1)}%` : t("common.emDash")}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.z")} hint={t("admin.item.hint.z")} />}>
+            {qty(item.snapshot?.z, 3)}
+          </Descriptions.Item>
+          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.groups")} hint={t("admin.item.hint.groups")} />}>
+            {item.groups.map((group) => group.name).join("、") || t("common.emDash")}
+          </Descriptions.Item>
         </Descriptions>
       </Card>
-      <Card title="计划策略">
+      <Card title={t("admin.item.policy.title")}>
         <Form
           form={form}
           layout="vertical"
@@ -169,62 +172,75 @@ export function ItemDetailPage() {
             try {
               await api(`/api/items/${id}/policy`, { method: "PATCH", body: JSON.stringify(values) });
               await api(`/api/planning/run/${id}`, { method: "POST" });
-              message.success("策略已保存，并完成重算");
+              message.success(t("admin.item.policy.saved"));
               await load();
             } catch (error) {
-              message.error(error instanceof Error ? error.message : "保存失败");
+              message.error(error instanceof Error ? error.message : t("common.saveFailed"));
             }
           }}
         >
           <Space wrap align="start">
-            <Form.Item name="forecastMethod" label={<FieldLabel text="预测方法" hint={POLICY_HINTS.forecastMethod} />}>
-              <Select style={{ width: 180 }} options={FORECAST_METHODS.map((value) => ({ value, label: FORECAST_METHOD_LABEL[value] }))} />
+            <Form.Item name="forecastMethod" label={<FieldLabel text={t("admin.item.policy.forecastMethod")} hint={t("admin.item.hint.forecastMethod")} />}>
+              <Select
+                style={{ width: 180 }}
+                options={FORECAST_METHODS.map((value) => ({ value, label: forecastMethodLabel(value, locale) }))}
+              />
             </Form.Item>
-            <Form.Item name="forecastInterval" label={<FieldLabel text="间隔" hint={POLICY_HINTS.forecastInterval} />}>
-              <Select style={{ width: 120 }} options={[{ value: "week", label: "周" }, { value: "month", label: "月" }]} />
+            <Form.Item name="forecastInterval" label={<FieldLabel text={t("admin.item.policy.interval")} hint={t("admin.item.hint.forecastInterval")} />}>
+              <Select
+                style={{ width: 120 }}
+                options={[
+                  { value: "week", label: t("admin.item.policy.week") },
+                  { value: "month", label: t("admin.item.policy.month") },
+                ]}
+              />
             </Form.Item>
-            <Form.Item name="serviceLevel" label={<FieldLabel text="服务水平" hint={POLICY_HINTS.serviceLevel} />}>
+            <Form.Item name="serviceLevel" label={<FieldLabel text={t("admin.item.policy.serviceLevel")} hint={t("admin.item.hint.serviceLevel")} />}>
               <InputNumber min={0.5} max={0.999} step={0.01} />
             </Form.Item>
-            <Form.Item name="leadTimeDays" label={<FieldLabel text="提前期天数" hint={POLICY_HINTS.leadTimeDays} />}>
+            <Form.Item name="leadTimeDays" label={<FieldLabel text={t("admin.item.policy.leadTimeDays")} hint={t("admin.item.hint.leadTimeDays")} />}>
               <InputNumber min={1} />
             </Form.Item>
-            <Form.Item name="orderCycleDays" label={<FieldLabel text="订货周期天数" hint={POLICY_HINTS.orderCycleDays} />}>
+            <Form.Item name="orderCycleDays" label={<FieldLabel text={t("admin.item.policy.orderCycleDays")} hint={t("admin.item.hint.orderCycleDays")} />}>
               <InputNumber min={1} />
             </Form.Item>
-            <Form.Item name="alpha" label={<FieldLabel text="α" hint={POLICY_HINTS.alpha} />}>
+            <Form.Item name="alpha" label={<FieldLabel text={t("admin.item.policy.alpha")} hint={t("admin.item.hint.alpha")} />}>
               <InputNumber min={0.01} max={0.99} step={0.05} />
             </Form.Item>
-            <Form.Item name="beta" label={<FieldLabel text="β" hint={POLICY_HINTS.beta} />}>
+            <Form.Item name="beta" label={<FieldLabel text={t("admin.item.policy.beta")} hint={t("admin.item.hint.beta")} />}>
               <InputNumber min={0.01} max={0.99} step={0.05} />
             </Form.Item>
-            <Form.Item name="movingWindow" label={<FieldLabel text="移动窗口" hint={POLICY_HINTS.movingWindow} />}>
+            <Form.Item name="movingWindow" label={<FieldLabel text={t("admin.item.policy.moveWindow")} hint={t("admin.item.hint.moveWindow")} />}>
               <InputNumber min={1} />
             </Form.Item>
-            <Form.Item name="orderCost" label={<FieldLabel text="每单订货成本" hint={POLICY_HINTS.orderCost} />}>
+            <Form.Item name="orderCost" label={<FieldLabel text={t("admin.item.policy.orderCost")} hint={t("admin.item.hint.orderCost")} />}>
               <InputNumber min={0} />
             </Form.Item>
-            <Form.Item name="carryingCostRate" label={<FieldLabel text="持有成本率" hint={POLICY_HINTS.carryingCostRate} />}>
+            <Form.Item name="carryingCostRate" label={<FieldLabel text={t("admin.item.policy.holdingCostRate")} hint={t("admin.item.hint.holdingCostRate")} />}>
               <InputNumber min={0} step={0.01} />
             </Form.Item>
           </Space>
-          {admin ? <Button type="primary" htmlType="submit">保存并重算</Button> : null}
+          {admin ? (
+            <Button type="primary" htmlType="submit">
+              {t("admin.item.policy.submit")}
+            </Button>
+          ) : null}
         </Form>
       </Card>
-      <Card title="商品图片">
+      <Card title={t("admin.item.images.title")}>
         {admin ? (
           <Upload
             accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
             multiple
             showUploadList={false}
             beforeUpload={(file) => {
-              void uploadItemImage(file, id, message)
+              void uploadItemImage(file, id, message, t)
                 .then(() => load())
-                .catch((error: unknown) => message.error(error instanceof Error ? error.message : "上传失败"));
+                .catch((error: unknown) => message.error(error instanceof Error ? error.message : t("admin.item.images.uploadFailed")));
               return false;
             }}
           >
-            <Button icon={<PlusOutlined />}>添加图片</Button>
+            <Button icon={<PlusOutlined />}>{t("admin.item.images.add")}</Button>
           </Upload>
         ) : null}
         <Image.PreviewGroup>
@@ -239,10 +255,10 @@ export function ItemDetailPage() {
                     onClick={() => {
                       void api(`/api/items/${id}/images/${image.id}`, { method: "DELETE" })
                         .then(() => load())
-                        .catch((error) => message.error(error instanceof Error ? error.message : "删除失败"));
+                        .catch((error) => message.error(error instanceof Error ? error.message : t("admin.item.images.deleteFailed")));
                     }}
                   >
-                    删除
+                    {t("common.delete")}
                   </Button>
                 ) : null}
               </figure>
@@ -251,17 +267,17 @@ export function ItemDetailPage() {
         </Image.PreviewGroup>
       </Card>
       <Card
-        title="元数据"
+        title={t("admin.item.metadata.title")}
         extra={
           admin && item.metadata.length > 0 ? (
             <Button type="primary" onClick={() => metadataForm.submit()}>
-              保存元数据
+              {t("admin.item.metadata.save")}
             </Button>
           ) : null
         }
       >
         {item.metadata.length === 0 ? (
-          <Typography.Text type="secondary">还没有启用的物料元数据</Typography.Text>
+          <Typography.Text type="secondary">{t("admin.item.metadata.empty")}</Typography.Text>
         ) : (
           <Form
             form={metadataForm}
@@ -274,10 +290,10 @@ export function ItemDetailPage() {
                   method: "PATCH",
                   body: JSON.stringify({ values: metadataPayload(item.metadata, values) }),
                 });
-                message.success("元数据已保存");
+                message.success(t("admin.item.metadata.saved"));
                 await load();
               } catch (error) {
-                message.error(error instanceof Error ? error.message : "保存失败");
+                message.error(error instanceof Error ? error.message : t("common.saveFailed"));
               }
             }}
           >
@@ -288,7 +304,11 @@ export function ItemDetailPage() {
                 label={field.label}
                 extra={field.description || undefined}
                 valuePropName={field.fieldType === "boolean" ? "checked" : "value"}
-                rules={field.required && field.fieldType !== "boolean" ? [{ required: true, message: `请填写${field.label}` }] : undefined}
+                rules={
+                  field.required && field.fieldType !== "boolean"
+                    ? [{ required: true, message: t("common.pleaseFill", { label: field.label }) }]
+                    : undefined
+                }
               >
                 {metadataControl(field)}
               </Form.Item>
@@ -296,7 +316,7 @@ export function ItemDetailPage() {
           </Form>
         )}
       </Card>
-      <Card title="需求与预测">
+      <Card title={t("admin.item.forecast.title")}>
         <Table
           size="small"
           rowKey="periodStart"
@@ -304,17 +324,25 @@ export function ItemDetailPage() {
           scroll={{ x: "max-content" }}
           dataSource={item.forecast}
           columns={[
-            { title: "周期", dataIndex: "periodStart" },
-            { title: "实际", dataIndex: "actualD", render: (value: number | null) => qty(value) },
-            { title: "预测", dataIndex: "f", render: (value: number | null) => qty(value) },
-            { title: "误差", dataIndex: "errorPct", render: (value: number | null) => (value == null ? "—" : `${(value * 100).toFixed(2)}%`) },
-            { title: "基线", dataIndex: "b", render: (value: number | null) => qty(value) },
-            { title: "趋势", dataIndex: "t", render: (value: number | null) => qty(value, 3) },
-            { title: "区间", dataIndex: "isFuture", render: (value: boolean) => (value ? "未来" : "历史") },
+            { title: t("admin.item.forecast.col.period"), dataIndex: "periodStart" },
+            { title: t("admin.item.forecast.col.actual"), dataIndex: "actualD", render: (value: number | null) => qty(value) },
+            { title: t("admin.item.forecast.col.forecast"), dataIndex: "f", render: (value: number | null) => qty(value) },
+            {
+              title: t("admin.item.forecast.col.error"),
+              dataIndex: "errorPct",
+              render: (value: number | null) => (value == null ? t("common.emDash") : `${(value * 100).toFixed(2)}%`),
+            },
+            { title: t("admin.item.forecast.col.baseline"), dataIndex: "b", render: (value: number | null) => qty(value) },
+            { title: t("admin.item.forecast.col.trend"), dataIndex: "t", render: (value: number | null) => qty(value, 3) },
+            {
+              title: t("admin.item.forecast.col.interval"),
+              dataIndex: "isFuture",
+              render: (value: boolean) => (value ? t("admin.item.forecast.future") : t("admin.item.forecast.history")),
+            },
           ]}
         />
       </Card>
-      <Card title="近期流水">
+      <Card title={t("admin.item.txns.title")}>
         <Table
           size="small"
           rowKey="id"
@@ -322,11 +350,20 @@ export function ItemDetailPage() {
           scroll={{ x: "max-content" }}
           dataSource={item.transactions}
           columns={[
-            { title: "单据", dataIndex: "docNo" },
-            { title: "类型", dataIndex: "type" },
-            { title: "来源", dataIndex: "source" },
-            { title: "数量变化", dataIndex: "qtyDelta", render: (value: number) => qty(value) },
-            { title: "结存", dataIndex: "onHandAfter", render: (value: number) => qty(value) },
+            { title: t("admin.item.txns.col.doc"), dataIndex: "docNo" },
+            {
+              title: t("admin.item.txns.col.type"),
+              dataIndex: "type",
+              render: (value: string) =>
+                value === "inbound" || value === "outbound" || value === "adjust" ? t(`common.docType.${value}`) : value,
+            },
+            {
+              title: t("admin.item.txns.col.source"),
+              dataIndex: "source",
+              render: (value: string) => (value === "ai" ? t("common.source.ai") : value === "manual" ? t("common.source.manual") : value),
+            },
+            { title: t("admin.item.txns.col.qtyChange"), dataIndex: "qtyDelta", render: (value: number) => qty(value) },
+            { title: t("admin.item.txns.col.balance"), dataIndex: "onHandAfter", render: (value: number) => qty(value) },
           ]}
         />
       </Card>
@@ -340,9 +377,14 @@ export function ItemDetailPage() {
  * @param id 物料主键
  * @param message 页面提示
  */
-async function uploadItemImage(file: File, id: string, message: { error: (text: string) => void }) {
+async function uploadItemImage(
+  file: File,
+  id: string,
+  message: { error: (text: string) => void },
+  t: (key: string) => string,
+) {
   if (file.size > 2 * 1024 * 1024) {
-    message.error("单张图片不能超过 2MB");
+    message.error(t("admin.item.images.tooLarge"));
     return;
   }
   const dataUrl = await new Promise<string>((resolve, reject) => {

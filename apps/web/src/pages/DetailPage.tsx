@@ -2,6 +2,7 @@ import { App, Button, Card, Descriptions, Table, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface Detail {
   sku: string;
@@ -31,12 +32,13 @@ export function DetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [item, setItem] = useState<Detail | null>(null);
 
   useEffect(() => {
     void api<Detail>(`/api/items/${id}`)
       .then(setItem)
-      .catch((error) => message.error(error instanceof Error ? error.message : "加载失败"));
+      .catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
   }, [id]);
 
   if (!item) return null;
@@ -44,29 +46,36 @@ export function DetailPage() {
   return (
     <Card
       title={`${item.sku} ${item.name}`}
-      extra={<Button onClick={() => navigate("/")}>返回</Button>}
+      extra={<Button onClick={() => navigate("/")}>{t("common.back")}</Button>}
     >
       <Descriptions column={3} style={{ marginBottom: 16 }}>
-        <Descriptions.Item label="现存">{qty(item.onHand)}</Descriptions.Item>
-        <Descriptions.Item label="可用">{qty(item.available)}</Descriptions.Item>
-        <Descriptions.Item label="在途">{qty(item.inTransit)}</Descriptions.Item>
-        <Descriptions.Item label="安全库存">{qty(snapshot?.safetyStock)}</Descriptions.Item>
-        <Descriptions.Item label="提前期需求">{qty(snapshot?.leadTimeDemand)}</Descriptions.Item>
-        <Descriptions.Item label="再订货点">{qty(snapshot?.reorderPoint)}</Descriptions.Item>
-        <Descriptions.Item label="建议订货量">{qty(snapshot?.eoq)}</Descriptions.Item>
-        <Descriptions.Item label="服务水平">{item.policy ? `${(item.policy.serviceLevel * 100).toFixed(1)}%` : "—"}</Descriptions.Item>
-        <Descriptions.Item label="状态">{item.belowReorder ? <Tag color="volcano">低于再订货点</Tag> : <Tag color="green">可供应</Tag>}</Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.onHand")}>{qty(item.onHand)}</Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.available")}>{qty(item.available)}</Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.inTransit")}>{qty(item.inTransit)}</Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.safetyStock")}>{qty(snapshot?.safetyStock)}</Descriptions.Item>
+        <Descriptions.Item label={t("admin.item.metric.leadTimeDemand")}>{qty(snapshot?.leadTimeDemand)}</Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.reorderPoint")}>{qty(snapshot?.reorderPoint)}</Descriptions.Item>
+        <Descriptions.Item label={t("common.col.suggestedQty")}>{qty(snapshot?.eoq)}</Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.serviceLevel")}>
+          {item.policy ? `${(item.policy.serviceLevel * 100).toFixed(1)}%` : t("common.emDash")}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("web.detail.metric.status")}>
+          {item.belowReorder ? <Tag color="volcano">{t("common.status.belowReorder")}</Tag> : <Tag color="green">{t("common.status.available")}</Tag>}
+        </Descriptions.Item>
         {item.metadata?.map((field) => (
           <Descriptions.Item key={field.code} label={field.label}>
-            {field.value == null ? "—" : field.fieldType === "boolean" ? (field.value === "true" ? "是" : "否") : field.value}
+            {field.value == null
+              ? t("common.emDash")
+              : field.fieldType === "boolean"
+                ? field.value === "true"
+                  ? t("common.yes")
+                  : t("common.no")
+                : field.value}
           </Descriptions.Item>
         ))}
       </Descriptions>
       {snapshot && (
-        <p>
-          再订货点 {qty(snapshot.reorderPoint)} = 提前期需求 {qty(snapshot.leadTimeDemand)} + 安全库存 {qty(snapshot.safetyStock)}。
-          安全库存使用订货周期修正后的服务系数 Z={qty(snapshot.z, 3)}。建议每次订货 {qty(snapshot.eoq)}。
-        </p>
+        <p>{t("web.detail.formula", { rop: qty(snapshot.reorderPoint) })}</p>
       )}
       <Table
         size="small"
@@ -75,8 +84,8 @@ export function DetailPage() {
         pagination={{ pageSize: 8 }}
         dataSource={item.forecast.filter((row) => row.isFuture)}
         columns={[
-          { title: "未来周期", dataIndex: "periodStart" },
-          { title: "预测需求", dataIndex: "f", render: (value: number | null) => qty(value) },
+          { title: t("web.detail.forecast.period"), dataIndex: "periodStart" },
+          { title: t("web.detail.forecast.demand"), dataIndex: "f", render: (value: number | null) => qty(value) },
         ]}
       />
     </Card>

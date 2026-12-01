@@ -1,3 +1,9 @@
+import type { Locale } from "./i18n";
+import { translate } from "./i18n";
+
+export type { Locale, MessageVars } from "./i18n";
+export { translate, catalogFor, zh as zhMessages, en as enMessages } from "./i18n";
+
 export const FORECAST_METHODS = [
   "last_period",
   "moving_average",
@@ -9,6 +15,7 @@ export const FORECAST_METHODS = [
 
 export type ForecastMethod = (typeof FORECAST_METHODS)[number];
 
+/** 默认中文标签，供后端无 locale 时使用。 */
 export const FORECAST_METHOD_LABEL: Record<ForecastMethod, string> = {
   last_period: "上期法",
   moving_average: "移动平均",
@@ -17,6 +24,13 @@ export const FORECAST_METHOD_LABEL: Record<ForecastMethod, string> = {
   regression: "回归分析",
   eight_step: "八步法",
 };
+
+/**
+ * 按界面语言返回预测方法名称（对齐讲稿：Last period / Moving average 等）。
+ */
+export function forecastMethodLabel(method: ForecastMethod, locale: Locale = "zh"): string {
+  return translate(locale, `shared.forecastMethod.${method}`);
+}
 
 export const ADMIN_TOOL_NAMES = [
   "search_items",

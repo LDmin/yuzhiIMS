@@ -1,6 +1,7 @@
 import { App, Button, Card, Form, Input, Space } from "antd";
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 
 interface AiPrompt {
   code: string;
@@ -9,16 +10,12 @@ interface AiPrompt {
   updatedAt: string;
 }
 
-const USAGE: Record<string, string> = {
-  admin: "后台 AI 助手使用。角色需要是管理员或超级管理员。",
-  portal: "前台问库存使用。后台里不是管理员的账号也使用这段。",
-};
-
 /**
  * 超级管理员修改对话用的系统提示词。
  */
 export function PromptsPage() {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [rows, setRows] = useState<AiPrompt[]>([]);
   const [saving, setSaving] = useState("");
 
@@ -29,7 +26,7 @@ export function PromptsPage() {
     try {
       setRows(await api<AiPrompt[]>("/api/ai/prompts"));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "加载失败");
+      message.error(error instanceof Error ? error.message : t("common.loadFailed"));
     }
   }
 
@@ -47,9 +44,9 @@ export function PromptsPage() {
     try {
       const updated = await api<AiPrompt>(`/api/ai/prompts/${code}`, { method: "PATCH", body: JSON.stringify(values) });
       setRows((current) => current.map((row) => (row.code === code ? updated : row)));
-      message.success("提示词已保存");
+      message.success(t("admin.prompts.saved"));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "保存失败");
+      message.error(error instanceof Error ? error.message : t("common.saveFailed"));
     } finally {
       setSaving("");
     }
@@ -73,7 +70,14 @@ export function PromptsPage() {
  * @param onSave 提交名称和正文
  */
 function PromptForm(props: { row: AiPrompt; saving: boolean; onSave: (values: { name: string; content: string }) => void }) {
+  const { t } = useI18n();
   const [form] = Form.useForm<{ name: string; content: string }>();
+  const usage =
+    props.row.code === "admin"
+      ? t("admin.prompts.usage.admin")
+      : props.row.code === "portal"
+        ? t("admin.prompts.usage.portal")
+        : t("admin.prompts.usage.default");
 
   useEffect(() => {
     form.setFieldsValue({ name: props.row.name, content: props.row.content });
@@ -81,15 +85,15 @@ function PromptForm(props: { row: AiPrompt; saving: boolean; onSave: (values: { 
 
   return (
     <Form form={form} layout="vertical" onFinish={props.onSave}>
-      <p className="mb-4 text-sm text-[#5c675f]">{USAGE[props.row.code] ?? "对话时作为系统提示发给模型。"}</p>
-      <Form.Item name="name" label="名称" rules={[{ required: true, message: "请填写名称" }]}>
+      <p className="mb-4 text-sm text-[#5c675f]">{usage}</p>
+      <Form.Item name="name" label={t("admin.prompts.field.name")} rules={[{ required: true, message: t("admin.prompts.field.nameRequired") }]}>
         <Input maxLength={40} />
       </Form.Item>
-      <Form.Item name="content" label="提示词" rules={[{ required: true, message: "请填写提示词" }]}>
+      <Form.Item name="content" label={t("admin.prompts.field.body")} rules={[{ required: true, message: t("admin.prompts.field.bodyRequired") }]}>
         <Input.TextArea rows={8} maxLength={8000} />
       </Form.Item>
       <Button type="primary" htmlType="submit" loading={props.saving}>
-        保存
+        {t("common.save")}
       </Button>
     </Form>
   );

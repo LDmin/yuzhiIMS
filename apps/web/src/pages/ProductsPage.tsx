@@ -2,6 +2,7 @@ import { App, Card, Empty, Input, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface Product {
   id: string;
@@ -18,6 +19,7 @@ interface Product {
 export function ProductsPage() {
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [rows, setRows] = useState<Product[]>([]);
   const [keyword, setKeyword] = useState("");
 
@@ -30,7 +32,7 @@ export function ProductsPage() {
       setKeyword(q);
       setRows(await api<Product[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "查询失败");
+      message.error(error instanceof Error ? error.message : t("web.products.queryFailed"));
     }
   }
 
@@ -42,13 +44,13 @@ export function ProductsPage() {
     <>
       <Input.Search
         size="large"
-        placeholder="搜索衣服、裤子、帽子或围巾，例如 TEE-Black"
+        placeholder={t("web.products.placeholder")}
         allowClear
         onSearch={(value) => void load(value)}
         style={{ marginBottom: 20 }}
       />
       {rows.length === 0 ? (
-        <Empty description={keyword ? `没有找到「${keyword}」` : "还没有商品"} />
+        <Empty description={keyword ? t("web.products.emptySearch", { keyword }) : t("web.products.empty")} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {rows.map((item) => {

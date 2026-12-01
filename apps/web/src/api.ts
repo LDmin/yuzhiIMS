@@ -1,3 +1,5 @@
+import { translate, type Locale } from "@yuzhi/shared";
+
 export interface SessionUser {
   id: string;
   username: string;
@@ -11,6 +13,15 @@ export interface SessionUser {
 const TOKEN = "yuzhi_web_token";
 const USER = "yuzhi_web_user";
 const AI_CHATS = "yuzhi_web_ai_chats";
+const LOCALE_KEY = "yuzhi_web_locale";
+
+function currentLocale(): Locale {
+  return localStorage.getItem(LOCALE_KEY) === "en" ? "en" : "zh";
+}
+
+function t(key: string) {
+  return translate(currentLocale(), key);
+}
 
 export interface CachedChat<T> {
   id: string;
@@ -63,7 +74,7 @@ export function loadAiChats<T>(): CachedChat<T>[] {
         {
           id: row.id,
           serverId: typeof row.serverId === "string" ? row.serverId : undefined,
-          title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 40) : "新对话",
+          title: typeof row.title === "string" && row.title.trim() ? row.title.slice(0, 40) : t("common.ai.newChat"),
           updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : 0,
           bubbles: row.bubbles,
         },
@@ -121,7 +132,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   if (!response.ok) {
     const message = (data as { message?: string | string[] }).message;
-    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+    throw new Error(Array.isArray(message) ? message.join("；") : message || t("common.requestFailed"));
   }
   return data as T;
 }
@@ -164,7 +175,7 @@ export async function postEventStream(
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => ({}));
     const message = (data as { message?: string | string[] }).message;
-    throw new Error(Array.isArray(message) ? message.join("；") : message || "请求失败");
+    throw new Error(Array.isArray(message) ? message.join("；") : message || t("common.requestFailed"));
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -197,7 +208,7 @@ export async function downloadFile(path: string, filename: string) {
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(path, { headers });
-  if (!response.ok) throw new Error("下载失败");
+  if (!response.ok) throw new Error(t("common.downloadFailed"));
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -208,6 +219,7 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 export function qty(value: number | null | undefined, digits = 2) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return value.toLocaleString("zh-CN", { maximumFractionDigits: digits });
+  if (value == null || !Number.isFinite(value)) return t("common.emDash");
+  const locale = currentLocale() === "en" ? "en-US" : "zh-CN";
+  return value.toLocaleString(locale, { maximumFractionDigits: digits });
 }

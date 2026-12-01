@@ -3,6 +3,7 @@ import { Button, Drawer, Layout, Menu } from "antd";
 import { useState, type ReactNode } from "react";
 import { Navigate, Outlet, RouterProvider, createBrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { adminHome, api, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
+import { LanguageSwitch, useI18n } from "./i18n";
 import { AiPage } from "./pages/AiPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
@@ -22,6 +23,7 @@ const { Header, Sider, Content } = Layout;
 function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { t } = useI18n();
   const user = currentUser();
   const [navOpen, setNavOpen] = useState(false);
   const selected = location.pathname.startsWith("/items")
@@ -41,15 +43,15 @@ function Shell() {
               : "/";
   const admin = isAdminRole(user?.role ?? "viewer");
   const menuItems = [
-    { key: "/", label: "总览" },
-    { key: "/items", label: "物料与计划" },
-    { key: "/documents", label: "出入库" },
-    ...(admin ? [{ key: "/users", label: "人员" }, { key: "/ai", label: "AI 助手" }] : []),
+    { key: "/", label: t("admin.menu.dashboard") },
+    { key: "/items", label: t("admin.menu.items") },
+    { key: "/documents", label: t("admin.menu.documents") },
+    ...(admin ? [{ key: "/users", label: t("admin.menu.users") }, { key: "/ai", label: t("admin.menu.ai") }] : []),
     ...(user?.role === "super_admin"
       ? [
-          { key: "/metadata", label: "元数据" },
-          { key: "/prompts", label: "AI 提示词" },
-          { key: "/eval", label: "模型评测" },
+          { key: "/metadata", label: t("admin.menu.metadata") },
+          { key: "/prompts", label: t("admin.menu.prompts") },
+          { key: "/eval", label: t("admin.menu.eval") },
         ]
       : []),
   ];
@@ -67,8 +69,8 @@ function Shell() {
   );
   const brand = (
     <div className="px-[18px] pb-3 pt-[22px] text-[#f6f3ec]">
-      <strong className="block text-lg">库存管理系统</strong>
-      <span className="mt-1 block text-xs text-[#c5d2cb]">计划、补货与出入库</span>
+      <strong className="block text-lg">{t("admin.brand.title")}</strong>
+      <span className="mt-1 block text-xs text-[#c5d2cb]">{t("admin.brand.subtitle")}</span>
     </div>
   );
   return (
@@ -81,11 +83,12 @@ function Shell() {
         <Header className="!flex !h-14 !items-center !justify-between !bg-white !px-4 !leading-none md:!px-6">
           <span className="flex min-w-0 items-center gap-3">
             <Button className="lg:!hidden" onClick={() => setNavOpen(true)}>
-              菜单
+              {t("admin.header.menu")}
             </Button>
-            <span className="truncate">{user?.displayName ?? "管理员"}</span>
+            <span className="truncate">{user?.displayName ?? t("admin.header.fallbackName")}</span>
           </span>
           <span className="flex items-center gap-2">
+            <LanguageSwitch />
             <Button
               onClick={() => {
                 void api<{ portalUrl: string }>("/api/auth/sso/portal", { method: "POST" })
@@ -93,11 +96,11 @@ function Shell() {
                     window.open(result.portalUrl, "_blank", "noopener,noreferrer");
                   })
                   .catch((err: unknown) => {
-                    window.alert(err instanceof Error ? err.message : "进入前台失败");
+                    window.alert(err instanceof Error ? err.message : t("admin.header.enterPortalFailed"));
                   });
               }}
             >
-              进入前台
+              {t("admin.header.enterPortal")}
             </Button>
             <Button
               onClick={() => {
@@ -105,7 +108,7 @@ function Shell() {
                 navigate("/login");
               }}
             >
-              退出
+              {t("common.logout")}
             </Button>
           </span>
         </Header>
@@ -120,7 +123,7 @@ function Shell() {
         size={240}
         className="lg:!hidden"
         styles={{ body: { padding: 0, background: "#16352c" }, header: { background: "#16352c", color: "#f6f3ec" } }}
-        title="库存管理系统"
+        title={t("admin.brand.title")}
       >
         {menu}
       </Drawer>

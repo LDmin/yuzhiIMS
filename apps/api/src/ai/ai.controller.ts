@@ -2,48 +2,12 @@ import { createReadStream, existsSync } from "fs";
 import { join } from "path";
 import { Body, Controller, ForbiddenException, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, StreamableFile, UseGuards } from "@nestjs/common";
 import { AiChannel, isAdminRole } from "@yuzhi/shared";
-import { Type } from "class-transformer";
-import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
 import type { Request, Response } from "express";
 import { AuthUser, CurrentUser } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { ChatDto } from "./dto/chat.dto";
 import { generatedDir } from "./downloads";
 import { AiService, ChatEvent } from "./ai.service";
-
-class AttachmentDto {
-  @IsString()
-  @MaxLength(80)
-  name: string;
-
-  @IsString()
-  @MaxLength(120)
-  mime: string;
-
-  @IsString()
-  @MaxLength(3_200_000)
-  dataUrl: string;
-}
-
-class ChatDto {
-  @IsOptional()
-  @IsString()
-  conversationId?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(8_000)
-  message?: string;
-
-  @IsIn(["admin", "portal"])
-  channel: AiChannel;
-
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(4)
-  @ValidateNested({ each: true })
-  @Type(() => AttachmentDto)
-  attachments?: AttachmentDto[];
-}
 
 @Controller("ai")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -54,12 +18,6 @@ export class AiController {
    */
   constructor(private readonly ai: AiService) {}
 
-  /**
-   * 列出当前用户的对话。
-   * @param user 当前用户
-   * @param channel 后台或前台，缺省为后台
-   * @returns 对话列表
-   */
   /**
    * 下载出入库模板。Excel 可以直接打开。
    * @returns CSV 文件

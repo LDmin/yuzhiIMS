@@ -1,34 +1,9 @@
 import { Body, Controller, ForbiddenException, Get, Post, Query, UseGuards } from "@nestjs/common";
-import { Type } from "class-transformer";
-import { IsArray, IsIn, IsNumber, IsOptional, IsString, MinLength, ValidateNested } from "class-validator";
 import { isAdminRole } from "@yuzhi/shared";
 import { AuthUser, CurrentUser, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { CreateDocumentDto } from "./dto/create-document.dto";
 import { InventoryService } from "./inventory.service";
-
-class LineDto {
-  @IsString()
-  @MinLength(1)
-  sku: string;
-
-  @Type(() => Number)
-  @IsNumber()
-  qty: number;
-}
-
-class CreateDocumentDto {
-  @IsIn(["inbound", "outbound", "adjust"])
-  type: "inbound" | "outbound" | "adjust";
-
-  @IsOptional()
-  @IsString()
-  note?: string;
-
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => LineDto)
-  lines: LineDto[];
-}
 
 @Controller("inventory")
 @UseGuards(JwtAuthGuard, RolesGuard)

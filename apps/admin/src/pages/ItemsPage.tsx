@@ -1,8 +1,9 @@
 import { App, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { isAdminRole } from "@yuzhi/shared";
+import { forecastMethodLabel, isAdminRole, type ForecastMethod } from "@yuzhi/shared";
 import { api, currentUser, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface ItemRow {
   id: string;
@@ -13,7 +14,7 @@ interface ItemRow {
   onHand: number;
   available: number;
   belowReorder: boolean;
-  policy: { forecastMethodLabel: string } | null;
+  policy: { forecastMethod: ForecastMethod; forecastMethodLabel: string } | null;
   snapshot: { reorderPoint: number; eoq: number } | null;
 }
 
@@ -23,6 +24,7 @@ interface ItemRow {
 export function ItemsPage() {
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const { t, locale } = useI18n();
   const [rows, setRows] = useState<ItemRow[]>([]);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -36,7 +38,7 @@ export function ItemsPage() {
     try {
       setRows(await api<ItemRow[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "加载失败");
+      message.error(error instanceof Error ? error.message : t("common.loadFailed"));
     }
   }
 
@@ -48,7 +50,7 @@ export function ItemsPage() {
     <>
       <Space style={{ marginBottom: 16 }}>
         <Input.Search
-          placeholder="SKU 或名称"
+          placeholder={t("admin.items.searchPlaceholder")}
           allowClear
           onSearch={(value) => {
             setQuery(value);
@@ -58,7 +60,7 @@ export function ItemsPage() {
         />
         {isAdminRole(currentUser()?.role ?? "viewer") ? (
           <Button type="primary" onClick={() => setOpen(true)}>
-            新建物料
+            {t("admin.items.create")}
           </Button>
         ) : null}
       </Space>
@@ -68,50 +70,63 @@ export function ItemsPage() {
         dataSource={rows}
         onRow={(row) => ({ onClick: () => navigate(`/items/${row.id}`), style: { cursor: "pointer" } })}
         columns={[
-          { title: "SKU", dataIndex: "sku" },
-          { title: "名称", dataIndex: "name" },
-          { title: "ABC", dataIndex: "abcClass", render: (value: string) => <Tag color={value === "A" ? "red" : value === "B" ? "gold" : "default"}>{value}</Tag> },
-          { title: "现存", dataIndex: "onHand", render: (value: number) => qty(value) },
-          { title: "可用", dataIndex: "available", render: (value: number) => qty(value) },
-          { title: "再订货点", render: (_v, row: ItemRow) => qty(row.snapshot?.reorderPoint) },
-          { title: "EOQ", render: (_v, row: ItemRow) => qty(row.snapshot?.eoq) },
-          { title: "方法", render: (_v, row: ItemRow) => row.policy?.forecastMethodLabel ?? "—" },
+          { title: t("common.col.sku"), dataIndex: "sku" },
+          { title: t("common.col.name"), dataIndex: "name" },
           {
-            title: "状态",
-            render: (_v, row: ItemRow) => (row.belowReorder ? <Tag color="volcano">低于再订货点</Tag> : <Tag color="green">充足</Tag>),
+            title: t("common.col.abc"),
+            dataIndex: "abcClass",
+            render: (value: string) => <Tag color={value === "A" ? "red" : value === "B" ? "gold" : "default"}>{value}</Tag>,
+          },
+          { title: t("common.col.onHand"), dataIndex: "onHand", render: (value: number) => qty(value) },
+          { title: t("common.col.available"), dataIndex: "available", render: (value: number) => qty(value) },
+          { title: t("common.col.reorderPoint"), render: (_v, row: ItemRow) => qty(row.snapshot?.reorderPoint) },
+          { title: t("common.col.eoq"), render: (_v, row: ItemRow) => qty(row.snapshot?.eoq) },
+          {
+            title: t("common.col.method"),
+            render: (_v, row: ItemRow) =>
+              row.policy?.forecastMethod ? forecastMethodLabel(row.policy.forecastMethod, locale) : t("common.emDash"),
+          },
+          {
+            title: t("common.col.status"),
+            render: (_v, row: ItemRow) =>
+              row.belowReorder ? (
+                <Tag color="volcano">{t("common.status.belowReorder")}</Tag>
+              ) : (
+                <Tag color="green">{t("admin.items.status.ok")}</Tag>
+              ),
           },
         ]}
       />
-      <Modal title="新建物料" width="min(520px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
+      <Modal title={t("admin.items.createTitle")} width="min(520px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
         <Form
           form={form}
           layout="vertical"
           onFinish={async (values) => {
             try {
               const created = await api<ItemRow>("/api/items", { method: "POST", body: JSON.stringify(values) });
-              message.success("已创建。录入需求后可以计算计划。");
+              message.success(t("admin.items.createSuccess"));
               setOpen(false);
               form.resetFields();
               navigate(`/items/${created.id}`);
             } catch (error) {
-              message.error(error instanceof Error ? error.message : "创建失败");
+              message.error(error instanceof Error ? error.message : t("admin.items.createFailed"));
             }
           }}
         >
-          <Form.Item name="sku" label="SKU" rules={[{ required: true }]}>
+          <Form.Item name="sku" label={t("common.col.sku")} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+          <Form.Item name="name" label={t("common.col.name")} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="abcClass" label="ABC" initialValue="B" rules={[{ required: true }]}>
+          <Form.Item name="abcClass" label={t("common.col.abc")} initialValue="B" rules={[{ required: true }]}>
             <Select options={["A", "B", "C"].map((value) => ({ value, label: value }))} />
           </Form.Item>
-          <Form.Item name="unitCost" label="单位成本" initialValue={10} rules={[{ required: true }]}>
+          <Form.Item name="unitCost" label={t("admin.items.unitCost")} initialValue={10} rules={[{ required: true }]}>
             <InputNumber min={0} style={{ width: "100%" }} />
           </Form.Item>
           <Button type="primary" htmlType="submit">
-            保存
+            {t("common.save")}
           </Button>
         </Form>
       </Modal>

@@ -10,6 +10,7 @@
     "build:frontend": "pnpm --filter @yuzhi/shared build && pnpm --parallel --filter @yuzhi/admin --filter @yuzhi/web build",
     "deploy:frontend": "bash scripts/deploy-frontend.sh",
     "deploy:api": "bash scripts/deploy-api.sh",
+    "deploy:all": "pnpm deploy:frontend && pnpm deploy:api",
     "test": "pnpm --filter @yuzhi/planning test && pnpm --filter @yuzhi/api eval:score",
     "eval": "pnpm --filter @yuzhi/api eval",
     "dev": "pnpm build:packages && pnpm --filter @yuzhi/api exec prisma generate && pnpm --parallel --filter \"./apps/*\" --config.enable-pre-post-scripts=false run dev",

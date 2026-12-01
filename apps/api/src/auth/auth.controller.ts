@@ -1,22 +1,9 @@
 import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
-import { IsString, MinLength } from "class-validator";
 import { AuthUser, CurrentUser, Public } from "./auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "./auth.guards";
 import { AuthService } from "./auth.service";
-
-class LoginDto {
-  @IsString()
-  username: string;
-
-  @IsString()
-  password: string;
-}
-
-class SsoExchangeDto {
-  @IsString()
-  @MinLength(16)
-  ticket: string;
-}
+import { LoginDto } from "./dto/login.dto";
+import { SsoExchangeDto } from "./dto/sso-exchange.dto";
 
 @Controller("auth")
 @UseGuards(JwtAuthGuard, RolesGuard)

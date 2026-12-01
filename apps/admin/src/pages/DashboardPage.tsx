@@ -1,9 +1,10 @@
 import { App, Button, Card, Empty, Space, Statistic, Table, Tag, Typography } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { isAdminRole } from "@yuzhi/shared";
+import { isAdminRole, type MessageVars } from "@yuzhi/shared";
 import * as echarts from "echarts";
 import { api, currentUser, qty } from "../api";
+import { useI18n } from "../i18n";
 
 interface Suggestion {
   id: string;
@@ -84,7 +85,8 @@ interface Series {
   color: string;
 }
 
-const typeLabels = { inbound: "入库", outbound: "出库", adjust: "调整" };
+type Translate = (key: string, vars?: MessageVars) => string;
+
 const typeColors = { inbound: "green", outbound: "orange", adjust: "blue" };
 const healthColor: Record<string, string> = { ok: "#1f6b4a", low: "#c4a46a", zero: "#c45c26" };
 
@@ -94,6 +96,7 @@ const healthColor: Record<string, string> = { ok: "#1f6b4a", low: "#c4a46a", zer
 export function DashboardPage() {
   const navigate = useNavigate();
   const { message } = App.useApp();
+  const { t, locale } = useI18n();
   const user = currentUser();
   const [data, setData] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(false);
@@ -127,13 +130,13 @@ export function DashboardPage() {
       } catch (error) {
         if (!silent) {
           setFailed(true);
-          message.error(error instanceof Error ? error.message : "加载失败");
+          message.error(error instanceof Error ? error.message : t("common.loadFailed"));
         }
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [message],
+    [message, t],
   );
 
   useEffect(() => {
@@ -150,8 +153,8 @@ export function DashboardPage() {
   if (!data) {
     return failed ? (
       <Card>
-        <Empty description="总览加载失败">
-          <Button onClick={() => void load(false)}>重试</Button>
+        <Empty description={t("admin.dashboard.loadFailed")}>
+          <Button onClick={() => void load(false)}>{t("common.retry")}</Button>
         </Empty>
       </Card>
     ) : (
@@ -162,36 +165,36 @@ export function DashboardPage() {
   const { scope, stock, movement } = data;
   const showMovement = scope.inbound || scope.outbound || scope.adjust;
   const trendSeries: Series[] = [
-    ...(scope.inbound ? [{ key: "inboundQty", name: "入库", color: "#1f6b4a" }] : []),
-    ...(scope.outbound ? [{ key: "outboundQty", name: "出库", color: "#c47b4a" }] : []),
-    ...(scope.adjust ? [{ key: "adjustQty", name: "调整", color: "#3d6ea8" }] : []),
+    ...(scope.inbound ? [{ key: "inboundQty", name: t("admin.dashboard.series.inbound"), color: "#1f6b4a" }] : []),
+    ...(scope.outbound ? [{ key: "outboundQty", name: t("admin.dashboard.series.outbound"), color: "#c47b4a" }] : []),
+    ...(scope.adjust ? [{ key: "adjustQty", name: t("admin.dashboard.series.adjust"), color: "#3d6ea8" }] : []),
   ];
   const grants = [
-    scope.query ? "查询" : null,
-    scope.inbound ? "入库" : null,
-    scope.outbound ? "出库" : null,
-    scope.adjust ? "调整" : null,
+    scope.query ? t("common.permission.query") : null,
+    scope.inbound ? t("common.permission.inbound") : null,
+    scope.outbound ? t("common.permission.outbound") : null,
+    scope.adjust ? t("common.docType.adjust") : null,
   ].filter((item): item is string => Boolean(item));
 
   return (
     <>
       <div className="mb-4 flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0 flex-1">
-          <h2 className="mb-1.5 text-[22px] font-semibold">{hello(user?.displayName ?? "同事")}</h2>
+          <h2 className="mb-1.5 text-[22px] font-semibold">{hello(user?.displayName ?? t("admin.dashboard.fallbackName"), t)}</h2>
           <p className="m-0 flex items-center gap-2 text-muted">
             <span className="inline-block size-2 shrink-0 animate-[live-pulse_1.8s_infinite] rounded-full bg-moss shadow-[0_0_0_0_rgb(31_107_74/0.55)]" />
             <span>
-              {scope.superAdmin ? "超级管理员" : scope.admin ? "管理员" : "成员"}
+              {scope.superAdmin ? t("common.role.superAdmin") : scope.admin ? t("common.role.admin") : t("common.role.member")}
               {" · "}
-              {grants.join("、") || "暂无业务权限"}
+              {grants.join(locale === "en" ? ", " : "、") || t("admin.dashboard.noPermission")}
               {" · "}
-              <Since iso={data.generatedAt} />
+              <Since iso={data.generatedAt} t={t} />
             </span>
           </p>
         </div>
         <Space>
           <Button onClick={() => void load(false)} loading={loading}>
-            刷新
+            {t("common.refresh")}
           </Button>
           {admin ? (
             <Button
@@ -200,15 +203,15 @@ export function DashboardPage() {
                 setLoading(true);
                 try {
                   await api("/api/planning/run-all", { method: "POST" });
-                  message.success("已按当前策略重算全部物料");
+                  message.success(t("admin.dashboard.recalcSuccess"));
                   await load(false);
                 } catch (error) {
-                  message.error(error instanceof Error ? error.message : "重算失败");
+                  message.error(error instanceof Error ? error.message : t("admin.dashboard.recalcFailed"));
                   setLoading(false);
                 }
               }}
             >
-              全部重算
+              {t("admin.dashboard.recalcAll")}
             </Button>
           ) : null}
         </Space>
@@ -218,120 +221,149 @@ export function DashboardPage() {
         {stock ? (
           <>
             <Card>
-              <Statistic title="物料数" value={stock.skuCount} />
+              <Statistic title={t("admin.dashboard.stat.skuCount")} value={stock.skuCount} />
             </Card>
             <Card>
-              <Statistic title="库存金额" value={stock.onHandValue} precision={0} prefix="¥" />
+              <Statistic title={t("admin.dashboard.stat.onHandValue")} value={stock.onHandValue} precision={0} prefix="¥" />
             </Card>
             <Card>
               <Statistic
-                title="低于再订货点"
+                title={t("common.status.belowReorder")}
                 value={stock.belowReorder}
                 valueStyle={stock.belowReorder > 0 ? { color: "#c45c26" } : undefined}
               />
             </Card>
             <Card>
-              <Statistic title="在途金额" value={stock.inTransitValue} precision={0} prefix="¥" />
+              <Statistic title={t("admin.dashboard.stat.inTransitValue")} value={stock.inTransitValue} precision={0} prefix="¥" />
             </Card>
             <Card>
-              <Statistic title="零库存" value={stock.zeroStock} />
+              <Statistic title={t("admin.dashboard.stat.zeroStock")} value={stock.zeroStock} />
             </Card>
           </>
         ) : null}
         {scope.inbound ? (
           <Card>
-            <Statistic title="今日入库" value={movement.todayInbound} suffix={`/ ${movement.todayInboundDocs} 单`} />
+            <Statistic
+              title={t("admin.dashboard.stat.todayInbound")}
+              value={movement.todayInbound}
+              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.todayInboundDocs })}
+            />
           </Card>
         ) : null}
         {scope.outbound ? (
           <Card>
-            <Statistic title="今日出库" value={movement.todayOutbound} suffix={`/ ${movement.todayOutboundDocs} 单`} />
+            <Statistic
+              title={t("admin.dashboard.stat.todayOutbound")}
+              value={movement.todayOutbound}
+              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.todayOutboundDocs })}
+            />
           </Card>
         ) : null}
         {scope.adjust ? (
           <Card>
-            <Statistic title="今日调整" value={movement.todayAdjustDocs} suffix="单" />
+            <Statistic title={t("admin.dashboard.stat.todayAdjust")} value={movement.todayAdjustDocs} suffix={t("admin.dashboard.stat.docsUnit")} />
           </Card>
         ) : null}
         {scope.inbound ? (
           <Card>
-            <Statistic title="近 14 日入库" value={movement.periodInbound} suffix={`/ ${movement.periodInboundDocs} 单`} />
+            <Statistic
+              title={t("admin.dashboard.stat.periodInbound")}
+              value={movement.periodInbound}
+              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.periodInboundDocs })}
+            />
           </Card>
         ) : null}
         {scope.outbound ? (
           <Card>
-            <Statistic title="近 14 日出库" value={movement.periodOutbound} suffix={`/ ${movement.periodOutboundDocs} 单`} />
+            <Statistic
+              title={t("admin.dashboard.stat.periodOutbound")}
+              value={movement.periodOutbound}
+              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.periodOutboundDocs })}
+            />
           </Card>
         ) : null}
         {data.ai ? (
           <Card>
-            <Statistic title="近 7 日 AI 对话" value={data.ai.conversations} suffix={`/ ${data.ai.documents} 张单据`} />
+            <Statistic
+              title={t("admin.dashboard.stat.aiConversations")}
+              value={data.ai.conversations}
+              suffix={t("admin.dashboard.stat.aiDocsSuffix", { n: data.ai.documents })}
+            />
           </Card>
         ) : null}
         {data.people ? (
           <Card>
-            <Statistic title="在岗成员" value={data.people.enabled} suffix={`/ ${data.people.total} 人`} />
+            <Statistic
+              title={t("admin.dashboard.stat.enabledPeople")}
+              value={data.people.enabled}
+              suffix={t("admin.dashboard.stat.peopleSuffix", { n: data.people.total })}
+            />
           </Card>
         ) : null}
       </div>
 
       <div className="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
         {showMovement ? (
-          <Card title="近 14 日出入库">
-            <TrendChart points={movement.trend} series={trendSeries} />
+          <Card title={t("admin.dashboard.chart.movement")}>
+            <TrendChart points={movement.trend} series={trendSeries} t={t} />
           </Card>
         ) : null}
         {stock ? (
-          <Card title="库存健康">
+          <Card title={t("admin.dashboard.chart.health")}>
             <Donut
               rows={stock.health.map((row) => ({
-                name: row.label,
+                name: t(`admin.dashboard.health.${row.key}`),
                 value: row.count,
                 color: healthColor[row.key] ?? "#8aa399",
-                text: `${row.count} 个`,
+                text: t("admin.dashboard.chart.countUnit", { n: row.count }),
               }))}
-              emptyText="还没有物料"
+              emptyText={t("admin.dashboard.empty.items")}
             />
           </Card>
         ) : null}
         {stock ? (
-          <Card title="库存金额最高">
+          <Card title={t("admin.dashboard.chart.topValue")}>
             <RankBars
               rows={stock.top.map((item) => ({ label: item.sku, hint: item.name, value: item.value, text: money(item.value) }))}
-              emptyText="还没有库存金额"
+              emptyText={t("admin.dashboard.empty.value")}
             />
           </Card>
         ) : null}
         {stock ? (
-          <Card title="近 12 期需求">
-            <TrendChart points={stock.demand} series={[{ key: "demand", name: "需求", color: "#1f6b4a" }]} emptyText="还没有需求记录" />
+          <Card title={t("admin.dashboard.chart.demand")}>
+            <TrendChart
+              points={stock.demand}
+              series={[{ key: "demand", name: t("admin.dashboard.series.demand"), color: "#1f6b4a" }]}
+              emptyText={t("admin.dashboard.empty.demand")}
+              t={t}
+            />
           </Card>
         ) : null}
       </div>
 
       <div className={stock ? "grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(280px,420px)_minmax(0,1fr)]" : "grid grid-cols-1 items-start gap-3"}>
-        <Card title="实时动态" extra={<Typography.Text type="secondary">每 8 秒刷新</Typography.Text>}>
-          <LiveFeed items={data.feed} fresh={fresh} loading={loading} onOpen={(itemId) => navigate(`/items/${itemId}`)} />
+        <Card title={t("admin.dashboard.feed.title")} extra={<Typography.Text type="secondary">{t("admin.dashboard.feed.extra")}</Typography.Text>}>
+          <LiveFeed items={data.feed} fresh={fresh} loading={loading} onOpen={(itemId) => navigate(`/items/${itemId}`)} t={t} />
         </Card>
         {stock ? (
-          <Card title="需要补货">
+          <Card title={t("admin.dashboard.suggestions.title")}>
             <Table
               rowKey="id"
               loading={loading}
               dataSource={stock.suggestions}
               pagination={false}
               scroll={{ x: "max-content", y: 420 }}
-              locale={{ emptyText: "没有低于再订货点的物料" }}
+              locale={{ emptyText: t("admin.dashboard.suggestions.empty") }}
               onRow={(row) => ({ onClick: () => navigate(`/items/${row.id}`), style: { cursor: "pointer" } })}
               columns={[
-                { title: "SKU", dataIndex: "sku" },
-                { title: "名称", dataIndex: "name" },
-                { title: "分类", dataIndex: "abcClass", width: 72, render: (value: string) => <Tag>{value}</Tag> },
-                { title: "现存", dataIndex: "onHand", render: (value: number) => qty(value) },
-                { title: "在途", dataIndex: "inTransit", render: (value: number) => qty(value) },
-                { title: "再订货点", dataIndex: "reorderPoint", render: (value: number | null) => qty(value) },
-                { title: "缺口", dataIndex: "gap", render: (value: number) => qty(value) },
-                { title: "建议订货量", dataIndex: "eoq", render: (value: number | null) => qty(value) },
+                { title: t("common.col.sku"), dataIndex: "sku" },
+                { title: t("common.col.name"), dataIndex: "name" },
+                { title: t("common.col.category"), dataIndex: "abcClass", width: 72, render: (value: string) => <Tag>{value}</Tag> },
+                { title: t("common.col.onHand"), dataIndex: "onHand", render: (value: number) => qty(value) },
+                { title: t("common.col.inTransit"), dataIndex: "inTransit", render: (value: number) => qty(value) },
+                { title: t("common.col.reorderPoint"), dataIndex: "reorderPoint", render: (value: number | null) => qty(value) },
+                { title: t("common.col.gap"), dataIndex: "gap", render: (value: number) => qty(value) },
+                { title: t("common.col.suggestedQty"), dataIndex: "eoq", render: (value: number | null) => qty(value) },
               ]}
             />
           </Card>
@@ -391,8 +423,8 @@ function Donut(props: { rows: Slice[]; emptyText: string }) {
  * @param series 要画的线
  * @param emptyText 没有点时的说明
  */
-function TrendChart(props: { points: Array<Record<string, string | number | undefined>>; series: Series[]; emptyText?: string }) {
-  if (!props.points.length || !props.series.length) return <div className="py-7 text-center text-muted">{props.emptyText ?? "暂无数据"}</div>;
+function TrendChart(props: { points: Array<Record<string, string | number | undefined>>; series: Series[]; emptyText?: string; t: Translate }) {
+  if (!props.points.length || !props.series.length) return <div className="py-7 text-center text-muted">{props.emptyText ?? props.t("common.noData")}</div>;
   const option: echarts.EChartsOption = {
     color: props.series.map((item) => item.color),
     tooltip: { trigger: "axis", ...tip, valueFormatter: (value) => qty(asNumber(value)) },
@@ -407,7 +439,7 @@ function TrendChart(props: { points: Array<Record<string, string | number | unde
     },
     yAxis: {
       type: "value",
-      axisLabel: { color: "#5c675f", fontSize: 11, formatter: (value: number) => compact(value) },
+      axisLabel: { color: "#5c675f", fontSize: 11, formatter: (value: number) => compact(value, props.t) },
       splitLine: { lineStyle: { color: "#efeae2" } },
       axisLine: { show: false },
       axisTick: { show: false },
@@ -446,7 +478,7 @@ function RankBars(props: { rows: Array<{ label: string; hint: string; value: num
     grid: { left: 88, right: 16, top: 8, bottom: 24 },
     xAxis: {
       type: "value",
-      axisLabel: { color: "#5c675f", fontSize: 11, formatter: (value: number) => compact(value) },
+      axisLabel: { color: "#5c675f", fontSize: 11, formatter: (value: number) => String(Math.round(value)) },
       splitLine: { lineStyle: { color: "#efeae2" } },
       axisLine: { show: false },
       axisTick: { show: false },
@@ -509,13 +541,19 @@ function EChart(props: { option: echarts.EChartsOption; className?: string }) {
  * @param fresh 本轮新出现的单据
  * @param onOpen 打开物料
  */
-function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boolean; onOpen: (itemId: string) => void }) {
+function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boolean; onOpen: (itemId: string) => void; t: Translate }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  if (!props.items.length) return <div className="py-7 text-center text-muted">{props.loading ? "正在加载…" : "还没有你能查看的单据"}</div>;
+  if (!props.items.length) {
+    return (
+      <div className="py-7 text-center text-muted">
+        {props.loading ? props.t("common.loading") : props.t("admin.dashboard.feed.empty")}
+      </div>
+    );
+  }
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0">
       {props.items.map((item) => (
@@ -527,11 +565,13 @@ function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boole
             if (itemId) props.onOpen(itemId);
           }}
         >
-          <span>{ago(item.createdAt, now)}</span>
-          <Tag color={typeColors[item.type]}>{typeLabels[item.type]}</Tag>
+          <span>{ago(item.createdAt, now, props.t)}</span>
+          <Tag color={typeColors[item.type]}>{props.t(`common.docType.${item.type}`)}</Tag>
           <strong>{item.qty > 0 ? `+${qty(item.qty)}` : qty(item.qty)}</strong>
-          <em className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap not-italic text-muted">{item.lines.map((line) => `${line.sku} ${line.name}`).join("、")}</em>
-          <span>{item.source === "ai" ? "AI" : item.createdBy}</span>
+          <em className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap not-italic text-muted">
+            {item.lines.map((line) => `${line.sku} ${line.name}`).join("、")}
+          </em>
+          <span>{item.source === "ai" ? props.t("common.source.ai") : item.createdBy}</span>
         </li>
       ))}
     </ul>
@@ -542,13 +582,13 @@ function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boole
  * 显示距离上次同步过了多久。
  * @param iso 服务端生成时间
  */
-function Since(props: { iso: string }) {
+function Since(props: { iso: string; t: Translate }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  return <>{ago(props.iso, now)}同步</>;
+  return <>{props.t("admin.dashboard.syncedAgo", { t: ago(props.iso, now, props.t) })}</>;
 }
 
 /**
@@ -556,10 +596,17 @@ function Since(props: { iso: string }) {
  * @param name 显示名
  * @returns 问候
  */
-function hello(name: string) {
+function hello(name: string, t: Translate) {
   const hour = new Date().getHours();
-  const prefix = hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
-  return `${prefix}，${name}`;
+  const prefix =
+    hour < 11
+      ? t("admin.dashboard.hello.morning")
+      : hour < 14
+        ? t("admin.dashboard.hello.noon")
+        : hour < 18
+          ? t("admin.dashboard.hello.afternoon")
+          : t("admin.dashboard.hello.evening");
+  return t("admin.dashboard.hello.template", { prefix, name });
 }
 
 /**
@@ -568,15 +615,15 @@ function hello(name: string) {
  * @param now 当前毫秒
  * @returns 刚刚、几秒前或几天前
  */
-function ago(iso: string, now: number) {
+function ago(iso: string, now: number, t: Translate) {
   const seconds = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
-  if (seconds < 10) return "刚刚";
-  if (seconds < 60) return `${seconds} 秒前`;
+  if (seconds < 10) return t("common.relative.justNow");
+  if (seconds < 60) return t("common.relative.seconds", { n: seconds });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 60) return t("common.relative.minutes", { n: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  return `${Math.floor(hours / 24)} 天前`;
+  if (hours < 24) return t("common.relative.hours", { n: hours });
+  return t("common.relative.days", { n: Math.floor(hours / 24) });
 }
 
 /**
@@ -584,8 +631,8 @@ function ago(iso: string, now: number) {
  * @param value 数值
  * @returns 短文本
  */
-function compact(value: number) {
-  if (Math.abs(value) >= 10000) return `${Math.round(value / 1000) / 10}万`;
+function compact(value: number, t: Translate) {
+  if (Math.abs(value) >= 10000) return t("common.compact.wan", { n: Math.round(value / 1000) / 10 });
   return `${Math.round(value)}`;
 }
 

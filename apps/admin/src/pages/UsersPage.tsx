@@ -1,6 +1,7 @@
 import { App, Button, Form, Input, Modal, Space, Switch, Table } from "antd";
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 
 interface StaffMember {
   id: string;
@@ -17,6 +18,7 @@ interface StaffMember {
  */
 export function UsersPage() {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [rows, setRows] = useState<StaffMember[]>([]);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -29,7 +31,7 @@ export function UsersPage() {
     try {
       setRows(await api<StaffMember[]>("/api/users"));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "加载失败");
+      message.error(error instanceof Error ? error.message : t("common.loadFailed"));
     }
   }
 
@@ -47,7 +49,7 @@ export function UsersPage() {
       const updated = await api<StaffMember>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
       setRows((current) => current.map((row) => (row.id === id ? updated : row)));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "保存失败");
+      message.error(error instanceof Error ? error.message : t("common.saveFailed"));
       void load();
     }
   }
@@ -55,11 +57,8 @@ export function UsersPage() {
   return (
     <>
       <Space style={{ marginBottom: 16 }}>
-        <Button
-          type="primary"
-          onClick={() => setOpen(true)}
-        >
-          添加成员
+        <Button type="primary" onClick={() => setOpen(true)}>
+          {t("admin.users.add")}
         </Button>
       </Space>
       <Table
@@ -68,25 +67,25 @@ export function UsersPage() {
         pagination={false}
         scroll={{ x: 760 }}
         columns={[
-          { title: "姓名", dataIndex: "displayName" },
-          { title: "账号", dataIndex: "username" },
+          { title: t("admin.users.col.displayName"), dataIndex: "displayName" },
+          { title: t("admin.users.col.username"), dataIndex: "username" },
           {
-            title: "查询",
+            title: t("admin.users.col.query"),
             dataIndex: "canQuery",
             render: (value: boolean, row) => <Switch checked={value} onChange={(checked) => void toggle(row.id, { canQuery: checked })} />,
           },
           {
-            title: "入库",
+            title: t("admin.users.col.inbound"),
             dataIndex: "canInbound",
             render: (value: boolean, row) => <Switch checked={value} onChange={(checked) => void toggle(row.id, { canInbound: checked })} />,
           },
           {
-            title: "出库",
+            title: t("admin.users.col.outbound"),
             dataIndex: "canOutbound",
             render: (value: boolean, row) => <Switch checked={value} onChange={(checked) => void toggle(row.id, { canOutbound: checked })} />,
           },
           {
-            title: "启用",
+            title: t("admin.users.col.enabled"),
             dataIndex: "enabled",
             render: (value: boolean, row) => <Switch checked={value} onChange={(checked) => void toggle(row.id, { enabled: checked })} />,
           },
@@ -94,10 +93,10 @@ export function UsersPage() {
       />
       <Modal
         width="min(520px, calc(100vw - 32px))"
-        title="添加成员"
+        title={t("admin.users.add")}
         open={open}
-        okText="保存"
-        cancelText="取消"
+        okText={t("common.save")}
+        cancelText={t("common.cancel")}
         confirmLoading={saving}
         destroyOnHidden
         onCancel={() => setOpen(false)}
@@ -107,7 +106,14 @@ export function UsersPage() {
           form={form}
           layout="vertical"
           initialValues={{ canQuery: true, canInbound: false, canOutbound: false }}
-          onFinish={async (values: { username: string; password: string; displayName: string; canQuery: boolean; canInbound: boolean; canOutbound: boolean }) => {
+          onFinish={async (values: {
+            username: string;
+            password: string;
+            displayName: string;
+            canQuery: boolean;
+            canInbound: boolean;
+            canOutbound: boolean;
+          }) => {
             setSaving(true);
             try {
               await api("/api/users", { method: "POST", body: JSON.stringify(values) });
@@ -115,29 +121,29 @@ export function UsersPage() {
               form.resetFields();
               await load();
             } catch (error) {
-              message.error(error instanceof Error ? error.message : "添加失败");
+              message.error(error instanceof Error ? error.message : t("admin.users.addFailed"));
             } finally {
               setSaving(false);
             }
           }}
         >
-          <Form.Item label="姓名" name="displayName" rules={[{ required: true, message: "请填写姓名" }]}>
+          <Form.Item label={t("admin.users.col.displayName")} name="displayName" rules={[{ required: true, message: t("admin.users.validation.displayName") }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="账号" name="username" rules={[{ required: true, message: "请填写账号" }]}>
+          <Form.Item label={t("admin.users.col.username")} name="username" rules={[{ required: true, message: t("admin.users.validation.username") }]}>
             <Input />
           </Form.Item>
-          <Form.Item label="密码" name="password" rules={[{ required: true, min: 6, message: "密码至少 6 位" }]}>
+          <Form.Item label={t("common.password")} name="password" rules={[{ required: true, min: 6, message: t("admin.users.validation.password") }]}>
             <Input.Password />
           </Form.Item>
           <div className="grid grid-cols-1 sm:grid-cols-3">
-            <Form.Item label="查询" name="canQuery" valuePropName="checked">
+            <Form.Item label={t("admin.users.col.query")} name="canQuery" valuePropName="checked">
               <Switch />
             </Form.Item>
-            <Form.Item label="入库" name="canInbound" valuePropName="checked">
+            <Form.Item label={t("admin.users.col.inbound")} name="canInbound" valuePropName="checked">
               <Switch />
             </Form.Item>
-            <Form.Item label="出库" name="canOutbound" valuePropName="checked">
+            <Form.Item label={t("admin.users.col.outbound")} name="canOutbound" valuePropName="checked">
               <Switch />
             </Form.Item>
           </div>

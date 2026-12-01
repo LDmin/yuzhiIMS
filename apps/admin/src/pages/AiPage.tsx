@@ -2,8 +2,10 @@ import { ArrowUpOutlined, DownloadOutlined, ExportOutlined, ImportOutlined, Pape
 import { Bubble, Conversations, Prompts, Sender } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { App, Button, Card, Flex, Input, InputNumber, Select, Spin, Tag, Typography, Upload } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { MessageVars } from "@yuzhi/shared";
 import { api, downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
+import { useI18n } from "../i18n";
 import "@ant-design/x-markdown/themes/light.css";
 
 interface ToolCall {
@@ -28,36 +30,8 @@ interface ChatBubble {
   usage?: TurnUsage;
 }
 
-const prompts = [
-  { key: "stock", label: "查询 TEE-Black 的库存和再订货点" },
-  { key: "explain", label: "解释 TEE-Black 的安全库存是怎么算的" },
-  { key: "txns", label: "看一下 TEE-Black 最近的出入库流水" },
-  { key: "inbound", label: "给 TEE-Black 入库 30" },
-  { key: "outbound", label: "TEE-White 出库 10" },
-  { key: "exceptions", label: "今天有哪些需求突变或连续卖不动的物料" },
-  { key: "replenish", label: "按供应商列出补货建议，先不要入库" },
-  { key: "simulate", label: "如果 TEE-Black 的提前期变成 14 天，再订货点会怎样" },
-  { key: "method", label: "比较 TEE-Black 该用哪种预测方法" },
-  { key: "audit", label: "检查主数据：缺供应商、需求不足或名称重复" },
-];
-
-const toolLabels: Record<string, string> = {
-  search_items: "搜索物料",
-  get_stock: "查询库存",
-  explain_planning: "解释计划",
-  list_transactions: "查看出入库",
-  get_reorder_suggestions: "补货建议",
-  create_inbound: "入库",
-  create_outbound: "出库",
-  post_stock_batch: "批量出入库",
-  adjust_stock: "调整库存",
-  create_download: "生成文件",
-  list_exceptions: "例外简报",
-  suggest_replenishment: "按供应商补货",
-  simulate_plan: "情景试算",
-  compare_forecast_methods: "比较预测方法",
-  audit_master_data: "主数据体检",
-};
+type Translate = (key: string, vars?: MessageVars) => string;
+type StockAction = "inbound" | "outbound";
 
 const streamingOn = { streaming: true };
 const streamingOff = { streaming: false };
@@ -67,39 +41,38 @@ const streamingOff = { streaming: false };
  * @param content 目前已经收到的原文
  * @param info 气泡上的流式标记
  */
-function renderAssistant(content: unknown, info?: { extraInfo?: { streaming?: boolean } }) {
-  const text = typeof content === "string" ? content : "";
-  const streaming = Boolean(info?.extraInfo?.streaming);
-  if (!text.trim()) return streaming ? <span className="text-muted">正在查询…</span> : null;
-  return (
-    <XMarkdown
-      className="x-markdown-light overflow-x-auto [&_h1]:mt-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_table]:mb-2 [&_table]:w-max [&_table]:min-w-full [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
-      content={text}
-      streaming={streaming ? { hasNextChunk: true, incompleteMarkdown: "complete", incremental: true, tail: true } : false}
-    />
-  );
+function createAssistantRenderer(t: Translate) {
+  return function renderAssistant(content: unknown, info?: { extraInfo?: { streaming?: boolean } }) {
+    const text = typeof content === "string" ? content : "";
+    const streaming = Boolean(info?.extraInfo?.streaming);
+    if (!text.trim()) return streaming ? <span className="text-muted">{t("admin.ai.streaming")}</span> : null;
+    return (
+      <XMarkdown
+        className="x-markdown-light overflow-x-auto [&_h1]:mt-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_table]:mb-2 [&_table]:w-max [&_table]:min-w-full [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
+        content={text}
+        streaming={streaming ? { hasNextChunk: true, incompleteMarkdown: "complete", incremental: true, tail: true } : false}
+      />
+    );
+  };
 }
-
-const roles = {
-  user: { placement: "end" as const, variant: "filled" as const },
-  assistant: {
-    placement: "start" as const,
-    variant: "outlined" as const,
-    contentRender: renderAssistant,
-  },
-};
 
 /**
  * 把工具调用结果写成气泡下方的一行说明。
  * @param call 一次工具调用
  */
-function toolLine(call: ToolCall) {
-  const label = toolLabels[call.name] ?? call.name;
-  const status = call.status === "ok" ? "成功" : call.status === "error" ? "失败" : "执行中";
-  const docNo = call.result?.docNo ? ` · 单据 ${call.result.docNo}` : "";
-  const lines = call.result?.lineCount ? ` · ${call.result.lineCount} 行` : "";
+function toolLine(call: ToolCall, t: Translate) {
+  const label = t(`common.aiTool.${call.name}`);
+  const toolLabel = label.startsWith("common.aiTool.") ? call.name : label;
+  const status =
+    call.status === "ok"
+      ? t("admin.ai.toolStatus.success")
+      : call.status === "error"
+        ? t("admin.ai.toolStatus.failed")
+        : t("admin.ai.toolStatus.running");
+  const docNo = call.result?.docNo ? ` ${t("admin.ai.toolDoc", { docNo: call.result.docNo })}` : "";
+  const lines = call.result?.lineCount ? ` ${t("admin.ai.toolLines", { n: call.result.lineCount })}` : "";
   const error = call.result?.error ? ` · ${call.result.error}` : "";
-  return `调用工具：${label} ${status}${docNo}${lines}${error}`;
+  return `${t("admin.ai.toolLine", { label: toolLabel, status })}${docNo}${lines}${error}`;
 }
 
 /**
@@ -107,10 +80,10 @@ function toolLine(call: ToolCall) {
  * @param calls 一轮回复里的工具调用
  * @returns 按出现顺序排列的分组和次数
  */
-function groupToolCalls(calls: ToolCall[]) {
+function groupToolCalls(calls: ToolCall[], t: Translate) {
   const groups: { key: string; call: ToolCall; count: number }[] = [];
   for (const call of calls) {
-    const key = call.result?.fileId ? `file:${call.result.fileId}` : toolLine(call);
+    const key = call.result?.fileId ? `file:${call.result.fileId}` : toolLine(call, t);
     const found = groups.find((group) => group.key === key);
     if (found) found.count += 1;
     else groups.push({ key, call, count: 1 });
@@ -123,11 +96,11 @@ function groupToolCalls(calls: ToolCall[]) {
  * @param usage 本次输入、输出和美元花费
  * @returns 气泡下方的用量说明
  */
-function usageLine(usage: TurnUsage) {
+function usageLine(usage: TurnUsage, t: Translate) {
   const input = usage.promptTokens.toLocaleString("zh-CN");
   const output = usage.completionTokens.toLocaleString("zh-CN");
-  const cost = usage.costUsd == null ? "花费未知" : `花费约 ${formatUsd(usage.costUsd)}`;
-  return `输入 ${input} · 输出 ${output} · ${cost}`;
+  const cost = usage.costUsd == null ? t("admin.ai.usage.costUnknown") : t("admin.ai.usage.costApprox", { usd: formatUsd(usage.costUsd) });
+  return t("admin.ai.usage.line", { input, output, cost });
 }
 
 /**
@@ -139,8 +112,6 @@ function formatUsd(value: number) {
   const digits = value >= 0.01 ? 4 : 6;
   return `$${value.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "")}`;
 }
-
-type StockAction = "入库" | "出库";
 
 interface ItemOption {
   sku: string;
@@ -173,18 +144,18 @@ function newId() {
 /**
  * 建一段还没说话的会话。
  */
-function blankChat(): CachedChat<ChatBubble> {
-  return { id: newId(), title: "新对话", updatedAt: Date.now(), bubbles: [] };
+function blankChat(t: Translate): CachedChat<ChatBubble> {
+  return { id: newId(), title: t("common.ai.newChat"), updatedAt: Date.now(), bubbles: [] };
 }
 
 /**
  * 从浏览器缓存恢复会话。没有记录时给一段空白对话。
  */
-function readDesk(): Desk {
+function readDesk(t: Translate): Desk {
   const chats = loadAiChats<ChatBubble>()
     .map((chat) => ({ ...chat, bubbles: chat.bubbles.map((bubble) => ({ ...bubble, streaming: false })) }))
     .sort((left, right) => right.updatedAt - left.updatedAt);
-  const ready = chats.length ? chats : [blankChat()];
+  const ready = chats.length ? chats : [blankChat(t)];
   return { chats: ready, activeId: ready[0].id };
 }
 
@@ -192,9 +163,9 @@ function readDesk(): Desk {
  * 用用户第一句话做会话标题。
  * @param text 用户消息
  */
-function chatTitle(text: string) {
+function chatTitle(text: string, t: Translate) {
   const line = text.split("\n")[0].trim();
-  if (!line) return "新对话";
+  if (!line) return t("common.ai.newChat");
   return line.length > 18 ? `${line.slice(0, 18)}…` : line;
 }
 
@@ -223,8 +194,9 @@ function updateBubbles(
  */
 export function AiPage() {
   const { message } = App.useApp();
+  const { t } = useI18n();
   const [text, setText] = useState("");
-  const [desk, setDesk] = useState(readDesk);
+  const [desk, setDesk] = useState(() => readDesk(t));
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<StockAction | null>(null);
   const [catalog, setCatalog] = useState<ItemOption[]>([]);
@@ -238,6 +210,35 @@ export function AiPage() {
   const bubbles = active.bubbles;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const roles = useMemo(
+    () => ({
+      user: { placement: "end" as const, variant: "filled" as const },
+      assistant: {
+        placement: "start" as const,
+        variant: "outlined" as const,
+        contentRender: createAssistantRenderer(t),
+      },
+    }),
+    [t],
+  );
+  const prompts = useMemo(
+    () =>
+      (
+        [
+          "stock",
+          "reorder",
+          "explain",
+          "inbound",
+          "outbound",
+          "compare",
+          "exceptions",
+          "simulate",
+          "audit",
+          "report",
+        ] as const
+      ).map((key) => ({ key, label: t(`admin.ai.prompt.${key}`) })),
+    [t],
+  );
 
   useEffect(() => {
     saveAiChats(
@@ -262,12 +263,12 @@ export function AiPage() {
       .catch((error: unknown) => {
         if (cancelled) return;
         setCatalogReady(true);
-        message.error(error instanceof Error ? error.message : "物料加载失败");
+        message.error(error instanceof Error ? error.message : t("admin.ai.catalogLoadFailed"));
       });
     return () => {
       cancelled = true;
     };
-  }, [draft, catalogReady, message]);
+  }, [draft, catalogReady, message, t]);
 
   /**
    * 把一条消息发给后台库存助手，并按 SSE 增量追加助手气泡。
@@ -277,11 +278,13 @@ export function AiPage() {
     const content = raw.trim();
     const files = attachments;
     if ((!content && !files.length) || loading) return;
-    const messageText = content || "请根据附件处理。";
+    const messageText = content || t("admin.ai.defaultAttachmentPrompt");
     const localId = activeRef.current.id;
     const serverId = activeRef.current.serverId;
     const assistantId = newId();
-    const userText = files.length ? `${messageText}\n附件：${files.map((file) => file.name).join("、")}` : messageText;
+    const userText = files.length
+      ? `${messageText}\n${t("admin.ai.attachmentPrefix", { names: files.map((file) => file.name).join("、") })}`
+      : messageText;
     setText("");
     setAttachments([]);
     setDesk((current) => {
@@ -295,7 +298,7 @@ export function AiPage() {
           { id: newId(), role: "user", content: userText },
           { id: assistantId, role: "assistant", content: "", streaming: true, toolCalls: [] },
         ],
-        { title: named ? chat?.title : chatTitle(messageText), updatedAt: Date.now() },
+        { title: named ? chat?.title : chatTitle(messageText, t), updatedAt: Date.now() },
       );
       return { ...next, chats: [...next.chats].sort((left, right) => right.updatedAt - left.updatedAt) };
     });
@@ -313,7 +316,7 @@ export function AiPage() {
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       failed = true;
-      message.error(error instanceof Error ? error.message : "发送失败");
+      message.error(error instanceof Error ? error.message : t("common.sendFailed"));
     } finally {
       if (abortRef.current === abort) {
         abortRef.current = null;
@@ -384,9 +387,9 @@ export function AiPage() {
     footer:
       bubble.toolCalls?.length || bubble.usage ? (
         <div className="flex flex-col gap-1 text-xs text-muted">
-          {groupToolCalls(bubble.toolCalls ?? []).map((group) => (
+          {groupToolCalls(bubble.toolCalls ?? [], t).map((group) => (
             <span key={group.key}>
-              {toolLine(group.call)}
+              {toolLine(group.call, t)}
               {group.count > 1 ? ` x${group.count}` : ""}
               {group.call.result?.fileId && group.call.result.filename ? (
                 <Button
@@ -394,8 +397,8 @@ export function AiPage() {
                   size="small"
                   icon={<DownloadOutlined />}
                   onClick={() => {
-                    void downloadFile(`/api/ai/files/${group.call.result?.fileId}`, group.call.result?.filename || "下载文件").catch((error: unknown) =>
-                      message.error(error instanceof Error ? error.message : "下载失败"),
+                    void downloadFile(`/api/ai/files/${group.call.result?.fileId}`, group.call.result?.filename || t("common.downloadFile")).catch(
+                      (error: unknown) => message.error(error instanceof Error ? error.message : t("common.downloadFailed")),
                     );
                   }}
                 >
@@ -404,7 +407,7 @@ export function AiPage() {
               ) : null}
             </span>
           ))}
-          {bubble.usage ? <span>{usageLine(bubble.usage)}</span> : null}
+          {bubble.usage ? <span>{usageLine(bubble.usage, t)}</span> : null}
         </div>
       ) : undefined,
   }));
@@ -429,11 +432,17 @@ export function AiPage() {
    */
   function submitDraft() {
     if (!draft || !sku || qty == null || qty === 0) {
-      message.warning("请先填写 SKU 和数量");
+      message.warning(t("admin.ai.draftIncomplete"));
       return;
     }
     const noteText = note.trim();
-    const content = `办理${draft}，SKU：${sku}，数量：${qty}${noteText ? `，备注：${noteText}` : ""}`;
+    const action = t(`common.docType.${draft}`);
+    const content = t("admin.ai.draftMessage", {
+      action,
+      sku,
+      qty,
+      note: noteText ? `，${t("admin.ai.draft.noteLabel")}${noteText}` : "",
+    });
     setDraft(null);
     void send(content);
   }
@@ -446,11 +455,11 @@ export function AiPage() {
    */
   async function addAttachment(file: File) {
     if (attachments.length >= 4) {
-      message.warning("一次最多附加 4 个文件");
+      message.warning(t("admin.ai.attach.maxFiles"));
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      message.error("单个附件不能超过 2MB");
+      message.error(t("admin.ai.attach.tooLarge"));
       return;
     }
     const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -469,34 +478,34 @@ export function AiPage() {
         showUploadList={false}
         accept="image/png,image/jpeg,image/webp,image/gif,.csv,.txt,.xlsx,.xls,.json"
         beforeUpload={(file) => {
-          void addAttachment(file).catch(() => message.error("附件读取失败"));
+          void addAttachment(file).catch(() => message.error(t("admin.ai.attach.readFailed")));
           return false;
         }}
       >
         <Button size="small" icon={<PaperClipOutlined />} disabled={loading}>
-          附件
+          {t("admin.ai.attachButton")}
         </Button>
       </Upload>
       <Button size="small" type="link" icon={<DownloadOutlined />} href="/stock-template.csv" download>
-        下载出入库模板
+        {t("admin.ai.downloadTemplate")}
       </Button>
       <Button
         size="small"
-        type={draft === "入库" ? "primary" : "default"}
+        type={draft === "inbound" ? "primary" : "default"}
         icon={<ImportOutlined />}
         disabled={loading}
-        onClick={() => toggleDraft("入库")}
+        onClick={() => toggleDraft("inbound")}
       >
-        快捷入库
+        {t("admin.ai.quickInbound")}
       </Button>
       <Button
         size="small"
-        type={draft === "出库" ? "primary" : "default"}
+        type={draft === "outbound" ? "primary" : "default"}
         icon={<ExportOutlined />}
         disabled={loading}
-        onClick={() => toggleDraft("出库")}
+        onClick={() => toggleDraft("outbound")}
       >
-        快捷出库
+        {t("admin.ai.quickOutbound")}
       </Button>
     </div>
   );
@@ -531,7 +540,7 @@ export function AiPage() {
     if (selected && selected.bubbles.length === 0) return;
     resetComposer();
     setDesk((current) => {
-      const chat = blankChat();
+      const chat = blankChat(t);
       return { activeId: chat.id, chats: [chat, ...current.chats].slice(0, 20) };
     });
   }
@@ -544,15 +553,15 @@ export function AiPage() {
     if (id === desk.activeId) resetComposer();
     setDesk((current) => {
       const chats = current.chats.filter((chat) => chat.id !== id);
-      const ready = chats.length ? chats : [blankChat()];
+      const ready = chats.length ? chats : [blankChat(t)];
       return { chats: ready, activeId: current.activeId === id ? ready[0].id : current.activeId };
     });
   }
 
   return (
     <Card
-      title="后台 AI 助手"
-      extra="可以查询，也可以办理入库、出库和调整"
+      title={t("admin.ai.title")}
+      extra={t("admin.ai.extra")}
       className="[&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
     >
       <div className="flex min-h-[70dvh] flex-col gap-3 md:h-[calc(100dvh-13rem)] md:min-h-[420px] md:flex-row md:gap-4">
@@ -561,9 +570,9 @@ export function AiPage() {
             items={desk.chats.map((chat) => ({ key: chat.id, label: chat.title }))}
             activeKey={active.id}
             onActiveChange={(key) => openChat(String(key))}
-            creation={{ label: "新对话", onClick: createChat }}
+            creation={{ label: t("common.ai.newChat"), onClick: createChat }}
             menu={(conversation) => ({
-              items: [{ key: "delete", label: "删除", danger: true }],
+              items: [{ key: "delete", label: t("common.delete"), danger: true }],
               onClick: (info) => {
                 info.domEvent.stopPropagation();
                 removeChat(String(conversation.key));
@@ -572,99 +581,106 @@ export function AiPage() {
           />
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 [&_.ant-bubble-start]:pe-0">
-        {bubbles.length === 0 ? (
-          <div className="grid flex-1 place-items-center">
-            <Prompts
-              title="可以这样问"
-              items={prompts}
-              wrap
-              onItemClick={({ data }) => {
-                if (typeof data.label === "string") void send(data.label);
-              }}
-            />
-          </div>
-        ) : (
-          <Bubble.List autoScroll items={items} role={roles} style={{ flex: 1, minHeight: 0 }} />
-        )}
-        {attachments.length ? (
-          <div className="flex flex-wrap gap-2">
-            {attachments.map((file, index) => (
-              <Tag
-                key={`${file.name}-${index}`}
-                closable
-                onClose={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-              >
-                {file.name}
-              </Tag>
-            ))}
-          </div>
-        ) : null}
-        {draft ? (
-          <div className="flex flex-col gap-2.5 rounded-xl border border-[#d9d9d9] bg-white px-3 py-2.5">
-            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 [&_.ant-typography]:shrink-0 [&_.ant-typography]:whitespace-nowrap">
-              <Flex align="center" gap={4}>
-                <Typography.Text>办理{draft}，SKU：</Typography.Text>
-                <Select
-                  key={`${draft}-${catalogReady}`}
-                  showSearch
-                  autoFocus
-                  defaultOpen={catalogReady}
-                  loading={!catalogReady}
-                  allowClear
-                  placeholder="物料编码"
-                  className="w-full sm:!w-[220px]"
-                  popupMatchSelectWidth={false}
-                  value={sku}
-                  options={catalog.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` }))}
-                  optionFilterProp="label"
-                  notFoundContent={catalogReady ? undefined : <Spin size="small" />}
-                  onChange={setSku}
-                />
-              </Flex>
-              <Flex align="center" gap={4}>
-                <Typography.Text>数量：</Typography.Text>
-                <InputNumber min={1} precision={0} placeholder="件数" value={qty} onChange={setQty} onPressEnter={submitDraft} />
-              </Flex>
-              <Flex align="center" gap={4}>
-                <Typography.Text>备注：</Typography.Text>
-                <Input
-                  allowClear
-                  placeholder="可选"
-                  value={note}
-                  className="w-full sm:!w-[140px]"
-                  onChange={(event) => setNote(event.target.value)}
-                  onPressEnter={submitDraft}
-                />
-              </Flex>
-            </div>
-              <Button
-                className={stockReady ? "ms-auto shrink-0 shadow-none!" : "ms-auto shrink-0 border-transparent! bg-moss/45! text-white! shadow-none! hover:border-transparent! hover:bg-moss/45! hover:text-white!"}
-                type="primary"
-                shape="circle"
-                icon={<ArrowUpOutlined />}
-                aria-label="发送"
-                disabled={loading}
-                onClick={submitDraft}
+          {bubbles.length === 0 ? (
+            <div className="grid flex-1 place-items-center">
+              <Prompts
+                title={t("admin.ai.promptsTitle")}
+                items={prompts}
+                wrap
+                onItemClick={({ data }) => {
+                  if (typeof data.label === "string") void send(data.label);
+                }}
               />
             </div>
-            {shortcutButtons}
-          </div>
-        ) : (
-          <Sender
-            value={text}
-            loading={loading}
-            placeholder="输入内容，或附加表格、图片后发送"
-            onChange={setText}
-            onCancel={() => abortRef.current?.abort()}
-            onSubmit={(value) => void send(value)}
-            suffix={(_, { components }) => {
-              const { SendButton, LoadingButton } = components;
-              return loading ? <LoadingButton /> : <SendButton disabled={!text.trim() && !attachments.length} />;
-            }}
-            footer={shortcutButtons}
-          />
-        )}
+          ) : (
+            <Bubble.List autoScroll items={items} role={roles} style={{ flex: 1, minHeight: 0 }} />
+          )}
+          {attachments.length ? (
+            <div className="flex flex-wrap gap-2">
+              {attachments.map((file, index) => (
+                <Tag
+                  key={`${file.name}-${index}`}
+                  closable
+                  onClose={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                >
+                  {file.name}
+                </Tag>
+              ))}
+            </div>
+          ) : null}
+          {draft ? (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-[#d9d9d9] bg-white px-3 py-2.5">
+              <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 [&_.ant-typography]:shrink-0 [&_.ant-typography]:whitespace-nowrap">
+                  <Flex align="center" gap={4}>
+                    <Typography.Text>
+                      {t("admin.ai.draft.action", { draft: t(`common.docType.${draft}`) })}
+                      {t("admin.ai.draft.skuLabel")}
+                    </Typography.Text>
+                    <Select
+                      key={`${draft}-${catalogReady}`}
+                      showSearch
+                      autoFocus
+                      defaultOpen={catalogReady}
+                      loading={!catalogReady}
+                      allowClear
+                      placeholder={t("admin.ai.draft.skuPh")}
+                      className="w-full sm:!w-[220px]"
+                      popupMatchSelectWidth={false}
+                      value={sku}
+                      options={catalog.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` }))}
+                      optionFilterProp="label"
+                      notFoundContent={catalogReady ? undefined : <Spin size="small" />}
+                      onChange={setSku}
+                    />
+                  </Flex>
+                  <Flex align="center" gap={4}>
+                    <Typography.Text>{t("admin.ai.draft.qtyLabel")}</Typography.Text>
+                    <InputNumber min={1} precision={0} placeholder={t("admin.ai.draft.qtyPh")} value={qty} onChange={setQty} onPressEnter={submitDraft} />
+                  </Flex>
+                  <Flex align="center" gap={4}>
+                    <Typography.Text>{t("admin.ai.draft.noteLabel")}</Typography.Text>
+                    <Input
+                      allowClear
+                      placeholder={t("admin.ai.draft.notePh")}
+                      value={note}
+                      className="w-full sm:!w-[140px]"
+                      onChange={(event) => setNote(event.target.value)}
+                      onPressEnter={submitDraft}
+                    />
+                  </Flex>
+                </div>
+                <Button
+                  className={
+                    stockReady
+                      ? "ms-auto shrink-0 shadow-none!"
+                      : "ms-auto shrink-0 border-transparent! bg-moss/45! text-white! shadow-none! hover:border-transparent! hover:bg-moss/45! hover:text-white!"
+                  }
+                  type="primary"
+                  shape="circle"
+                  icon={<ArrowUpOutlined />}
+                  aria-label={t("common.send")}
+                  disabled={loading}
+                  onClick={submitDraft}
+                />
+              </div>
+              {shortcutButtons}
+            </div>
+          ) : (
+            <Sender
+              value={text}
+              loading={loading}
+              placeholder={t("admin.ai.placeholder")}
+              onChange={setText}
+              onCancel={() => abortRef.current?.abort()}
+              onSubmit={(value) => void send(value)}
+              suffix={(_, { components }) => {
+                const { SendButton, LoadingButton } = components;
+                return loading ? <LoadingButton /> : <SendButton disabled={!text.trim() && !attachments.length} />;
+              }}
+              footer={shortcutButtons}
+            />
+          )}
         </div>
       </div>
     </Card>

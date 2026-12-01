@@ -2,6 +2,7 @@ import { Button, Empty } from "antd";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Outlet, RouterProvider, createBrowserRouter, useNavigate, useOutletContext } from "react-router-dom";
 import { api, clearSession, currentUser, getToken, setSession, type SessionUser } from "./api";
+import { LanguageSwitch, useI18n } from "./i18n";
 import { AiPage } from "./pages/AiPage";
 import { DetailPage } from "./pages/DetailPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -16,6 +17,7 @@ import { StockPage } from "./pages/StockPage";
  */
 function Shell() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [user, setUser] = useState(currentUser());
 
   useEffect(() => {
@@ -34,8 +36,9 @@ function Shell() {
     <div className="flex min-h-dvh flex-col">
       <header className="flex flex-col gap-2 bg-pine px-4 py-3 text-[#f6f3ec] md:h-16 md:flex-row md:items-center md:justify-between md:px-7 md:py-0">
         <div className="flex items-center justify-between gap-3">
-          <strong>库存查询</strong>
+          <strong>{t("web.brand.title")}</strong>
           <span className="flex items-center gap-2 md:hidden">
+            <LanguageSwitch tone="light" />
             <span className="max-w-28 truncate text-sm">{user?.displayName}</span>
             <Button
               size="small"
@@ -44,33 +47,34 @@ function Shell() {
                 navigate("/login");
               }}
             >
-              退出
+              {t("common.logout")}
             </Button>
           </span>
         </div>
         <nav className="flex gap-4 overflow-x-auto pb-1 md:pb-0">
           {user?.canQuery ? (
             <NavLink to="/products" className={linkClass}>
-              商品
+              {t("web.nav.products")}
             </NavLink>
           ) : null}
           {user?.canQuery ? (
             <NavLink to="/" end className={linkClass}>
-              查询
+              {t("web.nav.search")}
             </NavLink>
           ) : null}
           {user?.canInbound || user?.canOutbound ? (
             <NavLink to="/stock" className={linkClass}>
-              办理
+              {t("web.nav.stock")}
             </NavLink>
           ) : null}
           {user?.canQuery ? (
             <NavLink to="/ai" className={linkClass}>
-              问库存
+              {t("web.nav.ai")}
             </NavLink>
           ) : null}
         </nav>
         <span className="hidden items-center gap-2 md:flex">
+          <LanguageSwitch tone="light" />
           {user?.displayName}
           <Button
             size="small"
@@ -79,7 +83,7 @@ function Shell() {
               navigate("/login");
             }}
           >
-            退出
+            {t("common.logout")}
           </Button>
         </span>
       </header>
@@ -102,11 +106,12 @@ function RequireUser() {
  * 没有查询权限时，改去办理页或停在空状态。
  */
 function HomePage() {
+  const { t } = useI18n();
   const user = useOutletContext<SessionUser | null>();
   if (!user || user.canQuery == null) return null;
   if (user.canQuery) return <SearchPage />;
   if (user.canInbound || user.canOutbound) return <Navigate to="/stock" replace />;
-  return <Empty description="当前账号没有可用权限" />;
+  return <Empty description={t("web.home.noPermission")} />;
 }
 
 /**

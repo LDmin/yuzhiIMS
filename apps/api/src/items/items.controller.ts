@@ -1,108 +1,11 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { AbcClass, ForecastMethod } from "../generated/prisma/client";
-import { FORECAST_METHODS } from "@yuzhi/shared";
-import { Type } from "class-transformer";
-import { IsIn, IsNumber, IsObject, IsOptional, IsString, MaxLength, Min, MinLength } from "class-validator";
 import { Roles, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { AddItemImageDto } from "./dto/add-item-image.dto";
+import { CreateItemDto } from "./dto/create-item.dto";
+import { UpdateItemMetadataDto } from "./dto/update-item-metadata.dto";
+import { UpdatePolicyDto } from "./dto/update-policy.dto";
 import { ItemsService } from "./items.service";
-
-class CreateItemDto {
-  @IsString()
-  @MinLength(1)
-  sku: string;
-
-  @IsString()
-  @MinLength(1)
-  name: string;
-
-  @IsIn(["A", "B", "C"])
-  abcClass: AbcClass;
-
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  unitCost: number;
-
-  @IsOptional()
-  @IsString()
-  uom?: string;
-}
-
-class UpdatePolicyDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.5)
-  serviceLevel?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(1)
-  orderCycleDays?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(1)
-  leadTimeDays?: number;
-
-  @IsOptional()
-  @IsIn(["week", "month"])
-  forecastInterval?: "week" | "month";
-
-  @IsOptional()
-  @IsIn([...FORECAST_METHODS])
-  forecastMethod?: ForecastMethod;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.01)
-  alpha?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.01)
-  beta?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(1)
-  movingWindow?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  orderCost?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0)
-  carryingCostRate?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  annualDemandOverride?: number | null;
-}
-
-class UpdateItemMetadataDto {
-  @IsObject()
-  values: Record<string, unknown>;
-}
-
-class AddItemImageDto {
-  @IsString()
-  @MinLength(1)
-  @MaxLength(4_000_000)
-  dataUrl: string;
-}
 
 @Controller("items")
 @UseGuards(JwtAuthGuard, RolesGuard)

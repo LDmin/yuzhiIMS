@@ -2,8 +2,9 @@ import { DownloadOutlined } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { App, Button, Card } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
+import { useI18n } from "../i18n";
 import "@ant-design/x-markdown/themes/light.css";
 
 interface ChatFile {
@@ -40,28 +41,29 @@ function newId() {
 /**
  * 建一段还没说话的会话。
  */
-function blankChat(): CachedChat<ChatBubble> {
-  return { id: newId(), title: "新对话", updatedAt: Date.now(), bubbles: [] };
+function blankChat(title: string): CachedChat<ChatBubble> {
+  return { id: newId(), title, updatedAt: Date.now(), bubbles: [] };
 }
 
 /**
  * 从浏览器缓存恢复会话。没有记录时给一段空白对话。
  */
-function readDesk(): Desk {
+function readDesk(newChatTitle: string): Desk {
   const chats = loadAiChats<ChatBubble>()
     .map((chat) => ({ ...chat, bubbles: chat.bubbles.map((bubble) => ({ ...bubble, streaming: false })) }))
     .sort((left, right) => right.updatedAt - left.updatedAt);
-  const ready = chats.length ? chats : [blankChat()];
+  const ready = chats.length ? chats : [blankChat(newChatTitle)];
   return { chats: ready, activeId: ready[0].id };
 }
 
 /**
  * 用用户第一句话做会话标题。
  * @param text 用户消息
+ * @param fallback 空消息时的默认标题
  */
-function chatTitle(text: string) {
+function chatTitle(text: string, fallback: string) {
   const line = text.split("\n")[0].trim();
-  if (!line) return "新对话";
+  if (!line) return fallback;
   return line.length > 18 ? `${line.slice(0, 18)}…` : line;
 }
 
@@ -84,62 +86,65 @@ function updateBubbles(
   };
 }
 
-const prompts = [
-  { key: "stock", label: "TEE-Black 现在还能发多少" },
-  { key: "why", label: "为什么 TEE-Black 低于再订货点" },
-  { key: "explain", label: "解释 TEE-White 的安全库存和订货量" },
-  { key: "reorder", label: "哪些物料该补货" },
-  { key: "supplier", label: "按供应商整理一份补货建议" },
-  { key: "exceptions", label: "最近有没有需求突然变大或连续没卖动的物料" },
-  { key: "simulate", label: "如果 TEE-Black 的需求高 20%，再订货点会怎样" },
-  { key: "method", label: "比较 TEE-Black 六种预测方法哪个误差更小" },
-  { key: "audit", label: "有没有缺供应商或长期没跑预测的物料" },
-  { key: "report", label: "把低于再订货点的物料做成一张表" },
-];
+const promptKeys = [
+  "web.ai.prompt.stock",
+  "web.ai.prompt.reorder",
+  "web.ai.prompt.explain",
+  "web.ai.prompt.compare",
+  "web.ai.prompt.exceptions",
+  "web.ai.prompt.simulate",
+  "web.ai.prompt.audit",
+  "web.ai.prompt.report",
+  "web.ai.prompt.leadTime",
+  "web.ai.prompt.eoq",
+] as const;
 
 const streamingOn = { streaming: true };
 const streamingOff = { streaming: false };
-
-/**
- * 把助手回复里的 Markdown 渲染成标题、表格和加粗。流式输出时补全未写完的语法。
- * @param content 目前已经收到的原文
- * @param info 气泡上的流式标记
- */
-function renderAssistant(content: unknown, info?: { extraInfo?: { streaming?: boolean } }) {
-  const text = typeof content === "string" ? content : "";
-  const streaming = Boolean(info?.extraInfo?.streaming);
-  if (!text.trim()) return streaming ? <span className="text-muted">正在查询…</span> : null;
-  return (
-    <XMarkdown
-      className="x-markdown-light overflow-x-auto [&_h1]:mt-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_table]:mb-2 [&_table]:w-max [&_table]:min-w-full [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
-      content={text}
-      streaming={streaming ? { hasNextChunk: true, incompleteMarkdown: "complete", incremental: true, tail: true } : false}
-    />
-  );
-}
-
-const roles = {
-  user: { placement: "end" as const, variant: "filled" as const },
-  assistant: {
-    placement: "start" as const,
-    variant: "outlined" as const,
-    contentRender: renderAssistant,
-  },
-};
 
 /**
  * 前台库存问答。只能查询，不能办理出入库。
  */
 export function AiPage() {
   const { message } = App.useApp();
+  const { t } = useI18n();
+  const newChatLabel = t("common.ai.newChat");
   const [text, setText] = useState("");
-  const [desk, setDesk] = useState(readDesk);
+  const [desk, setDesk] = useState(() => readDesk(newChatLabel));
   const [loading, setLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const active = desk.chats.find((chat) => chat.id === desk.activeId) ?? desk.chats[0];
   const bubbles = active.bubbles;
   const activeRef = useRef(active);
   activeRef.current = active;
+
+  const prompts = useMemo(
+    () => promptKeys.map((key) => ({ key, label: t(key) })),
+    [t],
+  );
+
+  const roles = useMemo(
+    () => ({
+      user: { placement: "end" as const, variant: "filled" as const },
+      assistant: {
+        placement: "start" as const,
+        variant: "outlined" as const,
+        contentRender: (content: unknown, info?: { extraInfo?: { streaming?: boolean } }) => {
+          const value = typeof content === "string" ? content : "";
+          const streaming = Boolean(info?.extraInfo?.streaming);
+          if (!value.trim()) return streaming ? <span className="text-muted">{t("web.ai.streaming")}</span> : null;
+          return (
+            <XMarkdown
+              className="x-markdown-light overflow-x-auto [&_h1]:mt-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_table]:mb-2 [&_table]:w-max [&_table]:min-w-full [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap"
+              content={value}
+              streaming={streaming ? { hasNextChunk: true, incompleteMarkdown: "complete", incremental: true, tail: true } : false}
+            />
+          );
+        },
+      },
+    }),
+    [t],
+  );
 
   useEffect(() => {
     saveAiChats(
@@ -174,7 +179,7 @@ export function AiPage() {
           { id: newId(), role: "user", content: messageText },
           { id: assistantId, role: "assistant", content: "", streaming: true, files: [] },
         ],
-        { title: named ? chat?.title : chatTitle(messageText), updatedAt: Date.now() },
+        { title: named ? chat?.title : chatTitle(messageText, newChatLabel), updatedAt: Date.now() },
       );
       return { ...next, chats: [...next.chats].sort((left, right) => right.updatedAt - left.updatedAt) };
     });
@@ -190,7 +195,7 @@ export function AiPage() {
       );
     } catch (error) {
       if (!(error instanceof Error && error.name === "AbortError")) {
-        message.error(error instanceof Error ? error.message : "发送失败");
+        message.error(error instanceof Error ? error.message : t("common.sendFailed"));
       }
     } finally {
       if (abortRef.current === abort) {
@@ -257,7 +262,7 @@ export function AiPage() {
     if (selected && selected.bubbles.length === 0) return;
     resetComposer();
     setDesk((current) => {
-      const chat = blankChat();
+      const chat = blankChat(newChatLabel);
       return { activeId: chat.id, chats: [chat, ...current.chats].slice(0, 20) };
     });
   }
@@ -270,7 +275,7 @@ export function AiPage() {
     if (id === desk.activeId) resetComposer();
     setDesk((current) => {
       const chats = current.chats.filter((chat) => chat.id !== id);
-      const ready = chats.length ? chats : [blankChat()];
+      const ready = chats.length ? chats : [blankChat(newChatLabel)];
       return { chats: ready, activeId: current.activeId === id ? ready[0].id : current.activeId };
     });
   }
@@ -289,8 +294,8 @@ export function AiPage() {
             size="small"
             icon={<DownloadOutlined />}
             onClick={() => {
-              void downloadFile(`/api/ai/files/${file.fileId}`, file.filename || "下载文件").catch((error: unknown) =>
-                message.error(error instanceof Error ? error.message : "下载失败"),
+              void downloadFile(`/api/ai/files/${file.fileId}`, file.filename || t("common.downloadFile")).catch((error: unknown) =>
+                message.error(error instanceof Error ? error.message : t("common.downloadFailed")),
               );
             }}
           >
@@ -304,8 +309,8 @@ export function AiPage() {
   return (
     <Card
       className="flex h-[calc(100dvh-12.5rem)] flex-col overflow-hidden md:h-[calc(100dvh-8.5rem)] [&_.ant-card-body]:flex [&_.ant-card-body]:min-h-0 [&_.ant-card-body]:flex-1 [&_.ant-card-body]:flex-col [&_.ant-card-body]:overflow-hidden [&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
-      title="问库存"
-      extra="可以生成报告，不能办理出入库"
+      title={t("web.ai.title")}
+      extra={t("web.ai.extra")}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden md:flex-row md:gap-4">
         <aside className="max-h-40 w-full shrink-0 overflow-auto md:h-full md:max-h-none md:min-h-0 md:w-[200px]">
@@ -313,9 +318,9 @@ export function AiPage() {
             items={desk.chats.map((chat) => ({ key: chat.id, label: chat.title }))}
             activeKey={active.id}
             onActiveChange={(key) => openChat(String(key))}
-            creation={{ label: "新对话", onClick: createChat }}
+            creation={{ label: newChatLabel, onClick: createChat }}
             menu={(conversation) => ({
-              items: [{ key: "delete", label: "删除", danger: true }],
+              items: [{ key: "delete", label: t("common.delete"), danger: true }],
               onClick: (info) => {
                 info.domEvent.stopPropagation();
                 removeChat(String(conversation.key));
@@ -327,7 +332,7 @@ export function AiPage() {
         {bubbles.length === 0 ? (
           <div className="grid min-h-0 flex-1 place-items-center overflow-auto">
             <Prompts
-              title="可以这样问"
+              title={t("web.ai.promptsTitle")}
               items={prompts}
               wrap
               onItemClick={({ data }) => {
@@ -341,11 +346,11 @@ export function AiPage() {
         <Sender
           value={text}
           loading={loading}
-          placeholder="输入想问的库存问题"
+          placeholder={t("web.ai.placeholder")}
           onChange={setText}
           onCancel={() => abortRef.current?.abort()}
           onSubmit={(value) => void send(value)}
-          onPasteFile={() => message.warning("这里只能输入文字")}
+          onPasteFile={() => message.warning(t("web.ai.textOnly"))}
           suffix={(_, { components }) => {
             const { SendButton, LoadingButton } = components;
             return loading ? <LoadingButton /> : <SendButton disabled={!text.trim()} />;

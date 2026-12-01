@@ -1,23 +1,11 @@
 import { Body, Controller, Get, NotFoundException, Param, Patch, UseGuards } from "@nestjs/common";
-import { IsString, MaxLength, MinLength } from "class-validator";
 import { Roles } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { UpdatePromptDto } from "./dto/update-prompt.dto";
 import { DEFAULT_AI_PROMPTS } from "./prompts";
 import { PromptService } from "./prompt.service";
 
 const CODES = DEFAULT_AI_PROMPTS.map((item) => item.code);
-
-class UpdatePromptDto {
-  @IsString()
-  @MinLength(1)
-  @MaxLength(40)
-  name: string;
-
-  @IsString()
-  @MinLength(1)
-  @MaxLength(8000)
-  content: string;
-}
 
 @Controller("ai/prompts")
 @UseGuards(JwtAuthGuard, RolesGuard)
