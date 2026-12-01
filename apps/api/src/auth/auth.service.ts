@@ -8,7 +8,10 @@ import { AppRole, isAdminRole } from "@yuzhi/shared";
 import { PrismaService } from "../prisma/prisma.module";
 import { AuthUser } from "./auth.decorators";
 
-type Account = {
+/** 本地用户名密码登录在 accounts 表中的 provider。 */
+export const CREDENTIALS_PROVIDER = "credentials";
+
+type UserRecord = {
   id: string;
   username: string;
   displayName: string;
@@ -24,7 +27,7 @@ type Account = {
  * @param user 数据库中的用户
  * @returns 不含密码的用户资料
  */
-export function presentUser(user: Account): AuthUser {
+export function presentUser(user: UserRecord): AuthUser {
   const admin = isAdminRole(user.role);
   return {
     id: user.id,
@@ -57,10 +60,19 @@ export class AuthService {
    * @returns 访问令牌和用户信息
    */
   async login(username: string, password: string) {
-    const user = await this.prisma.user.findUnique({ where: { username } });
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    const account = await this.prisma.account.findUnique({
+      where: {
+        provider_providerAccountId: {
+          provider: CREDENTIALS_PROVIDER,
+          providerAccountId: username,
+        },
+      },
+      include: { user: true },
+    });
+    if (!account?.passwordHash || !(await bcrypt.compare(password, account.passwordHash))) {
       throw new UnauthorizedException("账号或密码不正确");
     }
+    const user = account.user;
     if (!user.enabled) throw new UnauthorizedException("账号已停用");
     const payload = { sub: user.id, username: user.username, role: user.role, displayName: user.displayName };
     return {

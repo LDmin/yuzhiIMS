@@ -133,37 +133,62 @@ async function main() {
   await prisma.user.deleteMany();
 
   await prisma.aiPrompt.createMany({ data: DEFAULT_AI_PROMPTS.map((item) => ({ ...item })) });
-  await prisma.user.createMany({
-    data: [
-      {
-        username: "admin",
-        passwordHash: await bcrypt.hash("admin123", 10),
-        displayName: "管理员",
-        role: "admin",
-        canQuery: true,
-        canInbound: true,
-        canOutbound: true,
+  const seedUsers: Array<{
+    username: string;
+    password: string;
+    displayName: string;
+    role: "admin" | "viewer" | "super_admin";
+    canQuery: boolean;
+    canInbound: boolean;
+    canOutbound: boolean;
+  }> = [
+    {
+      username: "admin",
+      password: "admin123",
+      displayName: "管理员",
+      role: "admin",
+      canQuery: true,
+      canInbound: true,
+      canOutbound: true,
+    },
+    {
+      username: "viewer",
+      password: "viewer123",
+      displayName: "查询员",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+    },
+    {
+      username: "superadmin",
+      password: "super123",
+      displayName: "超级管理员",
+      role: "super_admin",
+      canQuery: true,
+      canInbound: true,
+      canOutbound: true,
+    },
+  ];
+  for (const item of seedUsers) {
+    await prisma.user.create({
+      data: {
+        username: item.username,
+        displayName: item.displayName,
+        role: item.role,
+        canQuery: item.canQuery,
+        canInbound: item.canInbound,
+        canOutbound: item.canOutbound,
+        accounts: {
+          create: {
+            provider: "credentials",
+            providerAccountId: item.username,
+            passwordHash: await bcrypt.hash(item.password, 10),
+          },
+        },
       },
-      {
-        username: "viewer",
-        passwordHash: await bcrypt.hash("viewer123", 10),
-        displayName: "查询员",
-        role: "viewer",
-        canQuery: true,
-        canInbound: false,
-        canOutbound: false,
-      },
-      {
-        username: "superadmin",
-        passwordHash: await bcrypt.hash("super123", 10),
-        displayName: "超级管理员",
-        role: "super_admin",
-        canQuery: true,
-        canInbound: true,
-        canOutbound: true,
-      },
-    ],
-  });
+    });
+  }
   await prisma.metadataField.createMany({
     data: [
       { target: "item", code: "color", label: "颜色", fieldType: "text", sortOrder: 10 },

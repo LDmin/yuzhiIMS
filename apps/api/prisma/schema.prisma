@@ -76,21 +76,40 @@ enum AiChannel {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  username     String   @unique
-  passwordHash String   @map("password_hash")
-  displayName  String   @map("display_name")
-  role         UserRole
-  enabled      Boolean  @default(true)
-  canQuery     Boolean  @default(true) @map("can_query")
-  canInbound   Boolean  @default(false) @map("can_inbound")
-  canOutbound  Boolean  @default(false) @map("can_outbound")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id            String           @id @default(cuid())
+  username      String           @unique
+  displayName   String           @map("display_name")
+  role          UserRole
+  enabled       Boolean          @default(true)
+  canQuery      Boolean          @default(true) @map("can_query")
+  canInbound    Boolean          @default(false) @map("can_inbound")
+  canOutbound   Boolean          @default(false) @map("can_outbound")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  accounts      Account[]
   documents     StockDocument[]
   conversations AiConversation[]
   aiFiles       AiFile[]
 
   @@map("users")
+}
+
+/// 登录方式。本地账号用 provider=credentials；后续 OAuth 可再挂多条。
+model Account {
+  id                String   @id @default(cuid())
+  userId            String   @map("user_id")
+  provider          String
+  providerAccountId String   @map("provider_account_id")
+  passwordHash      String?  @map("password_hash")
+  accessToken       String?  @map("access_token")
+  refreshToken      String?  @map("refresh_token")
+  tokenType         String?  @map("token_type")
+  scope             String?
+  createdAt         DateTime @default(now()) @map("created_at")
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
 }
 
 model MetadataField {

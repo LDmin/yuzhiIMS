@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import * as bcrypt from "bcryptjs";
+import { CREDENTIALS_PROVIDER } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.module";
 
 export interface StaffInput {
@@ -42,23 +43,30 @@ export class UsersService {
   }
 
   /**
-   * 新建一个查询员。
+   * 新建一个查询员，并写入本地 credentials 账号。
    * @param input 账号、密码、姓名和三项权限
    * @returns 新建后的查询员
    */
   async create(input: StaffInput) {
-    const existing = await this.prisma.user.findUnique({ where: { username: input.username } });
+    const username = input.username.trim();
+    const existing = await this.prisma.user.findUnique({ where: { username } });
     if (existing) throw new ConflictException("账号已存在");
     const user = await this.prisma.user.create({
       data: {
-        username: input.username.trim(),
-        passwordHash: await bcrypt.hash(input.password, 10),
+        username,
         displayName: input.displayName.trim(),
         role: "viewer",
         enabled: true,
         canQuery: input.canQuery ?? true,
         canInbound: input.canInbound ?? false,
         canOutbound: input.canOutbound ?? false,
+        accounts: {
+          create: {
+            provider: CREDENTIALS_PROVIDER,
+            providerAccountId: username,
+            passwordHash: await bcrypt.hash(input.password, 10),
+          },
+        },
       },
     });
     return presentStaff(user);
