@@ -1,15 +1,11 @@
 import { BlockStack, Button, Card, Form, FormLayout, Page, Text, TextField } from "@shopify/polaris";
-import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { listPrompts, updatePrompt, type AiPrompt } from "../services/ai";
+import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
-
-interface AiPrompt {
-  code: string;
-  name: string;
-  content: string;
-  updatedAt: string;
-}
 
 /**
  * 超级管理员修改对话用的系统提示词。
@@ -17,20 +13,18 @@ interface AiPrompt {
 export function PromptsPage() {
   const toast = useToast();
   const { t } = useI18n();
-  const [rows, setRows] = useState<AiPrompt[]>([]);
-  const [saving, setSaving] = useState("");
-
-  const load = useCallback(async () => {
-    try {
-      setRows(await api<AiPrompt[]>("/api/ai/prompts"));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-    }
-  }, [t, toast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const queryClient = useQueryClient();
+  const promptsQuery = useQuery({ queryKey: queryKeys.prompts, queryFn: listPrompts });
+  useLoadError(promptsQuery.error, promptsQuery.errorUpdatedAt, t("common.loadFailed"));
+  const rows = promptsQuery.data ?? [];
+  const saveMutation = useMutation({
+    mutationFn: (input: { code: string; values: { name: string; content: string } }) => updatePrompt(input.code, input.values),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<AiPrompt[]>(queryKeys.prompts, (current) =>
+        current?.map((row) => (row.code === updated.code ? updated : row)),
+      );
+    },
+  });
 
   /**
    * 保存一段提示词。
@@ -38,15 +32,11 @@ export function PromptsPage() {
    * @param values 名称和正文
    */
   async function save(code: string, values: { name: string; content: string }) {
-    setSaving(code);
     try {
-      const updated = await api<AiPrompt>(`/api/ai/prompts/${code}`, { method: "PATCH", body: JSON.stringify(values) });
-      setRows((current) => current.map((row) => (row.code === code ? updated : row)));
+      await saveMutation.mutateAsync({ code, values });
       toast.success(t("admin.prompts.saved"));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    } finally {
-      setSaving("");
     }
   }
 
@@ -59,7 +49,11 @@ export function PromptsPage() {
               <Text as="h2" variant="headingMd">
                 {row.name}
               </Text>
-              <PromptForm row={row} saving={saving === row.code} onSave={(values) => void save(row.code, values)} />
+              <PromptForm
+                row={row}
+                saving={saveMutation.isPending && saveMutation.variables?.code === row.code}
+                onSave={(values) => void save(row.code, values)}
+              />
             </BlockStack>
           </Card>
         ))}

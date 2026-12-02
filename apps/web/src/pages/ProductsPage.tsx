@@ -1,45 +1,28 @@
 import { BlockStack, Button, Card, InlineGrid, InlineStack, Text, TextField } from "@shopify/polaris";
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, qty } from "../api";
+import { qty } from "../api";
 import { useI18n } from "../i18n";
-import { useToast } from "../toast";
-
-interface Product {
-  id: string;
-  sku: string;
-  name: string;
-  unitCost: number;
-  images: Array<{ id: string; url: string }>;
-  groups: Array<{ name: string; type: string }>;
-}
+import { keepPreviousData, useLoadError } from "../query";
+import { listItems } from "../services/items";
+import { queryKeys } from "../services/keys";
 
 /**
  * 按名称或 SKU 搜索商品，并用封面图展示。
  */
 export function ProductsPage() {
   const navigate = useNavigate();
-  const toast = useToast();
   const { t } = useI18n();
-  const [rows, setRows] = useState<Product[]>([]);
-  const [keyword, setKeyword] = useState("");
   const [query, setQuery] = useState("");
-
-  const load = useCallback(
-    async (q = "") => {
-      try {
-        setKeyword(q);
-        setRows(await api<Product[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("web.products.queryFailed"));
-      }
-    },
-    [t, toast],
-  );
-
-  useEffect(() => {
-    void load();
-  }, []);
+  const [keyword, setKeyword] = useState("");
+  const productsQuery = useQuery({
+    queryKey: queryKeys.items.list(keyword),
+    queryFn: () => listItems(keyword),
+    placeholderData: keepPreviousData,
+  });
+  useLoadError(productsQuery.error, productsQuery.errorUpdatedAt, t("web.products.queryFailed"));
+  const rows = productsQuery.data ?? [];
 
   return (
     <BlockStack gap="400">
@@ -55,11 +38,19 @@ export function ProductsPage() {
             clearButton
             onClearButtonClick={() => {
               setQuery("");
-              void load("");
+              setKeyword("");
             }}
           />
         </div>
-        <Button onClick={() => void load(query)}>{t("common.refresh")}</Button>
+        <Button
+          onClick={() => {
+            const next = query.trim();
+            if (next === keyword) void productsQuery.refetch();
+            else setKeyword(next);
+          }}
+        >
+          {t("common.refresh")}
+        </Button>
       </InlineStack>
       {rows.length === 0 ? (
         <Card>

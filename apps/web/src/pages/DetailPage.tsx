@@ -1,30 +1,11 @@
 import { Badge, BlockStack, Button, Card, DescriptionList, EmptySearchResult, IndexTable, InlineStack, Page, Text } from "@shopify/polaris";
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, qty } from "../api";
+import { qty } from "../api";
 import { useI18n } from "../i18n";
-import { useToast } from "../toast";
-
-interface Detail {
-  sku: string;
-  name: string;
-  abcClass: string;
-  onHand: number;
-  available: number;
-  inTransit: number;
-  belowReorder: boolean;
-  policy: { forecastMethodLabel: string; serviceLevel: number; leadTimeDays: number } | null;
-  snapshot: {
-    safetyStock: number;
-    leadTimeDemand: number;
-    reorderPoint: number;
-    eoq: number;
-    asl: number;
-    z: number;
-  } | null;
-  forecast: Array<{ periodStart: string; isFuture: boolean; f: number | null; actualD: number | null }>;
-  metadata?: Array<{ code: string; label: string; fieldType: string; value: string | null }>;
-}
+import { useLoadError } from "../query";
+import { getItem } from "../services/items";
+import { queryKeys } from "../services/keys";
 
 /**
  * 只读展示一条物料的库存、再订货点和未来预测。
@@ -32,15 +13,14 @@ interface Detail {
 export function DetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const toast = useToast();
   const { t } = useI18n();
-  const [item, setItem] = useState<Detail | null>(null);
-
-  useEffect(() => {
-    void api<Detail>(`/api/items/${id}`)
-      .then(setItem)
-      .catch((error) => toast.error(error instanceof Error ? error.message : t("common.loadFailed")));
-  }, [id]);
+  const detailQuery = useQuery({
+    queryKey: queryKeys.items.detail(id),
+    queryFn: () => getItem(id),
+    enabled: Boolean(id),
+  });
+  useLoadError(detailQuery.error, detailQuery.errorUpdatedAt, t("common.loadFailed"));
+  const item = detailQuery.data ?? null;
 
   if (!item) return null;
   const futureForecast = item.forecast.filter((row) => row.isFuture);

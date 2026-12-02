@@ -1,8 +1,10 @@
 import { Banner, BlockStack, Box, Button, Card, Form, FormLayout, Page, Text, TextField } from "@shopify/polaris";
+import { useMutation } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, setSession, type SessionUser } from "../api";
+import { setSession } from "../api";
 import { LanguageSwitch, useI18n } from "../i18n";
+import { login } from "../services/auth";
 import { useInlineToast } from "../toast";
 
 /**
@@ -14,24 +16,20 @@ export function LoginPage() {
   const inline = useInlineToast();
   const [username, setUsername] = useState("viewer");
   const [password, setPassword] = useState("viewer123");
-  const [loading, setLoading] = useState(false);
+  const loginMutation = useMutation({
+    mutationFn: (input: { username: string; password: string }) => login(input.username, input.password),
+  });
 
   const onSubmit = useCallback(async () => {
-    setLoading(true);
     inline.clear();
     try {
-      const result = await api<{ accessToken: string; user: SessionUser }>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
+      const result = await loginMutation.mutateAsync({ username, password });
       setSession(result.accessToken, result.user);
       navigate("/");
     } catch (error) {
       inline.error(error instanceof Error ? error.message : t("common.loginFailed"));
-    } finally {
-      setLoading(false);
     }
-  }, [username, password, navigate, t, inline]);
+  }, [username, password, navigate, t, inline, loginMutation]);
 
   return (
     <div
@@ -75,7 +73,7 @@ export function LoginPage() {
                   onChange={setPassword}
                   autoComplete="current-password"
                 />
-                <Button submit variant="primary" loading={loading} fullWidth>
+                <Button submit variant="primary" loading={loginMutation.isPending} fullWidth>
                   {t("web.login.submit")}
                 </Button>
               </FormLayout>

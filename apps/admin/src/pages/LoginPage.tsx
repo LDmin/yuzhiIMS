@@ -1,8 +1,10 @@
 import { Banner, BlockStack, Box, Button, Card, Form, FormLayout, InlineStack, Page, Text, TextField } from "@shopify/polaris";
+import { useMutation } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, canEnterAdmin, setSession, type SessionUser } from "../api";
+import { canEnterAdmin, setSession } from "../api";
 import { LanguageSwitch, useI18n } from "../i18n";
+import { login } from "../services/auth";
 
 /**
  * 后台登录页。管理员，以及有入库或出库权限的成员可以进入。
@@ -12,26 +14,22 @@ export function LoginPage() {
   const { t } = useI18n();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin123");
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const loginMutation = useMutation({
+    mutationFn: (input: { username: string; password: string }) => login(input.username, input.password),
+  });
 
   const onSubmit = useCallback(async () => {
-    setLoading(true);
     setError("");
     try {
-      const result = await api<{ accessToken: string; user: SessionUser }>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
+      const result = await loginMutation.mutateAsync({ username, password });
       if (!canEnterAdmin(result.user)) throw new Error(t("admin.login.needStockPermission"));
       setSession(result.accessToken, result.user);
       navigate("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.loginFailed"));
-    } finally {
-      setLoading(false);
     }
-  }, [username, password, navigate, t]);
+  }, [username, password, navigate, t, loginMutation]);
 
   return (
     <div style={{ minHeight: "100dvh", background: "#f1f1f1" }}>
@@ -68,7 +66,7 @@ export function LoginPage() {
                     onChange={setPassword}
                     autoComplete="current-password"
                   />
-                  <Button submit variant="primary" loading={loading} fullWidth>
+                  <Button submit variant="primary" loading={loginMutation.isPending} fullWidth>
                     {t("admin.login.submit")}
                   </Button>
                 </FormLayout>

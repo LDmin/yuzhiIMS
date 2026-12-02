@@ -15,18 +15,13 @@ import {
   useSetIndexFiltersMode,
   type IndexFiltersProps,
 } from "@shopify/polaris";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { createGroup, deleteGroup, listGroups, updateGroup, type GroupRow } from "../services/groups";
+import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
-
-interface CategoryRow {
-  id: string;
-  code: string;
-  name: string;
-  type: string;
-  memberCount: number;
-}
 
 type CategorySort = "name asc" | "name desc" | "code asc" | "code desc" | "memberCount asc" | "memberCount desc";
 
@@ -36,35 +31,32 @@ type CategorySort = "name asc" | "name desc" | "code asc" | "code desc" | "membe
 export function CategoriesPage() {
   const toast = useToast();
   const { t } = useI18n();
-  const [rows, setRows] = useState<CategoryRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const groupsQuery = useQuery({
+    queryKey: queryKeys.groups("seasonal"),
+    queryFn: () => listGroups("seasonal"),
+  });
+  useLoadError(groupsQuery.error, groupsQuery.errorUpdatedAt, t("common.loadFailed"));
+  const rows = groupsQuery.data ?? [];
+  const loading = groupsQuery.isLoading;
   const [query, setQuery] = useState("");
   const [sortSelected, setSortSelected] = useState<CategorySort[]>(["name asc"]);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
   const [open, setOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<CategoryRow | null>(null);
+  const [editing, setEditing] = useState<GroupRow | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        setRows(await api<CategoryRow[]>("/api/groups?type=seasonal"));
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [t, toast],
-  );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.groups("seasonal") });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
+  };
+  const saveMutation = useMutation({
+    mutationFn: (input: { id?: string; code: string; name: string }) =>
+      input.id ? updateGroup(input.id, { code: input.code, name: input.name }) : createGroup({ ...input, type: "seasonal" }),
+    onSuccess: refresh,
+  });
+  const deleteMutation = useMutation({ mutationFn: deleteGroup, onSuccess: refresh });
 
   const filteredRows = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -94,7 +86,7 @@ export function CategoriesPage() {
     [t],
   );
 
-  function openEditor(row?: CategoryRow) {
+  function openEditor(row?: GroupRow) {
     setEditing(row ?? null);
     setCode(row?.code ?? "");
     setName(row?.name ?? "");
@@ -108,41 +100,22 @@ export function CategoriesPage() {
       toast.error(t("admin.categories.validation.required"));
       return;
     }
-    setSaving(true);
     try {
-      if (editing) {
-        await api(`/api/groups/${editing.id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ code: trimmedCode, name: trimmedName }),
-        });
-        toast.success(t("common.updated"));
-      } else {
-        await api("/api/groups", {
-          method: "POST",
-          body: JSON.stringify({ code: trimmedCode, name: trimmedName, type: "seasonal" }),
-        });
-        toast.success(t("admin.categories.created"));
-      }
+      await saveMutation.mutateAsync({ id: editing?.id, code: trimmedCode, name: trimmedName });
+      toast.success(editing ? t("common.updated") : t("admin.categories.created"));
       setOpen(false);
-      await load(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    } finally {
-      setSaving(false);
     }
   }
 
   async function remove(id: string) {
-    setSaving(true);
     try {
-      await api(`/api/groups/${id}`, { method: "DELETE" });
+      await deleteMutation.mutateAsync(id);
       toast.success(t("admin.categories.deleted"));
       setDeleteId(null);
-      await load(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.categories.deleteFailed"));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -240,7 +213,7 @@ export function CategoriesPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={editing ? t("admin.categories.editTitle") : t("admin.categories.createTitle")}
-        primaryAction={{ content: t("common.save"), onAction: () => void save(), loading: saving }}
+        primaryAction={{ content: t("common.save"), onAction: () => void save(), loading: saveMutation.isPending }}
         secondaryActions={[{ content: t("common.cancel"), onAction: () => setOpen(false) }]}
       >
         <Modal.Section>
@@ -265,7 +238,7 @@ export function CategoriesPage() {
         primaryAction={{
           content: t("common.delete"),
           destructive: true,
-          loading: saving,
+          loading: deleteMutation.isPending,
           onAction: () => {
             if (deleteId) void remove(deleteId);
           },

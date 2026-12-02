@@ -1,4 +1,5 @@
 import { translate, type Locale } from "@yuzhi/shared";
+import { queryClient } from "./query";
 
 export interface SessionUser {
   id: string;
@@ -126,6 +127,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   const data = await response.json().catch(() => ({}));
   if (response.status === 401 && !path.endsWith("/auth/login") && !path.endsWith("/auth/sso/exchange")) {
     clearSession();
+    queryClient.clear();
     if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/sso")) {
       window.location.href = "/login";
     }
@@ -170,6 +172,7 @@ export async function postEventStream(
   const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(body), signal });
   if (response.status === 401) {
     clearSession();
+    queryClient.clear();
     if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
   }
   if (!response.ok || !response.body) {

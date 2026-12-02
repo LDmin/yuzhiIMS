@@ -12,78 +12,17 @@ import {
   Spinner,
   Text,
 } from "@shopify/polaris";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import * as echarts from "echarts";
-import { api, currentUser, qty } from "../api";
+import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { getDashboard, type FeedItem } from "../services/inventory";
+import { queryKeys } from "../services/keys";
+import { runAllPlanning } from "../services/planning";
 import { useToast } from "../toast";
-
-interface Suggestion {
-  id: string;
-  sku: string;
-  name: string;
-  abcClass: string;
-  onHand: number;
-  inTransit: number;
-  reorderPoint: number | null;
-  eoq: number | null;
-  gap: number;
-}
-
-interface Dashboard {
-  generatedAt: string;
-  scope: {
-    query: boolean;
-    inbound: boolean;
-    outbound: boolean;
-    adjust: boolean;
-    admin: boolean;
-    superAdmin: boolean;
-  };
-  stock: {
-    skuCount: number;
-    onHandValue: number;
-    inTransitValue: number;
-    belowReorder: number;
-    zeroStock: number;
-    unplanned: number;
-    health: Array<{ key: string; label: string; count: number }>;
-    abc: Array<{ abcClass: string; count: number; value: number }>;
-    top: Array<{ sku: string; name: string; value: number }>;
-    methods: Array<{ method: string; label: string; count: number }>;
-    demand: Array<{ label: string; demand: number }>;
-    suggestions: Suggestion[];
-  } | null;
-  movement: {
-    todayInbound: number;
-    todayOutbound: number;
-    todayInboundDocs: number;
-    todayOutboundDocs: number;
-    todayAdjustDocs: number;
-    periodInbound: number;
-    periodOutbound: number;
-    periodInboundDocs: number;
-    periodOutboundDocs: number;
-    trend: Array<{ label: string; inboundQty?: number; outboundQty?: number; adjustQty?: number }>;
-    sources: Array<{ source: string; label: string; count: number }>;
-    operators: Array<{ name: string; count: number }>;
-  };
-  ai: { conversations: number; documents: number } | null;
-  people: { total: number; enabled: number; bars: Array<{ name: string; count: number }> } | null;
-  feed: FeedItem[];
-}
-
-interface FeedItem {
-  id: string;
-  docNo: string;
-  type: "inbound" | "outbound" | "adjust";
-  source: "manual" | "ai";
-  createdAt: string;
-  createdBy: string;
-  qty: number;
-  lines: Array<{ itemId: string; sku: string; name: string; qty: number }>;
-}
 
 interface Slice {
   name: string;
@@ -115,66 +54,62 @@ export function DashboardPage() {
   const toast = useToast();
   const { t, locale } = useI18n();
   const user = currentUser();
-  const [data, setData] = useState<Dashboard | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const queryClient = useQueryClient();
+  const dashboardQuery = useQuery({
+    queryKey: queryKeys.dashboard,
+    queryFn: getDashboard,
+    refetchInterval: () => (document.hidden ? false : 8_000),
+  });
+  const data = dashboardQuery.data ?? null;
+  useLoadError(data ? null : dashboardQuery.error, dashboardQuery.errorUpdatedAt, t("common.loadFailed"));
+  const [refreshing, setRefreshing] = useState(false);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const seen = useRef<Set<string> | null>(null);
   const freshTimer = useRef<number | null>(null);
   const admin = isAdminRole(user?.role ?? "viewer");
-
-  /**
-   * 拉取总览。轮询时不打开整页加载状态。
-   * @param silent 为 true 时不切换 loading
-   */
-  const load = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        const next = await api<Dashboard>("/api/inventory/dashboard");
-        const ids = next.feed.map((item) => item.id);
-        if (seen.current) {
-          const added = ids.filter((id) => !seen.current?.has(id));
-          if (added.length) {
-            setFresh(new Set(added));
-            if (freshTimer.current) window.clearTimeout(freshTimer.current);
-            freshTimer.current = window.setTimeout(() => setFresh(new Set()), 2600);
-          }
-        }
-        seen.current = new Set(ids);
-        setData(next);
-        setFailed(false);
-      } catch (error) {
-        if (!silent) {
-          setFailed(true);
-          toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-        }
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [toast, t],
-  );
+  const recalc = useMutation({
+    mutationFn: runAllPlanning,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.dashboard }),
+  });
 
   useEffect(() => {
-    void load(false);
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void load(true);
-    }, 8000);
-    return () => {
-      window.clearInterval(timer);
+    if (!data) return;
+    const ids = data.feed.map((item) => item.id);
+    if (seen.current) {
+      const added = ids.filter((id) => !seen.current?.has(id));
+      if (added.length) {
+        setFresh(new Set(added));
+        if (freshTimer.current) window.clearTimeout(freshTimer.current);
+        freshTimer.current = window.setTimeout(() => setFresh(new Set()), 2600);
+      }
+    }
+    seen.current = new Set(ids);
+  }, [data]);
+
+  useEffect(
+    () => () => {
       if (freshTimer.current) window.clearTimeout(freshTimer.current);
-    };
-  }, [load]);
+    },
+    [],
+  );
+
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await dashboardQuery.refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   if (!data) {
     return (
       <Page title={t("admin.menu.dashboard")}>
         <Card>
-          {failed ? (
+          {dashboardQuery.isError ? (
             <BlockStack gap="300" inlineAlign="center">
               <Banner tone="critical">{t("admin.dashboard.loadFailed")}</Banner>
-              <Button onClick={() => void load(false)}>{t("common.retry")}</Button>
+              <Button onClick={() => void dashboardQuery.refetch()}>{t("common.retry")}</Button>
             </BlockStack>
           ) : (
             <InlineStack align="center" blockAlign="center">
@@ -267,24 +202,17 @@ export function DashboardPage() {
         admin
           ? {
               content: t("admin.dashboard.recalcAll"),
-              loading,
+              loading: recalc.isPending,
               onAction: () => {
-                void (async () => {
-                  setLoading(true);
-                  try {
-                    await api("/api/planning/run-all", { method: "POST" });
-                    toast.success(t("admin.dashboard.recalcSuccess"));
-                    await load(false);
-                  } catch (error) {
-                    toast.error(error instanceof Error ? error.message : t("admin.dashboard.recalcFailed"));
-                    setLoading(false);
-                  }
-                })();
+                void recalc.mutateAsync().then(
+                  () => toast.success(t("admin.dashboard.recalcSuccess")),
+                  (error: unknown) => toast.error(error instanceof Error ? error.message : t("admin.dashboard.recalcFailed")),
+                );
               },
             }
           : undefined
       }
-      secondaryActions={[{ content: t("common.refresh"), loading, onAction: () => void load(false) }]}
+      secondaryActions={[{ content: t("common.refresh"), loading: refreshing, onAction: () => void refresh() }]}
     >
       <BlockStack gap="400">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -372,7 +300,7 @@ export function DashboardPage() {
                   {t("admin.dashboard.feed.extra")}
                 </Text>
               </InlineStack>
-              <LiveFeed items={data.feed} fresh={fresh} loading={loading} onOpen={(itemId) => navigate(`/items/${itemId}`)} t={t} />
+              <LiveFeed items={data.feed} fresh={fresh} loading={recalc.isPending} onOpen={(itemId) => navigate(`/items/${itemId}`)} t={t} />
             </BlockStack>
           </Card>
           {stock ? (

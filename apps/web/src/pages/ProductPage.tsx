@@ -1,20 +1,12 @@
 import { Badge, BlockStack, Button, Card, DescriptionList, InlineStack, Text } from "@shopify/polaris";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, qty } from "../api";
+import { qty } from "../api";
 import { useI18n } from "../i18n";
-import { useToast } from "../toast";
-
-interface ProductDetail {
-  sku: string;
-  name: string;
-  unitCost: number;
-  uom: string;
-  available: number;
-  images: Array<{ id: string; url: string }>;
-  groups: Array<{ name: string; type: string }>;
-  metadata: Array<{ code: string; label: string; fieldType: string; value: string | null }>;
-}
+import { useLoadError } from "../query";
+import { getItem } from "../services/items";
+import { queryKeys } from "../services/keys";
 
 /**
  * 展示一件商品的图集、价格和已填写的元数据。
@@ -22,16 +14,18 @@ interface ProductDetail {
 export function ProductPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const toast = useToast();
   const { t } = useI18n();
-  const [item, setItem] = useState<ProductDetail | null>(null);
   const [active, setActive] = useState(0);
+  const detailQuery = useQuery({
+    queryKey: queryKeys.items.detail(id),
+    queryFn: () => getItem(id),
+    enabled: Boolean(id),
+  });
+  useLoadError(detailQuery.error, detailQuery.errorUpdatedAt, t("common.loadFailed"));
+  const item = detailQuery.data ?? null;
 
   useEffect(() => {
     setActive(0);
-    void api<ProductDetail>(`/api/items/${id}`)
-      .then(setItem)
-      .catch((error) => toast.error(error instanceof Error ? error.message : t("common.loadFailed")));
   }, [id]);
 
   if (!item) return null;

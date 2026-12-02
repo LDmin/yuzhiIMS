@@ -11,23 +11,14 @@ import {
   type IndexFiltersProps,
   type TabProps,
 } from "@shopify/polaris";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, qty } from "../api";
+import { qty } from "../api";
 import { useI18n } from "../i18n";
-import { useToast } from "../toast";
-
-interface ItemRow {
-  id: string;
-  sku: string;
-  name: string;
-  abcClass: string;
-  onHand: number;
-  available: number;
-  inTransit: number;
-  belowReorder: boolean;
-  snapshot: { reorderPoint: number; safetyStock: number } | null;
-}
+import { keepPreviousData, useLoadError } from "../query";
+import { listItems } from "../services/items";
+import { queryKeys } from "../services/keys";
 
 type SortKey = "name asc" | "name desc" | "sku asc" | "sku desc" | "onHand asc" | "onHand desc" | "available asc" | "available desc";
 
@@ -36,36 +27,27 @@ type SortKey = "name asc" | "name desc" | "sku asc" | "sku desc" | "onHand asc" 
  */
 export function SearchPage() {
   const navigate = useNavigate();
-  const toast = useToast();
   const { t } = useI18n();
-  const [rows, setRows] = useState<ItemRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
   const [selectedTab, setSelectedTab] = useState(0);
   const [abcFilter, setAbcFilter] = useState<string[]>([]);
   const [sortSelected, setSortSelected] = useState<SortKey[]>(["name asc"]);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
 
-  const load = useCallback(
-    async (q = "") => {
-      setLoading(true);
-      try {
-        setRows(await api<ItemRow[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("web.search.failed"));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [t, toast],
-  );
-
   useEffect(() => {
-    const handle = window.setTimeout(() => {
-      void load(query.trim());
-    }, 250);
+    const handle = window.setTimeout(() => setDebounced(query.trim()), 250);
     return () => window.clearTimeout(handle);
-  }, [query, load]);
+  }, [query]);
+
+  const itemsQuery = useQuery({
+    queryKey: queryKeys.items.list(debounced),
+    queryFn: () => listItems(debounced),
+    placeholderData: keepPreviousData,
+  });
+  useLoadError(itemsQuery.error, itemsQuery.errorUpdatedAt, t("web.search.failed"));
+  const rows = itemsQuery.data ?? [];
+  const loading = itemsQuery.isLoading;
 
   const tabs: TabProps[] = useMemo(
     () => [

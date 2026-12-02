@@ -2,9 +2,12 @@ import { ArrowUpOutlined, DownloadOutlined, ExportOutlined, ImportOutlined, Pape
 import { Bubble, Conversations, Prompts, Sender } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { App, Button, ConfigProvider, Flex, Input, InputNumber, Select, Spin, Tag, Typography, Upload } from "antd";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MessageVars } from "@yuzhi/shared";
-import { api, downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
+import { downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
+import { listItems } from "../services/items";
+import { queryKeys } from "../services/keys";
 import { useI18n } from "../i18n";
 import "@ant-design/x-markdown/themes/light.css";
 
@@ -113,11 +116,6 @@ function formatUsd(value: number) {
   return `$${value.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "")}`;
 }
 
-interface ItemOption {
-  sku: string;
-  name: string;
-}
-
 interface ChatAttachment {
   name: string;
   mime: string;
@@ -212,8 +210,13 @@ function AiPageInner() {
   const [desk, setDesk] = useState(() => readDesk(t));
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<StockAction | null>(null);
-  const [catalog, setCatalog] = useState<ItemOption[]>([]);
-  const [catalogReady, setCatalogReady] = useState(false);
+  const catalogQuery = useQuery({
+    queryKey: queryKeys.items.list(""),
+    queryFn: () => listItems(),
+    enabled: Boolean(draft),
+  });
+  const catalog = catalogQuery.data ?? [];
+  const catalogReady = !draft || catalogQuery.isFetched;
   const [sku, setSku] = useState<string>();
   const [qty, setQty] = useState<number | null>(null);
   const [note, setNote] = useState("");
@@ -265,23 +268,9 @@ function AiPageInner() {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
-    if (!draft || catalogReady) return;
-    let cancelled = false;
-    void api<ItemOption[]>("/api/items")
-      .then((rows) => {
-        if (cancelled) return;
-        setCatalog(rows);
-        setCatalogReady(true);
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setCatalogReady(true);
-        message.error(error instanceof Error ? error.message : t("admin.ai.catalogLoadFailed"));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [draft, catalogReady, message, t]);
+    if (!catalogQuery.error) return;
+    message.error(catalogQuery.error instanceof Error ? catalogQuery.error.message : t("admin.ai.catalogLoadFailed"));
+  }, [catalogQuery.error, catalogQuery.errorUpdatedAt, message, t]);
 
   /**
    * 把一条消息发给后台库存助手，并按 SSE 增量追加助手气泡。

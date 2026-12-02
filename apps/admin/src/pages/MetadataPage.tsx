@@ -20,27 +20,24 @@ import {
   type IndexFiltersProps,
   type TabProps,
 } from "@shopify/polaris";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { queryKeys } from "../services/keys";
+import {
+  createMetadataField,
+  deleteMetadataField,
+  listMetadataFields,
+  updateMetadataField,
+  type MetadataField,
+  type MetadataFieldInput,
+  type MetadataFieldType,
+  type MetadataTarget,
+} from "../services/metadata";
 import { useToast } from "../toast";
 
-type MetadataTarget = "item" | "warehouse" | "supplier";
-type MetadataFieldType = "text" | "number" | "date" | "boolean" | "select";
 type FieldSort = "label asc" | "label desc" | "code asc" | "code desc" | "sortOrder asc" | "sortOrder desc";
-
-interface MetadataField {
-  id: string;
-  target: MetadataTarget;
-  code: string;
-  label: string;
-  fieldType: MetadataFieldType;
-  required: boolean;
-  options: string[];
-  sortOrder: number;
-  enabled: boolean;
-  description: string | null;
-}
 
 interface FieldForm {
   target: MetadataTarget;
@@ -72,8 +69,11 @@ const blankForm = (): FieldForm => ({
 export function MetadataPage() {
   const toast = useToast();
   const { t } = useI18n();
-  const [rows, setRows] = useState<MetadataField[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const fieldsQuery = useQuery({ queryKey: queryKeys.metadata, queryFn: listMetadataFields });
+  useLoadError(fieldsQuery.error, fieldsQuery.errorUpdatedAt, t("common.loadFailed"));
+  const rows = fieldsQuery.data ?? [];
+  const loading = fieldsQuery.isLoading;
   const [query, setQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState(0);
   const [typeFilter, setTypeFilter] = useState<string[]>([]);
@@ -83,7 +83,17 @@ export function MetadataPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [editing, setEditing] = useState<MetadataField | null>(null);
   const [form, setForm] = useState<FieldForm>(blankForm);
-  const [saving, setSaving] = useState(false);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.metadata });
+  const saveMutation = useMutation({
+    mutationFn: (input: { id?: string; body: MetadataFieldInput }) =>
+      input.id ? updateMetadataField(input.id, input.body) : createMetadataField(input.body),
+    onSuccess: refresh,
+  });
+  const deleteMutation = useMutation({ mutationFn: deleteMetadataField, onSuccess: refresh });
+  const toggleMutation = useMutation({
+    mutationFn: (input: { id: string; enabled: boolean }) => updateMetadataField(input.id, { enabled: input.enabled }),
+    onSuccess: refresh,
+  });
 
   const targetLabel = useMemo(
     () =>
@@ -105,24 +115,6 @@ export function MetadataPage() {
       }) as Record<MetadataFieldType, string>,
     [t],
   );
-
-  const load = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        setRows(await api<MetadataField[]>("/api/metadata/fields"));
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [t, toast],
-  );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const tabs: TabProps[] = useMemo(
     () => [
@@ -250,7 +242,6 @@ export function MetadataPage() {
       toast.error(t("admin.metadata.options.required"));
       return;
     }
-    setSaving(true);
     const body = {
       target: form.target,
       fieldType: form.fieldType,
@@ -263,27 +254,20 @@ export function MetadataPage() {
       enabled: form.enabled,
     };
     try {
-      await api(editing ? `/api/metadata/fields/${editing.id}` : "/api/metadata/fields", {
-        method: editing ? "PATCH" : "POST",
-        body: JSON.stringify(body),
-      });
+      await saveMutation.mutateAsync({ id: editing?.id, body });
       toast.success(editing ? t("common.updated") : t("common.created"));
       setOpen(false);
-      await load(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    } finally {
-      setSaving(false);
     }
   }
 
   async function confirmDelete() {
     if (!deleteId) return;
     try {
-      await api(`/api/metadata/fields/${deleteId}`, { method: "DELETE" });
+      await deleteMutation.mutateAsync(deleteId);
       toast.success(t("admin.metadata.deleted"));
       setDeleteId(null);
-      await load(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.metadata.deleteFailed"));
     }
@@ -331,11 +315,7 @@ export function MetadataPage() {
             checked={row.enabled}
             onChange={async (enabled) => {
               try {
-                await api(`/api/metadata/fields/${row.id}`, {
-                  method: "PATCH",
-                  body: JSON.stringify({ enabled }),
-                });
-                await load(true);
+                await toggleMutation.mutateAsync({ id: row.id, enabled });
               } catch (error) {
                 toast.error(error instanceof Error ? error.message : t("admin.metadata.updateFailed"));
               }
@@ -424,7 +404,7 @@ export function MetadataPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={editing ? t("admin.metadata.editTitle") : t("admin.metadata.createTitle")}
-        primaryAction={{ content: t("common.save"), onAction: () => void saveField(), loading: saving }}
+        primaryAction={{ content: t("common.save"), onAction: () => void saveField(), loading: saveMutation.isPending }}
         secondaryActions={[{ content: t("common.cancel"), onAction: () => setOpen(false) }]}
       >
         <Modal.Section>

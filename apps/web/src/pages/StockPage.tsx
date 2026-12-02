@@ -1,17 +1,13 @@
 import { BlockStack, Button, Card, Form, FormLayout, InlineGrid, Select, Text, TextField } from "@shopify/polaris";
-import { useCallback, useEffect, useState } from "react";
-import { api, currentUser } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { currentUser } from "../api";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { postDocument } from "../services/inventory";
+import { listItems } from "../services/items";
+import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
-
-interface CatalogItem {
-  sku: string;
-  name: string;
-}
-
-interface PostedDocument {
-  docNo: string;
-}
 
 /**
  * 按当前账号的入库、出库权限办理库存。
@@ -19,26 +15,24 @@ interface PostedDocument {
 export function StockPage() {
   const toast = useToast();
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const user = currentUser();
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-
-  useEffect(() => {
-    void api<CatalogItem[]>("/api/items")
-      .then(setCatalog)
-      .catch((error) => toast.error(error instanceof Error ? error.message : t("web.stock.catalogFailed")));
-  }, []);
+  const catalogQuery = useQuery({ queryKey: queryKeys.items.list(""), queryFn: () => listItems() });
+  useLoadError(catalogQuery.error, catalogQuery.errorUpdatedAt, t("web.stock.catalogFailed"));
+  const catalog = catalogQuery.data ?? [];
+  const postMutation = useMutation({
+    mutationFn: postDocument,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
+  });
 
   const options = catalog.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` }));
 
   const submit = useCallback(
     async (type: "inbound" | "outbound", values: { sku: string; qty: string; note: string }, reset: () => void) => {
-      const result = await api<PostedDocument>("/api/inventory/documents", {
-        method: "POST",
-        body: JSON.stringify({
-          type,
-          note: values.note || undefined,
-          lines: [{ sku: values.sku, qty: Number(values.qty) }],
-        }),
+      const result = await postMutation.mutateAsync({
+        type,
+        note: values.note || undefined,
+        lines: [{ sku: values.sku, qty: Number(values.qty) }],
       });
       toast.success(
         type === "inbound"
@@ -47,7 +41,7 @@ export function StockPage() {
       );
       reset();
     },
-    [t, toast],
+    [postMutation, t, toast],
   );
 
   return (

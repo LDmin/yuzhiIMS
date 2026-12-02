@@ -20,44 +20,12 @@ import {
   Tooltip,
 } from "@shopify/polaris";
 import { ChevronDownIcon, ChevronUpIcon, QuestionCircleIcon } from "@shopify/polaris-icons";
+import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, downloadFile } from "../api";
+import { downloadFile } from "../api";
 import { useI18n } from "../i18n";
+import { previewEval, runEval, type EvalRow, type ParsedCase } from "../services/ai";
 import { useToast } from "../toast";
-
-interface EvalCall {
-  name: string;
-  arguments: Record<string, unknown>;
-}
-
-interface EvalRow {
-  id: string;
-  pass: boolean;
-  message: string;
-  channel: string;
-  role: string;
-  reasons: string[];
-  calls: EvalCall[];
-  reply: string;
-}
-
-interface EvalReport {
-  results: EvalRow[];
-}
-
-interface ParsedCase {
-  id: string;
-  channel: string;
-  role: string;
-  message: string;
-  acceptTools: string[];
-  forbidTools?: string[];
-  forbidWrites?: boolean;
-  skus?: string[];
-  notFirst?: string[];
-  args?: Record<string, unknown>;
-  replyIncludes?: string[];
-}
 
 interface DraftCase {
   key: string;
@@ -179,9 +147,14 @@ function ResultCell({ running, result, t }: { running: boolean; result?: EvalRow
 export function EvalPage() {
   const toast = useToast();
   const { t } = useI18n();
-  const [parsing, setParsing] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [rerunningKey, setRerunningKey] = useState<string | null>(null);
+  const previewMutation = useMutation({ mutationFn: previewEval });
+  const runMutation = useMutation({ mutationFn: runEval });
+  const rerunMutation = useMutation({
+    mutationFn: (input: { key: string; cases: Record<string, unknown>[] }) => runEval(input.cases),
+  });
+  const parsing = previewMutation.isPending;
+  const running = runMutation.isPending;
+  const rerunningKey = rerunMutation.isPending ? (rerunMutation.variables?.key ?? null) : null;
   const [cases, setCases] = useState<DraftCase[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [results, setResults] = useState<Record<string, EvalRow>>({});
@@ -284,20 +257,14 @@ export function EvalPage() {
     for (let index = 0; index < bytes.length; index += 0x8000) {
       binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
     }
-    setParsing(true);
     try {
-      const parsed = await api<{ cases: ParsedCase[] }>("/api/ai/eval/preview", {
-        method: "POST",
-        body: JSON.stringify({ xlsx: btoa(binary) }),
-      });
+      const parsed = await previewMutation.mutateAsync(btoa(binary));
       setCases(parsed.cases.map(toDraft));
       setSelectedKeys([]);
       setResults({});
       toast.success(t("admin.eval.parsed", { n: parsed.cases.length }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.eval.errors.parse"));
-    } finally {
-      setParsing(false);
     }
   }
 
@@ -328,10 +295,9 @@ export function EvalPage() {
       toast.error(error instanceof Error ? error.message : t("admin.eval.errors.notReady"));
       return;
     }
-    setRunning(true);
     setResults({});
     try {
-      const next = await api<EvalReport>("/api/ai/eval", { method: "POST", body: JSON.stringify({ cases: payload }) });
+      const next = await runMutation.mutateAsync(payload);
       const mapped: Record<string, EvalRow> = {};
       cases.forEach((row, index) => {
         const result = next.results[index];
@@ -340,8 +306,6 @@ export function EvalPage() {
       setResults(mapped);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.eval.errors.runFailed"));
-    } finally {
-      setRunning(false);
     }
   }
 
@@ -358,16 +322,13 @@ export function EvalPage() {
       toast.error(error instanceof Error ? error.message : t("admin.eval.errors.notReady"));
       return;
     }
-    setRerunningKey(row.key);
     try {
-      const next = await api<EvalReport>("/api/ai/eval", { method: "POST", body: JSON.stringify({ cases: [payload] }) });
+      const next = await rerunMutation.mutateAsync({ key: row.key, cases: [payload] });
       const result = next.results[0];
       if (!result) throw new Error(t("admin.eval.errors.missingResult"));
       setResults((current) => ({ ...current, [row.key]: result }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.eval.errors.runFailed"));
-    } finally {
-      setRerunningKey(null);
     }
   }
 

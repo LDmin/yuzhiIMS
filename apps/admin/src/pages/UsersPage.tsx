@@ -15,20 +15,13 @@ import {
   type IndexFiltersProps,
   type TabProps,
 } from "@shopify/polaris";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { queryKeys } from "../services/keys";
+import { createUser as createUserRequest, listUsers, updateUser, type StaffMember } from "../services/users";
 import { useToast } from "../toast";
-
-interface StaffMember {
-  id: string;
-  username: string;
-  displayName: string;
-  enabled: boolean;
-  canQuery: boolean;
-  canInbound: boolean;
-  canOutbound: boolean;
-}
 
 type UserSort = "displayName asc" | "displayName desc" | "username asc" | "username desc";
 
@@ -38,35 +31,37 @@ type UserSort = "displayName asc" | "displayName desc" | "username asc" | "usern
 export function UsersPage() {
   const toast = useToast();
   const { t } = useI18n();
-  const [rows, setRows] = useState<StaffMember[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const usersQuery = useQuery({ queryKey: queryKeys.users, queryFn: listUsers });
+  useLoadError(usersQuery.error, usersQuery.errorUpdatedAt, t("common.loadFailed"));
+  const rows = usersQuery.data ?? [];
+  const loading = usersQuery.isLoading;
   const [query, setQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState(0);
   const [sortSelected, setSortSelected] = useState<UserSort[]>(["displayName asc"]);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
   const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const updateMutation = useMutation({
+    mutationFn: (input: { id: string; patch: Partial<StaffMember> }) => updateUser(input.id, input.patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<StaffMember[]>(queryKeys.users, (current) =>
+        current?.map((row) => (row.id === updated.id ? updated : row)),
+      );
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.users });
+    },
+  });
+  const createMutation = useMutation({
+    mutationFn: createUserRequest,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.users }),
+  });
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [canQuery, setCanQuery] = useState(true);
   const [canInbound, setCanInbound] = useState(false);
   const [canOutbound, setCanOutbound] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setRows(await api<StaffMember[]>("/api/users"));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-    } finally {
-      setLoading(false);
-    }
-  }, [t, toast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   /**
    * 保存一个权限或启用开关。
@@ -75,11 +70,9 @@ export function UsersPage() {
    */
   async function toggle(id: string, patch: Partial<StaffMember>) {
     try {
-      const updated = await api<StaffMember>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
-      setRows((current) => current.map((row) => (row.id === id ? updated : row)));
+      await updateMutation.mutateAsync({ id, patch });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-      void load();
     }
   }
 
@@ -148,26 +141,19 @@ export function UsersPage() {
       toast.error(t("admin.users.validation.password"));
       return;
     }
-    setSaving(true);
     try {
-      await api("/api/users", {
-        method: "POST",
-        body: JSON.stringify({
-          username: username.trim(),
-          password,
-          displayName: displayName.trim(),
-          canQuery,
-          canInbound,
-          canOutbound,
-        }),
+      await createMutation.mutateAsync({
+        username: username.trim(),
+        password,
+        displayName: displayName.trim(),
+        canQuery,
+        canInbound,
+        canOutbound,
       });
       setOpen(false);
       resetForm();
-      await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.users.addFailed"));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -279,7 +265,7 @@ export function UsersPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={t("admin.users.add")}
-        primaryAction={{ content: t("common.save"), onAction: () => void createUser(), loading: saving }}
+        primaryAction={{ content: t("common.save"), onAction: () => void createUser(), loading: createMutation.isPending }}
         secondaryActions={[{ content: t("common.cancel"), onAction: () => setOpen(false) }]}
       >
         <Modal.Section>

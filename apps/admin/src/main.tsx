@@ -1,10 +1,12 @@
 import { AppProvider } from "@shopify/polaris";
 import "@shopify/polaris/build/esm/styles.css";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { LocaleProvider } from "./i18n";
 import { PolarisLink } from "./PolarisLink";
+import { queryClient } from "./query";
 import "./styles.css";
 
 function readLocale(): "zh" | "en" {
@@ -32,10 +34,12 @@ function PolarisRoot(props: { children: ReactNode }) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <LocaleProvider>
-      <PolarisRoot>
-        <App />
-      </PolarisRoot>
-    </LocaleProvider>
+    <QueryClientProvider client={queryClient}>
+      <LocaleProvider>
+        <PolarisRoot>
+          <App />
+        </PolarisRoot>
+      </LocaleProvider>
+    </QueryClientProvider>
   </StrictMode>,
 );

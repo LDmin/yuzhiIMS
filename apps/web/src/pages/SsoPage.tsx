@@ -1,7 +1,8 @@
 import { Banner, BlockStack, Button, Spinner, Text } from "@shopify/polaris";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { api, getToken, setSession, type SessionUser } from "../api";
+import { getToken, setSession } from "../api";
+import { exchangeTicket } from "../services/auth";
 import { useI18n } from "../i18n";
 
 /**
@@ -20,10 +21,7 @@ export function SsoPage() {
       return;
     }
     let cancelled = false;
-    void api<{ accessToken: string; user: SessionUser }>("/api/auth/sso/exchange", {
-      method: "POST",
-      body: JSON.stringify({ ticket }),
-    })
+    void exchangeTicket(ticket)
       .then((result) => {
         if (cancelled) return;
         setSession(result.accessToken, result.user);

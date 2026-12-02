@@ -19,25 +19,15 @@ import {
   type IndexFiltersProps,
   type TabProps,
 } from "@shopify/polaris";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, currentUser, qty } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { listDocuments, postDocument, type DocumentRow } from "../services/inventory";
+import { listItems } from "../services/items";
+import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
-
-interface ItemOption {
-  sku: string;
-  name: string;
-}
-
-interface DocumentRow {
-  id: string;
-  docNo: string;
-  type: string;
-  source: string;
-  note: string | null;
-  createdAt: string;
-  lines: Array<{ sku: string; name: string; qty: number }>;
-}
 
 type DocSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
 
@@ -54,9 +44,13 @@ export function DocumentsPage() {
     ...(admin || user?.canOutbound ? [{ value: "outbound", label: t("common.docType.outbound") }] : []),
     ...(admin ? [{ value: "adjust", label: t("common.docType.adjust") }] : []),
   ];
-  const [items, setItems] = useState<ItemOption[]>([]);
-  const [rows, setRows] = useState<DocumentRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const itemsQuery = useQuery({ queryKey: queryKeys.items.list(""), queryFn: () => listItems() });
+  const documentsQuery = useQuery({ queryKey: queryKeys.documents, queryFn: listDocuments });
+  useLoadError(itemsQuery.error ?? documentsQuery.error, (itemsQuery.errorUpdatedAt || documentsQuery.errorUpdatedAt), t("common.loadFailed"));
+  const items = itemsQuery.data ?? [];
+  const rows = documentsQuery.data ?? [];
+  const loading = documentsQuery.isLoading;
   const [query, setQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState(0);
   const [sourceFilter, setSourceFilter] = useState<string[]>([]);
@@ -66,27 +60,14 @@ export function DocumentsPage() {
   const [sku, setSku] = useState("");
   const [qtyValue, setQtyValue] = useState("1");
   const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [itemRows, documents] = await Promise.all([
-        api<ItemOption[]>("/api/items"),
-        api<DocumentRow[]>("/api/inventory/documents"),
-      ]);
-      setItems(itemRows);
-      setRows(documents);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-    } finally {
-      setLoading(false);
-    }
-  }, [t, toast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const postMutation = useMutation({
+    mutationFn: postDocument,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+    },
+  });
 
   const typeLabel = useCallback(
     (value: string) =>
@@ -182,22 +163,19 @@ export function DocumentsPage() {
       toast.error(t("admin.documents.field.item"));
       return;
     }
-    setSaving(true);
     try {
-      const result = await api<{ docNo: string }>("/api/inventory/documents", {
-        method: "POST",
-        body: JSON.stringify({ type, note: note || undefined, lines: [{ sku, qty: Number(qtyValue) }] }),
+      const result = await postMutation.mutateAsync({
+        type,
+        note: note || undefined,
+        lines: [{ sku, qty: Number(qtyValue) }],
       });
       toast.success(t("admin.documents.posted", { docNo: result.docNo }));
       setType(typeOptions[0]?.value ?? "inbound");
       setSku("");
       setQtyValue("1");
       setNote("");
-      await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.documents.postFailed"));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -264,7 +242,7 @@ export function DocumentsPage() {
               </FormLayout.Group>
             </FormLayout>
             <InlineStack>
-              <Button variant="primary" loading={saving} onClick={() => void submit()}>
+              <Button variant="primary" loading={postMutation.isPending} onClick={() => void submit()}>
                 {t("admin.documents.submit")}
               </Button>
             </InlineStack>
@@ -297,7 +275,7 @@ export function DocumentsPage() {
             sortOptions={sortOptions}
             sortSelected={sortSelected}
             onSort={(value) => setSortSelected(value as DocSort[])}
-            loading={loading}
+            loading={documentsQuery.isFetching}
           />
           <IndexTable
             resourceName={{

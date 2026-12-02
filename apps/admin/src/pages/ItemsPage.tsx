@@ -22,33 +22,16 @@ import {
   type TabProps,
 } from "@shopify/polaris";
 import { ImageIcon } from "@shopify/polaris-icons";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, currentUser, qty } from "../api";
+import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { keepPreviousData, useLoadError } from "../query";
+import { listGroups } from "../services/groups";
+import { createItem, listItems } from "../services/items";
+import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
-
-interface ItemRow {
-  id: string;
-  sku: string;
-  name: string;
-  abcClass: "A" | "B" | "C";
-  unitCost: number;
-  onHand: number;
-  allocated: number;
-  available: number;
-  inTransit: number;
-  belowReorder: boolean;
-  category: { id: string; code: string; name: string } | null;
-  images: Array<{ id: string; url: string }>;
-  snapshot: { reorderPoint: number; eoq: number } | null;
-}
-
-interface CategoryOption {
-  id: string;
-  code: string;
-  name: string;
-}
 
 type SortKey = "name asc" | "name desc" | "sku asc" | "sku desc" | "onHand asc" | "onHand desc" | "available asc" | "available desc";
 
@@ -61,10 +44,9 @@ export function ItemsPage() {
   const { t } = useI18n();
   const admin = isAdminRole(currentUser()?.role ?? "viewer");
 
-  const [rows, setRows] = useState<ItemRow[]>([]);
-  const [categories, setCategories] = useState<CategoryOption[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
   const [selectedTab, setSelectedTab] = useState(0);
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [abcFilter, setAbcFilter] = useState<string[]>([]);
@@ -77,41 +59,29 @@ export function ItemsPage() {
   const [abcClass, setAbcClass] = useState("B");
   const [unitCost, setUnitCost] = useState("10");
   const [categoryGroupId, setCategoryGroupId] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(
-    async (q = "") => {
-      setLoading(true);
-      try {
-        setRows(await api<ItemRow[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [t, toast],
-  );
-
-  const loadCategories = useCallback(async () => {
-    try {
-      setCategories(await api<CategoryOption[]>("/api/groups?type=seasonal"));
-    } catch {
-      setCategories([]);
-    }
-  }, []);
-
   useEffect(() => {
-    void load("");
-    void loadCategories();
-  }, [load, loadCategories]);
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => {
-      void load(query.trim());
-    }, 250);
+    const handle = window.setTimeout(() => setDebounced(query.trim()), 250);
     return () => window.clearTimeout(handle);
-  }, [query, load]);
+  }, [query]);
+
+  const itemsQuery = useQuery({
+    queryKey: queryKeys.items.list(debounced),
+    queryFn: () => listItems(debounced),
+    placeholderData: keepPreviousData,
+  });
+  const groupsQuery = useQuery({
+    queryKey: queryKeys.groups("seasonal"),
+    queryFn: () => listGroups("seasonal"),
+  });
+  useLoadError(itemsQuery.error, itemsQuery.errorUpdatedAt, t("common.loadFailed"));
+  const rows = itemsQuery.data ?? [];
+  const categories = groupsQuery.data ?? [];
+  const loading = itemsQuery.isLoading;
+
+  const createMutation = useMutation({
+    mutationFn: createItem,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
+  });
 
   const tabs: TabProps[] = useMemo(
     () => [
@@ -232,18 +202,14 @@ export function ItemsPage() {
     <EmptySearchResult title={t("admin.items.empty.title")} description={t("admin.items.empty.body")} withIllustration />
   );
 
-  async function createItem() {
-    setSaving(true);
+  async function submitItem() {
     try {
-      const created = await api<ItemRow>("/api/items", {
-        method: "POST",
-        body: JSON.stringify({
-          sku,
-          name,
-          abcClass,
-          unitCost: Number(unitCost),
-          ...(categoryGroupId ? { categoryGroupId } : {}),
-        }),
+      const created = await createMutation.mutateAsync({
+        sku,
+        name,
+        abcClass,
+        unitCost: Number(unitCost),
+        ...(categoryGroupId ? { categoryGroupId } : {}),
       });
       toast.success(t("admin.items.createSuccess"));
       setOpen(false);
@@ -255,8 +221,6 @@ export function ItemsPage() {
       navigate(`/items/${created.id}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.items.createFailed"));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -328,7 +292,7 @@ export function ItemsPage() {
           ? {
               content: t("admin.items.create"),
               onAction: () => {
-                void loadCategories();
+                void groupsQuery.refetch();
                 setOpen(true);
               },
             }
@@ -369,7 +333,7 @@ export function ItemsPage() {
           sortOptions={sortOptions}
           sortSelected={sortSelected}
           onSort={(value) => setSortSelected(value as SortKey[])}
-          loading={loading}
+          loading={itemsQuery.isFetching}
         />
         <IndexTable
           resourceName={resourceName}
@@ -425,7 +389,7 @@ export function ItemsPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={t("admin.items.createTitle")}
-        primaryAction={{ content: t("common.save"), onAction: () => void createItem(), loading: saving }}
+        primaryAction={{ content: t("common.save"), onAction: () => void submitItem(), loading: createMutation.isPending }}
         secondaryActions={[{ content: t("common.cancel"), onAction: () => setOpen(false) }]}
       >
         <Modal.Section>

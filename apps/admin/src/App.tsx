@@ -15,7 +15,9 @@ import {
 } from "@shopify/polaris-icons";
 import { useCallback, useState, type ReactNode } from "react";
 import { Navigate, Outlet, RouterProvider, createBrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { adminHome, api, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
+import { adminHome, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
+import { queryClient } from "./query";
+import { openPortal } from "./services/auth";
 import { useI18n } from "./i18n";
 import { AiPage } from "./pages/AiPage";
 import { CategoriesPage } from "./pages/CategoriesPage";
@@ -140,7 +142,7 @@ function Shell() {
             icon: ExternalIcon,
             onClick: () => {
               setMobileNav(false);
-              void api<{ portalUrl: string }>("/api/auth/sso/portal", { method: "POST" })
+              void openPortal()
                 .then((result) => window.open(result.portalUrl, "_blank", "noopener,noreferrer"))
                 .catch((err: unknown) => {
                   window.alert(err instanceof Error ? err.message : t("admin.header.enterPortalFailed"));
@@ -166,6 +168,7 @@ function Shell() {
               content: t("common.logout"),
               onAction: () => {
                 clearSession();
+                queryClient.clear();
                 navigate("/login");
               },
             },

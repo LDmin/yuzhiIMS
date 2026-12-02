@@ -19,80 +19,25 @@ import {
   Tooltip,
 } from "@shopify/polaris";
 import { QuestionCircleIcon } from "@shopify/polaris-icons";
-import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api, currentUser, qty } from "../api";
+import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useLoadError } from "../query";
+import { listGroups } from "../services/groups";
+import {
+  addItemImage,
+  deleteItemImage,
+  getItem,
+  updateItemCategory,
+  updateItemMetadata,
+  updateItemPolicy,
+  type ItemMetadataValue,
+} from "../services/items";
+import { queryKeys } from "../services/keys";
+import { runItemPlanning } from "../services/planning";
 import { useToast } from "../toast";
-
-interface Detail {
-  id: string;
-  sku: string;
-  name: string;
-  abcClass: string;
-  unitCost: number;
-  onHand: number;
-  available: number;
-  inTransit: number;
-  belowReorder: boolean;
-  groups: Array<{ id: string; name: string; type: string }>;
-  category: { id: string; code: string; name: string } | null;
-  images: Array<{ id: string; url: string }>;
-  policy: {
-    serviceLevel: number;
-    orderCycleDays: number;
-    leadTimeDays: number;
-    forecastInterval: "week" | "month";
-    forecastMethod: ForecastMethod;
-    alpha: number;
-    beta: number;
-    movingWindow: number;
-    orderCost: number;
-    carryingCostRate: number;
-    annualDemandOverride: number | null;
-  } | null;
-  snapshot: {
-    sigma: number;
-    asl: number;
-    z: number;
-    safetyStock: number;
-    leadTimeDemand: number;
-    reorderPoint: number;
-    annualDemand: number;
-    eoq: number;
-    carryingCost: number;
-  } | null;
-  demands: Array<{ periodStart: string; actualDemand: number; stockoutFlag: boolean; oneTimeFlag: boolean }>;
-  forecast: Array<{
-    periodStart: string;
-    isFuture: boolean;
-    actualD: number | null;
-    f: number | null;
-    errorPct: number | null;
-    b: number | null;
-    t: number | null;
-  }>;
-  transactions: Array<{
-    id: string;
-    docNo: string;
-    type: string;
-    source: string;
-    qtyDelta: number;
-    onHandAfter: number;
-    createdAt: string;
-  }>;
-  metadata: MetadataFieldValue[];
-}
-
-interface MetadataFieldValue {
-  code: string;
-  label: string;
-  fieldType: "text" | "number" | "date" | "boolean" | "select";
-  required: boolean;
-  options: string[];
-  description: string | null;
-  value: string | null;
-}
 
 interface PolicyForm {
   forecastMethod: ForecastMethod;
@@ -140,56 +85,76 @@ export function ItemDetailPage() {
   const toast = useToast();
   const { t, locale } = useI18n();
   const admin = isAdminRole(currentUser()?.role ?? "viewer");
-  const [item, setItem] = useState<Detail | null>(null);
+  const queryClient = useQueryClient();
+  const detailQuery = useQuery({
+    queryKey: queryKeys.items.detail(id),
+    queryFn: () => getItem(id),
+    enabled: Boolean(id),
+  });
+  const groupsQuery = useQuery({
+    queryKey: queryKeys.groups("seasonal"),
+    queryFn: () => listGroups("seasonal"),
+  });
+  const item = detailQuery.data ?? null;
+  const categories = groupsQuery.data ?? [];
+  useLoadError(detailQuery.error, detailQuery.errorUpdatedAt, t("common.loadFailed"));
   const [policy, setPolicy] = useState<PolicyForm | null>(null);
-  const [categories, setCategories] = useState<Array<{ id: string; code: string; name: string }>>([]);
   const [categoryGroupId, setCategoryGroupId] = useState("");
   const [metadataValues, setMetadataValues] = useState<Record<string, string | boolean>>({});
-  const [savingPolicy, setSavingPolicy] = useState(false);
-  const [savingCategory, setSavingCategory] = useState(false);
-  const [savingMetadata, setSavingMetadata] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.items.detail(id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
+  };
+  const categoryMutation = useMutation({
+    mutationFn: () => updateItemCategory(id, categoryGroupId || null),
+    onSuccess: refresh,
+  });
+  const policyMutation = useMutation({
+    mutationFn: async (body: Parameters<typeof updateItemPolicy>[1]) => {
+      await updateItemPolicy(id, body);
+      await runItemPlanning(id);
+    },
+    onSuccess: refresh,
+  });
+  const metadataMutation = useMutation({
+    mutationFn: (values: Record<string, unknown>) => updateItemMetadata(id, values),
+    onSuccess: refresh,
+  });
+  const deleteImageMutation = useMutation({
+    mutationFn: (imageId: string) => deleteItemImage(id, imageId),
+    onSuccess: refresh,
+  });
 
-  const load = useCallback(async () => {
-    const detail = await api<Detail>(`/api/items/${id}`);
-    setItem(detail);
-    setCategoryGroupId(detail.category?.id ?? "");
-    const p = detail.policy;
-    if (p) {
+  useEffect(() => {
+    if (!item) return;
+    setCategoryGroupId(item.category?.id ?? "");
+    const nextPolicy = item.policy;
+    if (nextPolicy) {
       setPolicy({
-        forecastMethod: p.forecastMethod,
-        forecastInterval: p.forecastInterval,
-        serviceLevel: String(p.serviceLevel),
-        leadTimeDays: String(p.leadTimeDays),
-        orderCycleDays: String(p.orderCycleDays),
-        alpha: String(p.alpha),
-        beta: String(p.beta),
-        movingWindow: String(p.movingWindow),
-        orderCost: String(p.orderCost),
-        carryingCostRate: String(p.carryingCostRate),
+        forecastMethod: nextPolicy.forecastMethod,
+        forecastInterval: nextPolicy.forecastInterval,
+        serviceLevel: String(nextPolicy.serviceLevel),
+        leadTimeDays: String(nextPolicy.leadTimeDays),
+        orderCycleDays: String(nextPolicy.orderCycleDays),
+        alpha: String(nextPolicy.alpha),
+        beta: String(nextPolicy.beta),
+        movingWindow: String(nextPolicy.movingWindow),
+        orderCost: String(nextPolicy.orderCost),
+        carryingCostRate: String(nextPolicy.carryingCostRate),
       });
     } else {
       setPolicy(null);
     }
     setMetadataValues(
       Object.fromEntries(
-        detail.metadata.map((field) => [
+        item.metadata.map((field) => [
           field.code,
           field.fieldType === "boolean" ? field.value === "true" : field.value ?? "",
         ]),
       ),
     );
-  }, [id]);
-
-  useEffect(() => {
-    void load().catch((error) => toast.error(error instanceof Error ? error.message : t("common.loadFailed")));
-  }, [load, t, toast]);
-
-  useEffect(() => {
-    void api<Array<{ id: string; code: string; name: string }>>("/api/groups?type=seasonal")
-      .then(setCategories)
-      .catch(() => setCategories([]));
-  }, []);
+  }, [item]);
 
   if (!item) return null;
 
@@ -225,47 +190,32 @@ export function ItemDetailPage() {
   ];
 
   async function saveCategory() {
-    setSavingCategory(true);
     try {
-      await api(`/api/items/${id}/category`, {
-        method: "PATCH",
-        body: JSON.stringify({ categoryGroupId: categoryGroupId || null }),
-      });
+      await categoryMutation.mutateAsync();
       toast.success(t("admin.items.categorySaved"));
-      await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    } finally {
-      setSavingCategory(false);
     }
   }
 
   async function savePolicy() {
     if (!policy) return;
-    setSavingPolicy(true);
     try {
-      await api(`/api/items/${id}/policy`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          forecastMethod: policy.forecastMethod,
-          forecastInterval: policy.forecastInterval,
-          serviceLevel: Number(policy.serviceLevel),
-          leadTimeDays: Number(policy.leadTimeDays),
-          orderCycleDays: Number(policy.orderCycleDays),
-          alpha: Number(policy.alpha),
-          beta: Number(policy.beta),
-          movingWindow: Number(policy.movingWindow),
-          orderCost: Number(policy.orderCost),
-          carryingCostRate: Number(policy.carryingCostRate),
-        }),
+      await policyMutation.mutateAsync({
+        forecastMethod: policy.forecastMethod,
+        forecastInterval: policy.forecastInterval,
+        serviceLevel: Number(policy.serviceLevel),
+        leadTimeDays: Number(policy.leadTimeDays),
+        orderCycleDays: Number(policy.orderCycleDays),
+        alpha: Number(policy.alpha),
+        beta: Number(policy.beta),
+        movingWindow: Number(policy.movingWindow),
+        orderCost: Number(policy.orderCost),
+        carryingCostRate: Number(policy.carryingCostRate),
       });
-      await api(`/api/planning/run/${id}`, { method: "POST" });
       toast.success(t("admin.item.policy.saved"));
-      await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    } finally {
-      setSavingPolicy(false);
     }
   }
 
@@ -280,18 +230,11 @@ export function ItemDetailPage() {
         }
       }
     }
-    setSavingMetadata(true);
     try {
-      await api(`/api/items/${id}/metadata`, {
-        method: "PATCH",
-        body: JSON.stringify({ values: metadataPayload(item.metadata, metadataValues) }),
-      });
+      await metadataMutation.mutateAsync(metadataPayload(item.metadata, metadataValues));
       toast.success(t("admin.item.metadata.saved"));
-      await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    } finally {
-      setSavingMetadata(false);
     }
   }
 
@@ -302,7 +245,7 @@ export function ItemDetailPage() {
       for (const file of acceptedFiles) {
         await uploadItemImage(file, id, toast, t);
       }
-      await load();
+      refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("admin.item.images.uploadFailed"));
     } finally {
@@ -359,7 +302,7 @@ export function ItemDetailPage() {
                 </div>
                 <Button
                   variant="primary"
-                  loading={savingCategory}
+                  loading={categoryMutation.isPending}
                   disabled={categoryGroupId === (item.category?.id ?? "")}
                   onClick={() => void saveCategory()}
                 >
@@ -470,7 +413,7 @@ export function ItemDetailPage() {
                 </FormLayout.Group>
                 {admin ? (
                   <InlineStack>
-                    <Button variant="primary" loading={savingPolicy} onClick={() => void savePolicy()}>
+                    <Button variant="primary" loading={policyMutation.isPending} onClick={() => void savePolicy()}>
                       {t("admin.item.policy.submit")}
                     </Button>
                   </InlineStack>
@@ -509,11 +452,9 @@ export function ItemDetailPage() {
                       variant="plain"
                       tone="critical"
                       onClick={() => {
-                        void api(`/api/items/${id}/images/${image.id}`, { method: "DELETE" })
-                          .then(() => load())
-                          .catch((error) =>
-                            toast.error(error instanceof Error ? error.message : t("admin.item.images.deleteFailed")),
-                          );
+                        void deleteImageMutation.mutateAsync(image.id).catch((error: unknown) =>
+                          toast.error(error instanceof Error ? error.message : t("admin.item.images.deleteFailed")),
+                        );
                       }}
                     >
                       {t("common.delete")}
@@ -532,7 +473,7 @@ export function ItemDetailPage() {
                 {t("admin.item.metadata.title")}
               </Text>
               {admin && item.metadata.length > 0 ? (
-                <Button variant="primary" loading={savingMetadata} onClick={() => void saveMetadata()}>
+                <Button variant="primary" loading={metadataMutation.isPending} onClick={() => void saveMetadata()}>
                   {t("admin.item.metadata.save")}
                 </Button>
               ) : null}
@@ -674,7 +615,7 @@ export function ItemDetailPage() {
 }
 
 function MetadataControl(props: {
-  field: MetadataFieldValue;
+  field: ItemMetadataValue;
   disabled: boolean;
   value: string | boolean | undefined;
   onChange: (value: string | boolean) => void;
@@ -738,13 +679,13 @@ async function uploadItemImage(
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-  await api(`/api/items/${id}/images`, { method: "POST", body: JSON.stringify({ dataUrl }) });
+  await addItemImage(id, dataUrl);
 }
 
 /**
  * 把表单值收成接口要求的文本、数字、布尔或空值。
  */
-function metadataPayload(fields: MetadataFieldValue[], values: Record<string, string | boolean>) {
+function metadataPayload(fields: ItemMetadataValue[], values: Record<string, string | boolean>) {
   return Object.fromEntries(
     fields.map((field) => {
       const raw = values[field.code];

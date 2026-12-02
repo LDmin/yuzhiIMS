@@ -1,7 +1,11 @@
 import { Button, Frame, InlineStack, Text } from "@shopify/polaris";
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { NavLink, Navigate, Outlet, RouterProvider, createBrowserRouter, useNavigate, useOutletContext } from "react-router-dom";
-import { api, clearSession, currentUser, getToken, setSession, type SessionUser } from "./api";
+import { useQuery } from "@tanstack/react-query";
+import { clearSession, currentUser, getToken, setSession, type SessionUser } from "./api";
+import { queryClient } from "./query";
+import { currentSession } from "./services/auth";
+import { queryKeys } from "./services/keys";
 import { LanguageSwitch, useI18n } from "./i18n";
 import { AiPage } from "./pages/AiPage";
 import { DetailPage } from "./pages/DetailPage";
@@ -19,23 +23,25 @@ import { ToastProvider } from "./toast";
 function Shell() {
   const navigate = useNavigate();
   const { t } = useI18n();
-  const [user, setUser] = useState(currentUser());
-
-  useEffect(() => {
-    void api<SessionUser>("/api/auth/me")
-      .then((fresh) => {
-        const token = getToken();
-        if (token) setSession(token, fresh);
-        setUser(fresh);
-      })
-      .catch(() => undefined);
-  }, []);
+  const me = useQuery({
+    queryKey: queryKeys.me,
+    queryFn: async () => {
+      const fresh = await currentSession();
+      const token = getToken();
+      if (token) setSession(token, fresh);
+      return fresh;
+    },
+    enabled: Boolean(getToken()),
+    retry: false,
+  });
+  const user = me.data ?? currentUser();
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `shrink-0 no-underline ${isActive ? "font-semibold text-white" : "text-[#d7e3dc]"}`;
 
   const logout = () => {
     clearSession();
+    queryClient.clear();
     navigate("/login");
   };
 
