@@ -1,4 +1,4 @@
-import { Alert, Spin } from "antd";
+import { Banner, BlockStack, Button, Spinner, Text } from "@shopify/polaris";
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, getToken, setSession, type SessionUser } from "../api";
@@ -43,14 +43,21 @@ export function SsoPage() {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-[#f4f1ea] px-4">
       {error ? (
-        <div className="w-full max-w-md space-y-4">
-          <Alert type="error" showIcon message={error} />
-          <a className="block text-center text-pine" href="/login">
-            {t("web.sso.goLogin")}
-          </a>
+        <div className="w-full max-w-md">
+          <BlockStack gap="400">
+            <Banner tone="critical">{error}</Banner>
+            <Button url="/login" fullWidth>
+              {t("web.sso.goLogin")}
+            </Button>
+          </BlockStack>
         </div>
       ) : (
-        <Spin size="large" tip={t("web.sso.loading")} />
+        <BlockStack gap="300" inlineAlign="center">
+          <Spinner size="large" />
+          <Text as="p" tone="subdued">
+            {t("web.sso.loading")}
+          </Text>
+        </BlockStack>
       )}
     </div>
   );

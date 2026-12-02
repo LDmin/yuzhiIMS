@@ -22,4 +22,10 @@ export class CreateItemDto {
   @IsOptional()
   @IsString()
   uom?: string;
+
+  /** 商品分类（seasonal 分组）主键。 */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  categoryGroupId?: string;
 }

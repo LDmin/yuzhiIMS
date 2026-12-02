@@ -146,13 +146,27 @@ export class ItemsService {
   }
 
   /**
-   * 新建物料，并按 ABC 分类写入默认计划策略。
-   * @param input SKU、名称、分类、单位成本和计量单位
+   * 新建物料，并按 ABC 分类写入默认计划策略；可选绑定商品分类。
+   * @param input SKU、名称、ABC、单位成本、计量单位和商品分类
    * @returns 新建后的物料卡片
    */
-  async create(input: { sku: string; name: string; abcClass: AbcClass; unitCost: number; uom?: string }) {
+  async create(input: {
+    sku: string;
+    name: string;
+    abcClass: AbcClass;
+    unitCost: number;
+    uom?: string;
+    categoryGroupId?: string;
+  }) {
     const exists = await this.prisma.item.findUnique({ where: { sku: input.sku } });
     if (exists) throw new BadRequestException("SKU 已存在");
+    const categoryId = input.categoryGroupId?.trim() || "";
+    if (categoryId) await this.requireSeasonalGroup(categoryId);
+    const forecastConfig = await this.prisma.itemGroup.findFirst({
+      where: { type: "forecast_config" },
+      orderBy: { code: "asc" },
+    });
+    const groupIds = [...(categoryId ? [categoryId] : []), ...(forecastConfig ? [forecastConfig.id] : [])];
     const serviceLevel = input.abcClass === "A" ? 0.99 : input.abcClass === "B" ? 0.95 : 0.9;
     const item = await this.prisma.item.create({
       data: {
@@ -176,10 +190,51 @@ export class ItemsService {
             carryingCostRate: 0.2,
           },
         },
+        groups: groupIds.length ? { create: groupIds.map((groupId) => ({ groupId })) } : undefined,
       },
       include: itemInclude,
     });
     return this.card(item);
+  }
+
+  /**
+   * 设置物料商品分类：替换现有 seasonal 分组，保留其它类型分组。
+   * @param id 物料主键
+   * @param categoryGroupId seasonal 分组主键；null 表示清空
+   */
+  async updateCategory(id: string, categoryGroupId: string | null) {
+    await this.requireItem(id);
+    const nextId = categoryGroupId?.trim() || "";
+    if (nextId) await this.requireSeasonalGroup(nextId);
+    const current = await this.prisma.itemGroupMember.findMany({
+      where: { itemId: id },
+      include: { group: true },
+    });
+    const removeIds = current.filter((row) => row.group.type === "seasonal").map((row) => row.groupId);
+    await this.prisma.$transaction(async (tx) => {
+      if (removeIds.length) {
+        await tx.itemGroupMember.deleteMany({
+          where: { itemId: id, groupId: { in: removeIds } },
+        });
+      }
+      if (nextId) {
+        await tx.itemGroupMember.create({ data: { itemId: id, groupId: nextId } });
+      }
+    });
+    return this.get(id);
+  }
+
+  private async requireSeasonalGroup(id: string) {
+    const group = await this.prisma.itemGroup.findUnique({ where: { id } });
+    if (!group) throw new NotFoundException("分类不存在");
+    if (group.type !== "seasonal") throw new BadRequestException("只能绑定商品分类（seasonal）");
+    return group;
+  }
+
+  private async requireItem(id: string) {
+    const item = await this.prisma.item.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException("物料不存在");
+    return item;
   }
 
   /**
@@ -352,7 +407,16 @@ export class ItemsService {
       inTransit,
       available: onHand - allocated,
       images: item.images.map((image) => ({ id: image.id, url: image.url })),
-      groups: item.groups.map((row) => ({ code: row.group.code, name: row.group.name, type: row.group.type })),
+      groups: item.groups.map((row) => ({
+        id: row.group.id,
+        code: row.group.code,
+        name: row.group.name,
+        type: row.group.type,
+      })),
+      category: (() => {
+        const seasonal = item.groups.find((row) => row.group.type === "seasonal")?.group;
+        return seasonal ? { id: seasonal.id, code: seasonal.code, name: seasonal.name } : null;
+      })(),
       supplier: item.suppliers[0]
         ? {
             code: item.suppliers[0].supplier.code,

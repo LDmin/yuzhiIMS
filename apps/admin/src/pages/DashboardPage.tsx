@@ -1,10 +1,23 @@
-import { App, Button, Card, Empty, Space, Statistic, Table, Tag, Typography } from "antd";
+import { isAdminRole, type MessageVars } from "@yuzhi/shared";
+import {
+  Badge,
+  Banner,
+  BlockStack,
+  Button,
+  Card,
+  EmptySearchResult,
+  IndexTable,
+  InlineStack,
+  Page,
+  Spinner,
+  Text,
+} from "@shopify/polaris";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { isAdminRole, type MessageVars } from "@yuzhi/shared";
 import * as echarts from "echarts";
 import { api, currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface Suggestion {
   id: string;
@@ -87,7 +100,11 @@ interface Series {
 
 type Translate = (key: string, vars?: MessageVars) => string;
 
-const typeColors = { inbound: "green", outbound: "orange", adjust: "blue" };
+const typeTone: Record<FeedItem["type"], "success" | "warning" | "info"> = {
+  inbound: "success",
+  outbound: "warning",
+  adjust: "info",
+};
 const healthColor: Record<string, string> = { ok: "#1f6b4a", low: "#c4a46a", zero: "#c45c26" };
 
 /**
@@ -95,7 +112,7 @@ const healthColor: Record<string, string> = { ok: "#1f6b4a", low: "#c4a46a", zer
  */
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t, locale } = useI18n();
   const user = currentUser();
   const [data, setData] = useState<Dashboard | null>(null);
@@ -130,13 +147,13 @@ export function DashboardPage() {
       } catch (error) {
         if (!silent) {
           setFailed(true);
-          message.error(error instanceof Error ? error.message : t("common.loadFailed"));
+          toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
         }
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [message, t],
+    [toast, t],
   );
 
   useEffect(() => {
@@ -151,14 +168,21 @@ export function DashboardPage() {
   }, [load]);
 
   if (!data) {
-    return failed ? (
-      <Card>
-        <Empty description={t("admin.dashboard.loadFailed")}>
-          <Button onClick={() => void load(false)}>{t("common.retry")}</Button>
-        </Empty>
-      </Card>
-    ) : (
-      <Card loading />
+    return (
+      <Page title={t("admin.menu.dashboard")}>
+        <Card>
+          {failed ? (
+            <BlockStack gap="300" inlineAlign="center">
+              <Banner tone="critical">{t("admin.dashboard.loadFailed")}</Banner>
+              <Button onClick={() => void load(false)}>{t("common.retry")}</Button>
+            </BlockStack>
+          ) : (
+            <InlineStack align="center" blockAlign="center">
+              <Spinner accessibilityLabel={t("common.loading")} />
+            </InlineStack>
+          )}
+        </Card>
+      </Page>
     );
   }
 
@@ -176,207 +200,261 @@ export function DashboardPage() {
     scope.adjust ? t("common.docType.adjust") : null,
   ].filter((item): item is string => Boolean(item));
 
+  const stats: Array<{ title: string; value: string; tone?: "critical" }> = [];
+  if (stock) {
+    stats.push(
+      { title: t("admin.dashboard.stat.skuCount"), value: String(stock.skuCount) },
+      { title: t("admin.dashboard.stat.onHandValue"), value: money(stock.onHandValue) },
+      {
+        title: t("common.status.belowReorder"),
+        value: String(stock.belowReorder),
+        tone: stock.belowReorder > 0 ? "critical" : undefined,
+      },
+      { title: t("admin.dashboard.stat.inTransitValue"), value: money(stock.inTransitValue) },
+      { title: t("admin.dashboard.stat.zeroStock"), value: String(stock.zeroStock) },
+    );
+  }
+  if (scope.inbound) {
+    stats.push({
+      title: t("admin.dashboard.stat.todayInbound"),
+      value: `${qty(movement.todayInbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.todayInboundDocs })}`,
+    });
+  }
+  if (scope.outbound) {
+    stats.push({
+      title: t("admin.dashboard.stat.todayOutbound"),
+      value: `${qty(movement.todayOutbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.todayOutboundDocs })}`,
+    });
+  }
+  if (scope.adjust) {
+    stats.push({
+      title: t("admin.dashboard.stat.todayAdjust"),
+      value: `${movement.todayAdjustDocs} ${t("admin.dashboard.stat.docsUnit")}`,
+    });
+  }
+  if (scope.inbound) {
+    stats.push({
+      title: t("admin.dashboard.stat.periodInbound"),
+      value: `${qty(movement.periodInbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.periodInboundDocs })}`,
+    });
+  }
+  if (scope.outbound) {
+    stats.push({
+      title: t("admin.dashboard.stat.periodOutbound"),
+      value: `${qty(movement.periodOutbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.periodOutboundDocs })}`,
+    });
+  }
+  if (data.ai) {
+    stats.push({
+      title: t("admin.dashboard.stat.aiConversations"),
+      value: `${data.ai.conversations} ${t("admin.dashboard.stat.aiDocsSuffix", { n: data.ai.documents })}`,
+    });
+  }
+  if (data.people) {
+    stats.push({
+      title: t("admin.dashboard.stat.enabledPeople"),
+      value: `${data.people.enabled} ${t("admin.dashboard.stat.peopleSuffix", { n: data.people.total })}`,
+    });
+  }
+
   return (
-    <>
-      <div className="mb-4 flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="min-w-0 flex-1">
-          <h2 className="mb-1.5 text-[22px] font-semibold">{hello(user?.displayName ?? t("admin.dashboard.fallbackName"), t)}</h2>
-          <p className="m-0 flex items-center gap-2 text-muted">
-            <span className="inline-block size-2 shrink-0 animate-[live-pulse_1.8s_infinite] rounded-full bg-moss shadow-[0_0_0_0_rgb(31_107_74/0.55)]" />
-            <span>
-              {scope.superAdmin ? t("common.role.superAdmin") : scope.admin ? t("common.role.admin") : t("common.role.member")}
-              {" · "}
-              {grants.join(locale === "en" ? ", " : "、") || t("admin.dashboard.noPermission")}
-              {" · "}
-              <Since iso={data.generatedAt} t={t} />
-            </span>
-          </p>
+    <Page
+      title={hello(user?.displayName ?? t("admin.dashboard.fallbackName"), t)}
+      subtitle={`${scope.superAdmin ? t("common.role.superAdmin") : scope.admin ? t("common.role.admin") : t("common.role.member")} · ${
+        grants.join(locale === "en" ? ", " : "、") || t("admin.dashboard.noPermission")
+      } · ${t("admin.dashboard.syncedAgo", { t: ago(data.generatedAt, Date.now(), t) })}`}
+      primaryAction={
+        admin
+          ? {
+              content: t("admin.dashboard.recalcAll"),
+              loading,
+              onAction: () => {
+                void (async () => {
+                  setLoading(true);
+                  try {
+                    await api("/api/planning/run-all", { method: "POST" });
+                    toast.success(t("admin.dashboard.recalcSuccess"));
+                    await load(false);
+                  } catch (error) {
+                    toast.error(error instanceof Error ? error.message : t("admin.dashboard.recalcFailed"));
+                    setLoading(false);
+                  }
+                })();
+              },
+            }
+          : undefined
+      }
+      secondaryActions={[{ content: t("common.refresh"), loading, onAction: () => void load(false) }]}
+    >
+      <BlockStack gap="400">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {stats.map((stat) => (
+            <Card key={stat.title}>
+              <BlockStack gap="100">
+                <Text as="p" tone="subdued" variant="bodySm">
+                  {stat.title}
+                </Text>
+                <Text as="p" variant="headingLg" tone={stat.tone}>
+                  {stat.value}
+                </Text>
+              </BlockStack>
+            </Card>
+          ))}
         </div>
-        <Space>
-          <Button onClick={() => void load(false)} loading={loading}>
-            {t("common.refresh")}
-          </Button>
-          {admin ? (
-            <Button
-              type="primary"
-              onClick={async () => {
-                setLoading(true);
-                try {
-                  await api("/api/planning/run-all", { method: "POST" });
-                  message.success(t("admin.dashboard.recalcSuccess"));
-                  await load(false);
-                } catch (error) {
-                  message.error(error instanceof Error ? error.message : t("admin.dashboard.recalcFailed"));
-                  setLoading(false);
-                }
-              }}
-            >
-              {t("admin.dashboard.recalcAll")}
-            </Button>
+
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {showMovement ? (
+            <Card>
+              <BlockStack gap="300">
+                <Text as="h2" variant="headingSm">
+                  {t("admin.dashboard.chart.movement")}
+                </Text>
+                <TrendChart points={movement.trend} series={trendSeries} t={t} />
+              </BlockStack>
+            </Card>
           ) : null}
-        </Space>
-      </div>
+          {stock ? (
+            <Card>
+              <BlockStack gap="300">
+                <Text as="h2" variant="headingSm">
+                  {t("admin.dashboard.chart.health")}
+                </Text>
+                <Donut
+                  rows={stock.health.map((row) => ({
+                    name: t(`admin.dashboard.health.${row.key}`),
+                    value: row.count,
+                    color: healthColor[row.key] ?? "#8aa399",
+                    text: t("admin.dashboard.chart.countUnit", { n: row.count }),
+                  }))}
+                  emptyText={t("admin.dashboard.empty.items")}
+                />
+              </BlockStack>
+            </Card>
+          ) : null}
+          {stock ? (
+            <Card>
+              <BlockStack gap="300">
+                <Text as="h2" variant="headingSm">
+                  {t("admin.dashboard.chart.topValue")}
+                </Text>
+                <RankBars
+                  rows={stock.top.map((item) => ({ label: item.sku, hint: item.name, value: item.value, text: money(item.value) }))}
+                  emptyText={t("admin.dashboard.empty.value")}
+                />
+              </BlockStack>
+            </Card>
+          ) : null}
+          {stock ? (
+            <Card>
+              <BlockStack gap="300">
+                <Text as="h2" variant="headingSm">
+                  {t("admin.dashboard.chart.demand")}
+                </Text>
+                <TrendChart
+                  points={stock.demand}
+                  series={[{ key: "demand", name: t("admin.dashboard.series.demand"), color: "#1f6b4a" }]}
+                  emptyText={t("admin.dashboard.empty.demand")}
+                  t={t}
+                />
+              </BlockStack>
+            </Card>
+          ) : null}
+        </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {stock ? (
-          <>
-            <Card>
-              <Statistic title={t("admin.dashboard.stat.skuCount")} value={stock.skuCount} />
+        <div className={stock ? "grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(280px,420px)_minmax(0,1fr)]" : "grid grid-cols-1 items-start gap-3"}>
+          <Card>
+            <BlockStack gap="300">
+              <InlineStack align="space-between" blockAlign="center">
+                <Text as="h2" variant="headingSm">
+                  {t("admin.dashboard.feed.title")}
+                </Text>
+                <Text as="span" tone="subdued" variant="bodySm">
+                  {t("admin.dashboard.feed.extra")}
+                </Text>
+              </InlineStack>
+              <LiveFeed items={data.feed} fresh={fresh} loading={loading} onOpen={(itemId) => navigate(`/items/${itemId}`)} t={t} />
+            </BlockStack>
+          </Card>
+          {stock ? (
+            <Card padding="0">
+              <div style={{ padding: "16px 16px 0" }}>
+                <Text as="h2" variant="headingSm">
+                  {t("admin.dashboard.suggestions.title")}
+                </Text>
+              </div>
+              <IndexTable
+                resourceName={{
+                  singular: t("admin.items.resource.singular"),
+                  plural: t("admin.items.resource.plural"),
+                }}
+                itemCount={stock.suggestions?.length ?? 0}
+                selectable={false}
+                headings={[
+                  { title: t("common.col.sku") },
+                  { title: t("common.col.name") },
+                  { title: t("common.col.abc") },
+                  { title: t("common.col.onHand"), alignment: "end" },
+                  { title: t("common.col.inTransit"), alignment: "end" },
+                  { title: t("common.col.reorderPoint"), alignment: "end" },
+                  { title: t("common.col.gap"), alignment: "end" },
+                  { title: t("common.col.suggestedQty"), alignment: "end" },
+                ]}
+                emptyState={<EmptySearchResult title={t("admin.dashboard.suggestions.empty")} withIllustration />}
+              >
+                {(stock.suggestions ?? []).map((row, index) => (
+                  <IndexTable.Row
+                    id={row.id}
+                    key={row.id}
+                    position={index}
+                    onClick={() => navigate(`/items/${row.id}`)}
+                  >
+                    <IndexTable.Cell>
+                      <Text as="span" fontWeight="semibold">
+                        {row.sku}
+                      </Text>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>{row.name}</IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Badge>{row.abcClass}</Badge>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Text as="span" alignment="end" numeric>
+                        {qty(row.onHand)}
+                      </Text>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Text as="span" alignment="end" numeric>
+                        {qty(row.inTransit)}
+                      </Text>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Text as="span" alignment="end" numeric>
+                        {qty(row.reorderPoint)}
+                      </Text>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Text as="span" alignment="end" numeric>
+                        {qty(row.gap)}
+                      </Text>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Text as="span" alignment="end" numeric>
+                        {qty(row.eoq)}
+                      </Text>
+                    </IndexTable.Cell>
+                  </IndexTable.Row>
+                ))}
+              </IndexTable>
             </Card>
-            <Card>
-              <Statistic title={t("admin.dashboard.stat.onHandValue")} value={stock.onHandValue} precision={0} prefix="¥" />
-            </Card>
-            <Card>
-              <Statistic
-                title={t("common.status.belowReorder")}
-                value={stock.belowReorder}
-                valueStyle={stock.belowReorder > 0 ? { color: "#c45c26" } : undefined}
-              />
-            </Card>
-            <Card>
-              <Statistic title={t("admin.dashboard.stat.inTransitValue")} value={stock.inTransitValue} precision={0} prefix="¥" />
-            </Card>
-            <Card>
-              <Statistic title={t("admin.dashboard.stat.zeroStock")} value={stock.zeroStock} />
-            </Card>
-          </>
-        ) : null}
-        {scope.inbound ? (
-          <Card>
-            <Statistic
-              title={t("admin.dashboard.stat.todayInbound")}
-              value={movement.todayInbound}
-              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.todayInboundDocs })}
-            />
-          </Card>
-        ) : null}
-        {scope.outbound ? (
-          <Card>
-            <Statistic
-              title={t("admin.dashboard.stat.todayOutbound")}
-              value={movement.todayOutbound}
-              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.todayOutboundDocs })}
-            />
-          </Card>
-        ) : null}
-        {scope.adjust ? (
-          <Card>
-            <Statistic title={t("admin.dashboard.stat.todayAdjust")} value={movement.todayAdjustDocs} suffix={t("admin.dashboard.stat.docsUnit")} />
-          </Card>
-        ) : null}
-        {scope.inbound ? (
-          <Card>
-            <Statistic
-              title={t("admin.dashboard.stat.periodInbound")}
-              value={movement.periodInbound}
-              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.periodInboundDocs })}
-            />
-          </Card>
-        ) : null}
-        {scope.outbound ? (
-          <Card>
-            <Statistic
-              title={t("admin.dashboard.stat.periodOutbound")}
-              value={movement.periodOutbound}
-              suffix={t("admin.dashboard.stat.docsSuffix", { n: movement.periodOutboundDocs })}
-            />
-          </Card>
-        ) : null}
-        {data.ai ? (
-          <Card>
-            <Statistic
-              title={t("admin.dashboard.stat.aiConversations")}
-              value={data.ai.conversations}
-              suffix={t("admin.dashboard.stat.aiDocsSuffix", { n: data.ai.documents })}
-            />
-          </Card>
-        ) : null}
-        {data.people ? (
-          <Card>
-            <Statistic
-              title={t("admin.dashboard.stat.enabledPeople")}
-              value={data.people.enabled}
-              suffix={t("admin.dashboard.stat.peopleSuffix", { n: data.people.total })}
-            />
-          </Card>
-        ) : null}
-      </div>
-
-      <div className="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {showMovement ? (
-          <Card title={t("admin.dashboard.chart.movement")}>
-            <TrendChart points={movement.trend} series={trendSeries} t={t} />
-          </Card>
-        ) : null}
-        {stock ? (
-          <Card title={t("admin.dashboard.chart.health")}>
-            <Donut
-              rows={stock.health.map((row) => ({
-                name: t(`admin.dashboard.health.${row.key}`),
-                value: row.count,
-                color: healthColor[row.key] ?? "#8aa399",
-                text: t("admin.dashboard.chart.countUnit", { n: row.count }),
-              }))}
-              emptyText={t("admin.dashboard.empty.items")}
-            />
-          </Card>
-        ) : null}
-        {stock ? (
-          <Card title={t("admin.dashboard.chart.topValue")}>
-            <RankBars
-              rows={stock.top.map((item) => ({ label: item.sku, hint: item.name, value: item.value, text: money(item.value) }))}
-              emptyText={t("admin.dashboard.empty.value")}
-            />
-          </Card>
-        ) : null}
-        {stock ? (
-          <Card title={t("admin.dashboard.chart.demand")}>
-            <TrendChart
-              points={stock.demand}
-              series={[{ key: "demand", name: t("admin.dashboard.series.demand"), color: "#1f6b4a" }]}
-              emptyText={t("admin.dashboard.empty.demand")}
-              t={t}
-            />
-          </Card>
-        ) : null}
-      </div>
-
-      <div className={stock ? "grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(280px,420px)_minmax(0,1fr)]" : "grid grid-cols-1 items-start gap-3"}>
-        <Card title={t("admin.dashboard.feed.title")} extra={<Typography.Text type="secondary">{t("admin.dashboard.feed.extra")}</Typography.Text>}>
-          <LiveFeed items={data.feed} fresh={fresh} loading={loading} onOpen={(itemId) => navigate(`/items/${itemId}`)} t={t} />
-        </Card>
-        {stock ? (
-          <Card title={t("admin.dashboard.suggestions.title")}>
-            <Table
-              rowKey="id"
-              loading={loading}
-              dataSource={stock.suggestions}
-              pagination={false}
-              scroll={{ x: "max-content", y: 420 }}
-              locale={{ emptyText: t("admin.dashboard.suggestions.empty") }}
-              onRow={(row) => ({ onClick: () => navigate(`/items/${row.id}`), style: { cursor: "pointer" } })}
-              columns={[
-                { title: t("common.col.sku"), dataIndex: "sku" },
-                { title: t("common.col.name"), dataIndex: "name" },
-                { title: t("common.col.category"), dataIndex: "abcClass", width: 72, render: (value: string) => <Tag>{value}</Tag> },
-                { title: t("common.col.onHand"), dataIndex: "onHand", render: (value: number) => qty(value) },
-                { title: t("common.col.inTransit"), dataIndex: "inTransit", render: (value: number) => qty(value) },
-                { title: t("common.col.reorderPoint"), dataIndex: "reorderPoint", render: (value: number | null) => qty(value) },
-                { title: t("common.col.gap"), dataIndex: "gap", render: (value: number) => qty(value) },
-                { title: t("common.col.suggestedQty"), dataIndex: "eoq", render: (value: number | null) => qty(value) },
-              ]}
-            />
-          </Card>
-        ) : null}
-      </div>
-    </>
+          ) : null}
+        </div>
+      </BlockStack>
+    </Page>
   );
 }
 
 /**
  * 环形图，旁边列出各项数值。
- * @param rows 名称、数值和颜色
- * @param emptyText 没有数值时的说明
  */
 function Donut(props: { rows: Slice[]; emptyText: string }) {
   const total = props.rows.reduce((sum, row) => sum + row.value, 0);
@@ -418,10 +496,7 @@ function Donut(props: { rows: Slice[]; emptyText: string }) {
 }
 
 /**
- * 折线面积图。鼠标移到某一天时显示当天各项数量。
- * @param points 横轴和各序列数值
- * @param series 要画的线
- * @param emptyText 没有点时的说明
+ * 折线面积图。
  */
 function TrendChart(props: { points: Array<Record<string, string | number | undefined>>; series: Series[]; emptyText?: string; t: Translate }) {
   if (!props.points.length || !props.series.length) return <div className="py-7 text-center text-muted">{props.emptyText ?? props.t("common.noData")}</div>;
@@ -458,9 +533,7 @@ function TrendChart(props: { points: Array<Record<string, string | number | unde
 }
 
 /**
- * 横向比例条，用来比较金额。
- * @param rows 标签和数值
- * @param emptyText 没有数据时的说明
+ * 横向比例条。
  */
 function RankBars(props: { rows: Array<{ label: string; hint: string; value: number; text: string }>; emptyText: string }) {
   const max = Math.max(0, ...props.rows.map((row) => row.value));
@@ -510,8 +583,7 @@ const tip = {
 };
 
 /**
- * 挂载一个 ECharts 实例，容器尺寸变化时自动重绘。
- * @param option 图表配置
+ * 挂载一个 ECharts 实例。
  */
 function EChart(props: { option: echarts.EChartsOption; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -536,10 +608,7 @@ function EChart(props: { option: echarts.EChartsOption; className?: string }) {
 }
 
 /**
- * 最近单据。时间每秒刷新，新单据会闪一下。
- * @param items 单据
- * @param fresh 本轮新出现的单据
- * @param onOpen 打开物料
+ * 最近单据。
  */
 function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boolean; onOpen: (itemId: string) => void; t: Translate }) {
   const [now, setNow] = useState(() => Date.now());
@@ -566,7 +635,7 @@ function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boole
           }}
         >
           <span>{ago(item.createdAt, now, props.t)}</span>
-          <Tag color={typeColors[item.type]}>{props.t(`common.docType.${item.type}`)}</Tag>
+          <Badge tone={typeTone[item.type]}>{props.t(`common.docType.${item.type}`)}</Badge>
           <strong>{item.qty > 0 ? `+${qty(item.qty)}` : qty(item.qty)}</strong>
           <em className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap not-italic text-muted">
             {item.lines.map((line) => `${line.sku} ${line.name}`).join("、")}
@@ -578,24 +647,6 @@ function LiveFeed(props: { items: FeedItem[]; fresh: Set<string>; loading: boole
   );
 }
 
-/**
- * 显示距离上次同步过了多久。
- * @param iso 服务端生成时间
- */
-function Since(props: { iso: string; t: Translate }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <>{props.t("admin.dashboard.syncedAgo", { t: ago(props.iso, now, props.t) })}</>;
-}
-
-/**
- * 按当前小时取问候语。
- * @param name 显示名
- * @returns 问候
- */
 function hello(name: string, t: Translate) {
   const hour = new Date().getHours();
   const prefix =
@@ -609,12 +660,6 @@ function hello(name: string, t: Translate) {
   return t("admin.dashboard.hello.template", { prefix, name });
 }
 
-/**
- * 把时间收成相对说法。
- * @param iso ISO 时间
- * @param now 当前毫秒
- * @returns 刚刚、几秒前或几天前
- */
 function ago(iso: string, now: number, t: Translate) {
   const seconds = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
   if (seconds < 10) return t("common.relative.justNow");
@@ -626,30 +671,15 @@ function ago(iso: string, now: number, t: Translate) {
   return t("common.relative.days", { n: Math.floor(hours / 24) });
 }
 
-/**
- * 把坐标轴上的大数收成万。
- * @param value 数值
- * @returns 短文本
- */
 function compact(value: number, t: Translate) {
   if (Math.abs(value) >= 10000) return t("common.compact.wan", { n: Math.round(value / 1000) / 10 });
   return `${Math.round(value)}`;
 }
 
-/**
- * 把金额格式化成人民币整数。
- * @param value 金额
- * @returns 带人民币符号的文本
- */
 function money(value: number) {
   return `¥${Math.round(value).toLocaleString("zh-CN")}`;
 }
 
-/**
- * 把图表里的值收成有限数字。
- * @param value 原始值
- * @returns 数字
- */
 function asNumber(value: unknown) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;

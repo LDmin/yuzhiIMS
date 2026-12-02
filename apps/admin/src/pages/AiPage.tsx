@@ -1,7 +1,7 @@
 import { ArrowUpOutlined, DownloadOutlined, ExportOutlined, ImportOutlined, PaperClipOutlined } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
-import { App, Button, Card, Flex, Input, InputNumber, Select, Spin, Tag, Typography, Upload } from "antd";
+import { App, Button, ConfigProvider, Flex, Input, InputNumber, Select, Spin, Tag, Typography, Upload } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MessageVars } from "@yuzhi/shared";
 import { api, downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
@@ -192,7 +192,20 @@ function updateBubbles(
  * 后台库存助手。查询和办理出入库都走同一段流式对话。
  * 多段会话暂存在浏览器，退出登录后清空。
  */
+/**
+ * AI 页单独挂 Ant Design X（其余后台仍用 Polaris）。
+ */
 export function AiPage() {
+  return (
+    <ConfigProvider>
+      <App>
+        <AiPageInner />
+      </App>
+    </ConfigProvider>
+  );
+}
+
+function AiPageInner() {
   const { message } = App.useApp();
   const { t } = useI18n();
   const [text, setText] = useState("");
@@ -559,13 +572,13 @@ export function AiPage() {
   }
 
   return (
-    <Card
-      title={t("admin.ai.title")}
-      extra={t("admin.ai.extra")}
-      className="[&_.ant-card-extra]:whitespace-nowrap [&_.ant-card-head-wrapper]:flex-wrap [&_.ant-card-head-wrapper]:gap-2"
-    >
-      <div className="flex min-h-[70dvh] flex-col gap-3 md:h-[calc(100dvh-13rem)] md:min-h-[420px] md:flex-row md:gap-4">
-        <aside className="max-h-40 w-full shrink-0 overflow-auto md:max-h-none md:w-[220px]">
+    <div className="ai-shell">
+      <header className="ai-shell-head">
+        <h1>{t("admin.ai.title")}</h1>
+        <p>{t("admin.ai.extra")}</p>
+      </header>
+      <div className="flex min-h-[70dvh] flex-col gap-4 p-4 md:h-[calc(100dvh-13rem)] md:min-h-[420px] md:flex-row">
+        <aside className="ai-rail max-h-40 w-full shrink-0 overflow-auto md:max-h-none md:w-[220px]">
           <Conversations
             items={desk.chats.map((chat) => ({ key: chat.id, label: chat.title }))}
             activeKey={active.id}
@@ -683,6 +696,6 @@ export function AiPage() {
           )}
         </div>
       </div>
-    </Card>
+    </div>
   );
 }

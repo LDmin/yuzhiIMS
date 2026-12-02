@@ -1,8 +1,28 @@
-import { App, Button, Card, Form, Input, InputNumber, Select, Space, Table, Tag } from "antd";
-import { useEffect, useState } from "react";
 import { isAdminRole } from "@yuzhi/shared";
+import {
+  Badge,
+  BlockStack,
+  Button,
+  Card,
+  ChoiceList,
+  EmptySearchResult,
+  FormLayout,
+  IndexFilters,
+  IndexFiltersMode,
+  IndexTable,
+  InlineStack,
+  Page,
+  Select,
+  Text,
+  TextField,
+  useSetIndexFiltersMode,
+  type IndexFiltersProps,
+  type TabProps,
+} from "@shopify/polaris";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface ItemOption {
   sku: string;
@@ -19,11 +39,13 @@ interface DocumentRow {
   lines: Array<{ sku: string; name: string; qty: number }>;
 }
 
+type DocSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
+
 /**
  * 手工办理入库、出库和库存调整。
  */
 export function DocumentsPage() {
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t } = useI18n();
   const user = currentUser();
   const admin = isAdminRole(user?.role ?? "viewer");
@@ -34,94 +56,273 @@ export function DocumentsPage() {
   ];
   const [items, setItems] = useState<ItemOption[]>([]);
   const [rows, setRows] = useState<DocumentRow[]>([]);
-  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [selectedTab, setSelectedTab] = useState(0);
+  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
+  const [sortSelected, setSortSelected] = useState<DocSort[]>(["createdAt desc"]);
+  const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
+  const [type, setType] = useState(typeOptions[0]?.value ?? "inbound");
+  const [sku, setSku] = useState("");
+  const [qtyValue, setQtyValue] = useState("1");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  /**
-   * 同时刷新物料选项和最近单据。
-   */
-  async function load() {
-    const [itemRows, documents] = await Promise.all([
-      api<ItemOption[]>("/api/items"),
-      api<DocumentRow[]>("/api/inventory/documents"),
-    ]);
-    setItems(itemRows);
-    setRows(documents);
-  }
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [itemRows, documents] = await Promise.all([
+        api<ItemOption[]>("/api/items"),
+        api<DocumentRow[]>("/api/inventory/documents"),
+      ]);
+      setItems(itemRows);
+      setRows(documents);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
+    } finally {
+      setLoading(false);
+    }
+  }, [t, toast]);
 
   useEffect(() => {
-    void load().catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
-  }, []);
+    void load();
+  }, [load]);
+
+  const typeLabel = useCallback(
+    (value: string) =>
+      value === "inbound" || value === "outbound" || value === "adjust" ? t(`common.docType.${value}`) : value,
+    [t],
+  );
+
+  const tabs: TabProps[] = useMemo(
+    () => [
+      { id: "all", content: t("admin.list.tab.all"), badge: String(rows.length) },
+      {
+        id: "inbound",
+        content: t("common.docType.inbound"),
+        badge: String(rows.filter((row) => row.type === "inbound").length),
+      },
+      {
+        id: "outbound",
+        content: t("common.docType.outbound"),
+        badge: String(rows.filter((row) => row.type === "outbound").length),
+      },
+      {
+        id: "adjust",
+        content: t("common.docType.adjust"),
+        badge: String(rows.filter((row) => row.type === "adjust").length),
+      },
+    ],
+    [rows, t],
+  );
+
+  const filteredRows = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    const tabType = (["inbound", "outbound", "adjust"] as const)[selectedTab - 1];
+    let next = tabType ? rows.filter((row) => row.type === tabType) : rows;
+    if (sourceFilter.length) next = next.filter((row) => sourceFilter.includes(row.source));
+    if (keyword) {
+      next = next.filter((row) => {
+        const lineText = row.lines.map((line) => `${line.sku} ${line.name}`).join(" ");
+        return `${row.docNo} ${row.note ?? ""} ${lineText}`.toLowerCase().includes(keyword);
+      });
+    }
+    const [sort] = sortSelected;
+    const [field, direction] = (sort ?? "createdAt desc").split(" ") as ["createdAt" | "docNo", "asc" | "desc"];
+    const factor = direction === "desc" ? -1 : 1;
+    return [...next].sort((left, right) => {
+      if (field === "createdAt") return (new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()) * factor;
+      return left.docNo.localeCompare(right.docNo, undefined, { sensitivity: "base" }) * factor;
+    });
+  }, [rows, query, selectedTab, sourceFilter, sortSelected]);
+
+  const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
+    () => [
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.documents.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.documents.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
+    ],
+    [t],
+  );
+
+  const filters: IndexFiltersProps["filters"] = [
+    {
+      key: "source",
+      label: t("admin.documents.col.source"),
+      filter: (
+        <ChoiceList
+          title={t("admin.documents.col.source")}
+          titleHidden
+          choices={[
+            { label: t("common.source.manual"), value: "manual" },
+            { label: t("common.source.ai"), value: "ai" },
+          ]}
+          selected={sourceFilter}
+          onChange={setSourceFilter}
+          allowMultiple
+        />
+      ),
+      shortcut: true,
+    },
+  ];
+
+  const appliedFilters: IndexFiltersProps["appliedFilters"] = [];
+  if (sourceFilter.length) {
+    const labels = sourceFilter.map((value) => (value === "ai" ? t("common.source.ai") : t("common.source.manual")));
+    appliedFilters.push({
+      key: "source",
+      label: t("admin.documents.filter.source", { value: labels.join(", ") }),
+      onRemove: () => setSourceFilter([]),
+    });
+  }
+
+  async function submit() {
+    if (!sku) {
+      toast.error(t("admin.documents.field.item"));
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api<{ docNo: string }>("/api/inventory/documents", {
+        method: "POST",
+        body: JSON.stringify({ type, note: note || undefined, lines: [{ sku, qty: Number(qtyValue) }] }),
+      });
+      toast.success(t("admin.documents.posted", { docNo: result.docNo }));
+      setType(typeOptions[0]?.value ?? "inbound");
+      setSku("");
+      setQtyValue("1");
+      setNote("");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("admin.documents.postFailed"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const rowMarkup = filteredRows.map((row, index) => (
+    <IndexTable.Row id={row.id} key={row.id} position={index}>
+      <IndexTable.Cell>
+        <Text as="span" variant="bodyMd" fontWeight="semibold">
+          {row.docNo}
+        </Text>
+      </IndexTable.Cell>
+      <IndexTable.Cell>{typeLabel(row.type)}</IndexTable.Cell>
+      <IndexTable.Cell>
+        <Badge>{row.source === "ai" ? t("common.source.ai") : t("common.source.manual")}</Badge>
+      </IndexTable.Cell>
+      <IndexTable.Cell>{row.lines.map((line) => `${line.sku} ${qty(line.qty)}`).join("，")}</IndexTable.Cell>
+      <IndexTable.Cell>
+        <Text as="span" tone="subdued">
+          {row.note ?? ""}
+        </Text>
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Text as="span" tone="subdued">
+          {new Date(row.createdAt).toLocaleString()}
+        </Text>
+      </IndexTable.Cell>
+    </IndexTable.Row>
+  ));
 
   return (
-    <Space direction="vertical" size={16} style={{ display: "flex" }}>
-      <Card title={t("admin.documents.formTitle")}>
-        <Form
-          form={form}
-          layout="inline"
-          initialValues={{ type: typeOptions[0]?.value ?? "inbound", qty: 1 }}
-          onFinish={async (values) => {
-            try {
-              const result = await api<{ docNo: string }>("/api/inventory/documents", {
-                method: "POST",
-                body: JSON.stringify({ type: values.type, note: values.note, lines: [{ sku: values.sku, qty: values.qty }] }),
-              });
-              message.success(t("admin.documents.posted", { docNo: result.docNo }));
-              form.resetFields();
-              form.setFieldsValue({ type: typeOptions[0]?.value ?? "inbound", qty: 1 });
-              await load();
-            } catch (error) {
-              message.error(error instanceof Error ? error.message : t("admin.documents.postFailed"));
+    <Page fullWidth title={t("admin.menu.documents")}>
+      <BlockStack gap="400">
+        <Card>
+          <BlockStack gap="300">
+            <FormLayout>
+              <FormLayout.Group>
+                <Select
+                  label={t("admin.documents.field.type")}
+                  options={typeOptions}
+                  value={type}
+                  onChange={setType}
+                />
+                <Select
+                  label={t("admin.documents.field.item")}
+                  options={[
+                    { value: "", label: t("admin.documents.field.item") },
+                    ...items.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` })),
+                  ]}
+                  value={sku}
+                  onChange={setSku}
+                />
+                <TextField
+                  label={t("admin.documents.field.qty")}
+                  type="number"
+                  value={qtyValue}
+                  onChange={setQtyValue}
+                  autoComplete="off"
+                />
+                <TextField
+                  label={t("admin.documents.field.note")}
+                  value={note}
+                  onChange={setNote}
+                  autoComplete="off"
+                />
+              </FormLayout.Group>
+            </FormLayout>
+            <InlineStack>
+              <Button variant="primary" loading={saving} onClick={() => void submit()}>
+                {t("admin.documents.submit")}
+              </Button>
+            </InlineStack>
+          </BlockStack>
+        </Card>
+        <Card padding="0">
+          <IndexFilters
+            queryValue={query}
+            queryPlaceholder={t("admin.documents.searchPlaceholder")}
+            onQueryChange={setQuery}
+            onQueryClear={() => setQuery("")}
+            cancelAction={{
+              onAction: () => {
+                setQuery("");
+                setSourceFilter([]);
+                setMode(IndexFiltersMode.Default);
+              },
+              disabled: false,
+              loading: false,
+            }}
+            tabs={tabs}
+            selected={selectedTab}
+            onSelect={setSelectedTab}
+            canCreateNewView={false}
+            filters={filters}
+            appliedFilters={appliedFilters}
+            onClearAll={() => setSourceFilter([])}
+            mode={mode}
+            setMode={setMode}
+            sortOptions={sortOptions}
+            sortSelected={sortSelected}
+            onSort={(value) => setSortSelected(value as DocSort[])}
+            loading={loading}
+          />
+          <IndexTable
+            resourceName={{
+              singular: t("admin.documents.resource.singular"),
+              plural: t("admin.documents.resource.plural"),
+            }}
+            itemCount={filteredRows.length}
+            selectable={false}
+            headings={[
+              { title: t("admin.documents.col.docNo") },
+              { title: t("admin.documents.col.type") },
+              { title: t("admin.documents.col.source") },
+              { title: t("admin.documents.col.lines") },
+              { title: t("admin.documents.col.note") },
+              { title: t("admin.documents.col.time") },
+            ]}
+            loading={loading}
+            emptyState={
+              <EmptySearchResult title={t("admin.list.empty.title")} description={t("admin.list.empty.body")} withIllustration />
             }
-          }}
-        >
-          <Form.Item name="type" label={t("admin.documents.field.type")} rules={[{ required: true }]}>
-            <Select style={{ width: 120 }} options={typeOptions} />
-          </Form.Item>
-          <Form.Item name="sku" label={t("admin.documents.field.item")} rules={[{ required: true }]}>
-            <Select
-              showSearch
-              style={{ width: 260 }}
-              options={items.map((item) => ({ value: item.sku, label: `${item.sku} ${item.name}` }))}
-              optionFilterProp="label"
-            />
-          </Form.Item>
-          <Form.Item name="qty" label={t("admin.documents.field.qty")} rules={[{ required: true }]}>
-            <InputNumber />
-          </Form.Item>
-          <Form.Item name="note" label={t("admin.documents.field.note")}>
-            <Input style={{ width: 220 }} />
-          </Form.Item>
-          <Button type="primary" htmlType="submit">
-            {t("admin.documents.submit")}
-          </Button>
-        </Form>
-      </Card>
-      <Card title={t("admin.documents.listTitle")}>
-        <Table
-          rowKey="id"
-          scroll={{ x: "max-content" }}
-          dataSource={rows}
-          columns={[
-            { title: t("admin.documents.col.docNo"), dataIndex: "docNo" },
-            {
-              title: t("admin.documents.col.type"),
-              dataIndex: "type",
-              render: (value: string) =>
-                value === "inbound" || value === "outbound" || value === "adjust" ? t(`common.docType.${value}`) : value,
-            },
-            {
-              title: t("admin.documents.col.source"),
-              dataIndex: "source",
-              render: (value: string) => <Tag>{value === "ai" ? t("common.source.ai") : t("common.source.manual")}</Tag>,
-            },
-            {
-              title: t("admin.documents.col.lines"),
-              render: (_v, row: DocumentRow) => row.lines.map((line) => `${line.sku} ${qty(line.qty)}`).join("，"),
-            },
-            { title: t("admin.documents.col.note"), dataIndex: "note" },
-          ]}
-        />
-      </Card>
-    </Space>
+          >
+            {rowMarkup}
+          </IndexTable>
+        </Card>
+      </BlockStack>
+    </Page>
   );
 }

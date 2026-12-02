@@ -1,37 +1,147 @@
 @import "tailwindcss";
 
-@theme {
-  --color-paper: #f3f1ea;
-  --color-cream: #f7f5f0;
-  --color-ink: #1c2430;
-  --color-muted: #5c675f;
-  --color-moss: #1f6b4a;
-  --color-pine: #16352c;
-  --color-sand: #efeae2;
-}
-
 @layer base {
   body {
     margin: 0;
-    background: var(--color-paper);
-    color: var(--color-ink);
   }
 }
 
 @keyframes live-pulse {
   70% {
-    box-shadow: 0 0 0 8px rgb(31 107 74 / 0);
+    box-shadow: 0 0 0 8px rgb(0 128 96 / 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgb(31 107 74 / 0);
+    box-shadow: 0 0 0 0 rgb(0 128 96 / 0);
   }
 }
 
 @keyframes live-flash {
   from {
-    background: #dce8e2;
+    background: #eaf4f0;
   }
   to {
-    background: #f7f5f0;
+    background: transparent;
   }
+}
+
+.live-dot {
+  animation: live-pulse 1.6s infinite;
+}
+
+.live-row-flash {
+  animation: live-flash 1.2s ease-out;
+}
+
+/* AI 页外壳：Shopify 卡片的圆角、描边和标题。不包到右侧对话内部。 */
+.ai-shell {
+  overflow: hidden;
+  background: var(--p-color-bg-surface);
+  border-radius: var(--p-border-radius-300);
+  box-shadow: var(--p-shadow-100), var(--p-shadow-bevel-100);
+}
+
+.ai-shell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--p-space-100) var(--p-space-400);
+  padding: var(--p-space-400);
+  border-bottom: var(--p-border-width-025) solid var(--p-color-border);
+  font-family: var(--p-font-family-sans);
+}
+
+.ai-shell-head h1 {
+  margin: 0;
+  color: var(--p-color-text);
+  font-size: var(--p-font-size-350);
+  font-weight: var(--p-font-weight-semibold);
+  line-height: var(--p-font-line-height-500);
+}
+
+.ai-shell-head p {
+  margin: 0;
+  color: var(--p-color-text-secondary);
+  font-size: var(--p-font-size-300);
+  font-weight: var(--p-font-weight-regular);
+  line-height: var(--p-font-line-height-400);
+  white-space: nowrap;
+}
+
+/* AI 页左侧会话栏。只覆盖列表和「新对话」，不碰到右侧对话。 */
+.ai-rail .ant-conversations {
+  gap: var(--p-space-100);
+  padding: 0;
+  font-family: var(--p-font-family-sans);
+  background: transparent;
+}
+
+.ai-rail .ant-conversations-creation {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: 1.75rem;
+  margin: 0 0 var(--p-space-200);
+  padding: 0 var(--p-space-300);
+  border: none;
+  border-radius: var(--p-border-radius-200);
+  background: var(--p-color-bg-fill);
+  color: var(--p-color-text);
+  font-size: var(--p-font-size-300);
+  font-weight: var(--p-font-weight-medium);
+  line-height: 1;
+  box-shadow: var(--p-shadow-button);
+}
+
+.ai-rail .ant-conversations-creation-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  font-size: var(--p-font-size-300);
+}
+
+.ai-rail .ant-conversations-creation-icon svg {
+  display: block;
+}
+
+.ai-rail .ant-conversations-creation:not(.ant-conversations-creation-disabled):hover {
+  background: var(--p-color-bg-fill-hover);
+  color: var(--p-color-text);
+}
+
+.ai-rail .ant-conversations-list {
+  gap: var(--p-space-100);
+}
+
+.ai-rail .ant-conversations-item {
+  height: 2rem;
+  min-height: 2rem;
+  gap: var(--p-space-200);
+  padding: 0 var(--p-space-200);
+  border-radius: var(--p-border-radius-200);
+}
+
+.ai-rail .ant-conversations-item:not(.ant-conversations-item-disabled):hover {
+  background: var(--p-color-bg-surface-hover);
+}
+
+.ai-rail .ant-conversations-item-active,
+.ai-rail .ant-conversations-item-active:hover {
+  background: var(--p-color-bg-surface-selected);
+}
+
+.ai-rail .ant-conversations-label {
+  color: var(--p-color-text);
+  font-size: var(--p-font-size-325);
+  font-weight: var(--p-font-weight-regular);
+  line-height: var(--p-font-line-height-500);
+}
+
+.ai-rail .ant-conversations-item-active .ant-conversations-label {
+  font-weight: var(--p-font-weight-medium);
+}
+
+.ai-rail .ant-conversations-menu-icon {
+  color: var(--p-color-icon-secondary);
 }

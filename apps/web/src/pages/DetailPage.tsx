@@ -1,8 +1,9 @@
-import { App, Button, Card, Descriptions, Table, Tag } from "antd";
+import { Badge, BlockStack, Button, Card, DescriptionList, EmptySearchResult, IndexTable, InlineStack, Page, Text } from "@shopify/polaris";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface Detail {
   sku: string;
@@ -31,63 +32,97 @@ interface Detail {
 export function DetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t } = useI18n();
   const [item, setItem] = useState<Detail | null>(null);
 
   useEffect(() => {
     void api<Detail>(`/api/items/${id}`)
       .then(setItem)
-      .catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
+      .catch((error) => toast.error(error instanceof Error ? error.message : t("common.loadFailed")));
   }, [id]);
 
   if (!item) return null;
+  const futureForecast = item.forecast.filter((row) => row.isFuture);
   const snapshot = item.snapshot;
+
+  const metricItems = [
+    { term: t("web.detail.metric.onHand"), description: qty(item.onHand) },
+    { term: t("web.detail.metric.available"), description: qty(item.available) },
+    { term: t("web.detail.metric.inTransit"), description: qty(item.inTransit) },
+    { term: t("web.detail.metric.safetyStock"), description: qty(snapshot?.safetyStock) },
+    { term: t("admin.item.metric.leadTimeDemand"), description: qty(snapshot?.leadTimeDemand) },
+    { term: t("web.detail.metric.reorderPoint"), description: qty(snapshot?.reorderPoint) },
+    { term: t("common.col.suggestedQty"), description: qty(snapshot?.eoq) },
+    {
+      term: t("web.detail.metric.serviceLevel"),
+      description: item.policy ? `${(item.policy.serviceLevel * 100).toFixed(1)}%` : t("common.emDash"),
+    },
+    {
+      term: t("web.detail.metric.status"),
+      description: item.belowReorder ? (
+        <Badge tone="warning">{t("common.status.belowReorder")}</Badge>
+      ) : (
+        <Badge tone="success">{t("common.status.available")}</Badge>
+      ),
+    },
+    ...(item.metadata ?? []).map((field) => ({
+      term: field.label,
+      description:
+        field.value == null
+          ? t("common.emDash")
+          : field.fieldType === "boolean"
+            ? field.value === "true"
+              ? t("common.yes")
+              : t("common.no")
+            : field.value,
+    })),
+  ];
+
   return (
-    <Card
+    <Page
       title={`${item.sku} ${item.name}`}
-      extra={<Button onClick={() => navigate("/")}>{t("common.back")}</Button>}
+      backAction={{ content: t("common.back"), onAction: () => navigate("/") }}
     >
-      <Descriptions column={3} style={{ marginBottom: 16 }}>
-        <Descriptions.Item label={t("web.detail.metric.onHand")}>{qty(item.onHand)}</Descriptions.Item>
-        <Descriptions.Item label={t("web.detail.metric.available")}>{qty(item.available)}</Descriptions.Item>
-        <Descriptions.Item label={t("web.detail.metric.inTransit")}>{qty(item.inTransit)}</Descriptions.Item>
-        <Descriptions.Item label={t("web.detail.metric.safetyStock")}>{qty(snapshot?.safetyStock)}</Descriptions.Item>
-        <Descriptions.Item label={t("admin.item.metric.leadTimeDemand")}>{qty(snapshot?.leadTimeDemand)}</Descriptions.Item>
-        <Descriptions.Item label={t("web.detail.metric.reorderPoint")}>{qty(snapshot?.reorderPoint)}</Descriptions.Item>
-        <Descriptions.Item label={t("common.col.suggestedQty")}>{qty(snapshot?.eoq)}</Descriptions.Item>
-        <Descriptions.Item label={t("web.detail.metric.serviceLevel")}>
-          {item.policy ? `${(item.policy.serviceLevel * 100).toFixed(1)}%` : t("common.emDash")}
-        </Descriptions.Item>
-        <Descriptions.Item label={t("web.detail.metric.status")}>
-          {item.belowReorder ? <Tag color="volcano">{t("common.status.belowReorder")}</Tag> : <Tag color="green">{t("common.status.available")}</Tag>}
-        </Descriptions.Item>
-        {item.metadata?.map((field) => (
-          <Descriptions.Item key={field.code} label={field.label}>
-            {field.value == null
-              ? t("common.emDash")
-              : field.fieldType === "boolean"
-                ? field.value === "true"
-                  ? t("common.yes")
-                  : t("common.no")
-                : field.value}
-          </Descriptions.Item>
-        ))}
-      </Descriptions>
-      {snapshot && (
-        <p>{t("web.detail.formula", { rop: qty(snapshot.reorderPoint) })}</p>
-      )}
-      <Table
-        size="small"
-        rowKey="periodStart"
-        scroll={{ x: "max-content" }}
-        pagination={{ pageSize: 8 }}
-        dataSource={item.forecast.filter((row) => row.isFuture)}
-        columns={[
-          { title: t("web.detail.forecast.period"), dataIndex: "periodStart" },
-          { title: t("web.detail.forecast.demand"), dataIndex: "f", render: (value: number | null) => qty(value) },
-        ]}
-      />
-    </Card>
+      <BlockStack gap="400">
+        <Card>
+          <DescriptionList items={metricItems} />
+          {snapshot ? (
+            <Text as="p" tone="subdued">
+              {t("web.detail.formula", { rop: qty(snapshot.reorderPoint) })}
+            </Text>
+          ) : null}
+        </Card>
+        <Card padding="0">
+          <IndexTable
+            resourceName={{
+              singular: t("admin.items.resource.singular"),
+              plural: t("admin.items.resource.plural"),
+            }}
+            itemCount={futureForecast.length}
+            selectable={false}
+            headings={[
+              { title: t("web.detail.forecast.period") },
+              { title: t("web.detail.forecast.demand"), alignment: "end" },
+            ]}
+            emptyState={<EmptySearchResult title={t("common.noData")} withIllustration />}
+          >
+            {futureForecast.map((row, index) => (
+              <IndexTable.Row id={`${row.periodStart}-${index}`} key={`${row.periodStart}-${index}`} position={index}>
+                <IndexTable.Cell>{row.periodStart}</IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.f)}
+                  </Text>
+                </IndexTable.Cell>
+              </IndexTable.Row>
+            ))}
+          </IndexTable>
+        </Card>
+        <InlineStack>
+          <Button onClick={() => navigate("/")}>{t("common.back")}</Button>
+        </InlineStack>
+      </BlockStack>
+    </Page>
   );
 }

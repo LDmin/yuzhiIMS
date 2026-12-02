@@ -1,8 +1,9 @@
-import { App, Card, Empty, Input, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { BlockStack, Button, Card, InlineGrid, InlineStack, Text, TextField } from "@shopify/polaris";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface Product {
   id: string;
@@ -18,71 +19,111 @@ interface Product {
  */
 export function ProductsPage() {
   const navigate = useNavigate();
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t } = useI18n();
   const [rows, setRows] = useState<Product[]>([]);
   const [keyword, setKeyword] = useState("");
+  const [query, setQuery] = useState("");
 
-  /**
-   * 按关键字拉取商品。为空时列出全部。
-   * @param q SKU 或名称
-   */
-  async function load(q = "") {
-    try {
-      setKeyword(q);
-      setRows(await api<Product[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : t("web.products.queryFailed"));
-    }
-  }
+  const load = useCallback(
+    async (q = "") => {
+      try {
+        setKeyword(q);
+        setRows(await api<Product[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`));
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("web.products.queryFailed"));
+      }
+    },
+    [t, toast],
+  );
 
   useEffect(() => {
     void load();
   }, []);
 
   return (
-    <>
-      <Input.Search
-        size="large"
-        placeholder={t("web.products.placeholder")}
-        allowClear
-        onSearch={(value) => void load(value)}
-        style={{ marginBottom: 20 }}
-      />
+    <BlockStack gap="400">
+      <InlineStack gap="300" align="start" blockAlign="end">
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <TextField
+            label={t("web.products.placeholder")}
+            labelHidden
+            value={query}
+            onChange={setQuery}
+            autoComplete="off"
+            placeholder={t("web.products.placeholder")}
+            clearButton
+            onClearButtonClick={() => {
+              setQuery("");
+              void load("");
+            }}
+          />
+        </div>
+        <Button onClick={() => void load(query)}>{t("common.refresh")}</Button>
+      </InlineStack>
       {rows.length === 0 ? (
-        <Empty description={keyword ? t("web.products.emptySearch", { keyword }) : t("web.products.empty")} />
+        <Card>
+          <Text as="p" tone="subdued" alignment="center">
+            {keyword ? t("web.products.emptySearch", { keyword }) : t("web.products.empty")}
+          </Text>
+        </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <InlineGrid columns={{ xs: 1, sm: 2, md: 3, lg: 4 }} gap="400">
           {rows.map((item) => {
             const cover = item.images[0];
             const category = item.groups.find((group) => group.type === "seasonal")?.name;
             return (
-              <Card
+              <div
                 key={item.id}
-                hoverable
-                cover={
-                  cover ? (
-                    <img className="aspect-[16/10] w-full bg-paper object-cover" src={cover.url} alt={item.name} />
-                  ) : (
-                    <div className="grid aspect-[16/10] w-full place-items-center bg-paper p-4 text-center text-muted">{item.name}</div>
-                  )
-                }
+                role="button"
+                tabIndex={0}
                 onClick={() => navigate(`/products/${item.id}`)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") navigate(`/products/${item.id}`);
+                }}
+                style={{ cursor: "pointer" }}
               >
-                <Card.Meta
-                  title={item.name}
-                  description={
-                    <>
-                      <Typography.Text type="secondary">{[item.sku, category].filter(Boolean).join(" · ")}</Typography.Text>
-                      <div className="mt-1.5 font-semibold text-moss">¥{qty(item.unitCost)}</div>
-                    </>
-                  }
-                />
-              </Card>
+                <Card padding="0">
+                  {cover ? (
+                    <img
+                      src={cover.url}
+                      alt={item.name}
+                      style={{ aspectRatio: "16 / 10", width: "100%", objectFit: "cover", display: "block", background: "#f6f3ec" }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        aspectRatio: "16 / 10",
+                        display: "grid",
+                        placeItems: "center",
+                        background: "#f6f3ec",
+                        padding: 16,
+                        textAlign: "center",
+                        color: "#6b7280",
+                      }}
+                    >
+                      {item.name}
+                    </div>
+                  )}
+                  <div style={{ padding: 12 }}>
+                    <BlockStack gap="100">
+                      <Text as="h3" variant="headingSm">
+                        {item.name}
+                      </Text>
+                      <Text as="p" tone="subdued" variant="bodySm">
+                        {[item.sku, category].filter(Boolean).join(" · ")}
+                      </Text>
+                      <Text as="p" fontWeight="semibold">
+                        ¥{qty(item.unitCost)}
+                      </Text>
+                    </BlockStack>
+                  </div>
+                </Card>
+              </div>
             );
           })}
-        </div>
+        </InlineGrid>
       )}
-    </>
+    </BlockStack>
   );
 }

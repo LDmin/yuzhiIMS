@@ -1,19 +1,7 @@
 @import "tailwindcss";
 
-@theme {
-  --color-paper: #f3f1ea;
-  --color-cream: #f7f5f0;
-  --color-ink: #1c2430;
-  --color-muted: #5c675f;
-  --color-moss: #1f6b4a;
-  --color-pine: #17352c;
-  --color-sand: #efeae2;
-}
-
 @layer base {
   body {
     margin: 0;
-    background: var(--color-cream);
-    color: var(--color-ink);
   }
 }

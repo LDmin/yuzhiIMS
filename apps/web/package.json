@@ -11,8 +11,10 @@
     "@ant-design/icons": "^6.3.4",
     "@ant-design/x": "^2.10.0",
     "@ant-design/x-markdown": "^2.10.0",
+    "@shopify/polaris": "^13.9.5",
+    "@shopify/polaris-icons": "^9.3.1",
     "@yuzhi/shared": "workspace:*",
-    "antd": "latest",
+    "antd": "^6.7.2",
     "react": "latest",
     "react-dom": "latest",
     "react-router-dom": "latest"

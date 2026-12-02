@@ -3,6 +3,7 @@ import { Roles, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
 import { AddItemImageDto } from "./dto/add-item-image.dto";
 import { CreateItemDto } from "./dto/create-item.dto";
+import { UpdateItemCategoryDto } from "./dto/update-item-category.dto";
 import { UpdateItemMetadataDto } from "./dto/update-item-metadata.dto";
 import { UpdatePolicyDto } from "./dto/update-policy.dto";
 import { ItemsService } from "./items.service";
@@ -71,6 +72,18 @@ export class ItemsController {
   @Patch(":id/metadata")
   updateMetadata(@Param("id") id: string, @Body() dto: UpdateItemMetadataDto) {
     return this.items.updateMetadata(id, dto.values);
+  }
+
+  /**
+   * 设置物料商品分类（seasonal 分组）。仅管理员可调用。
+   * @param id 物料主键
+   * @param dto 分类分组主键，可清空
+   * @returns 更新后的物料详情
+   */
+  @Roles("admin")
+  @Patch(":id/category")
+  updateCategory(@Param("id") id: string, @Body() dto: UpdateItemCategoryDto) {
+    return this.items.updateCategory(id, dto.categoryGroupId ?? null);
   }
 
   /**

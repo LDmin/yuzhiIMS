@@ -1,7 +1,7 @@
 import { DownloadOutlined } from "@ant-design/icons";
 import { Bubble, Conversations, Prompts, Sender } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
-import { App, Button, Card } from "antd";
+import { App, Button, Card, ConfigProvider } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadFile, loadAiChats, postEventStream, saveAiChats, type CachedChat, type ChatStreamEvent } from "../api";
 import { useI18n } from "../i18n";
@@ -105,7 +105,20 @@ const streamingOff = { streaming: false };
 /**
  * 前台库存问答。只能查询，不能办理出入库。
  */
+/**
+ * AI 页单独挂 Ant Design X（其余前台仍用 Polaris）。
+ */
 export function AiPage() {
+  return (
+    <ConfigProvider>
+      <App>
+        <AiPageInner />
+      </App>
+    </ConfigProvider>
+  );
+}
+
+function AiPageInner() {
   const { message } = App.useApp();
   const { t } = useI18n();
   const newChatLabel = t("common.ai.newChat");

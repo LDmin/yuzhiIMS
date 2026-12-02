@@ -1,17 +1,38 @@
-import { Alert, App, Button, Card, Form, Input } from "antd";
-import { useState } from "react";
+import { Banner, BlockStack, Box, Button, Card, Form, FormLayout, Page, Text, TextField } from "@shopify/polaris";
+import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, setSession, type SessionUser } from "../api";
 import { LanguageSwitch, useI18n } from "../i18n";
+import { useInlineToast } from "../toast";
 
 /**
  * 前台登录页。
  */
 export function LoginPage() {
   const navigate = useNavigate();
-  const { message } = App.useApp();
   const { t } = useI18n();
+  const inline = useInlineToast();
+  const [username, setUsername] = useState("viewer");
+  const [password, setPassword] = useState("viewer123");
   const [loading, setLoading] = useState(false);
+
+  const onSubmit = useCallback(async () => {
+    setLoading(true);
+    inline.clear();
+    try {
+      const result = await api<{ accessToken: string; user: SessionUser }>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      setSession(result.accessToken, result.user);
+      navigate("/");
+    } catch (error) {
+      inline.error(error instanceof Error ? error.message : t("common.loginFailed"));
+    } finally {
+      setLoading(false);
+    }
+  }, [username, password, navigate, t, inline]);
+
   return (
     <div
       className="relative grid min-h-dvh place-items-center bg-cover bg-center p-4"
@@ -22,52 +43,56 @@ export function LoginPage() {
       <div className="absolute right-4 top-4">
         <LanguageSwitch />
       </div>
-      <Card title={t("web.login.title")} className="w-full max-w-[380px]">
-        <p>{t("web.login.intro")}</p>
-        <Form
-          layout="vertical"
-          initialValues={{ username: "viewer", password: "viewer123" }}
-          onFinish={async (values: { username: string; password: string }) => {
-            setLoading(true);
-            try {
-              const result = await api<{ accessToken: string; user: SessionUser }>("/api/auth/login", {
-                method: "POST",
-                body: JSON.stringify(values),
-              });
-              setSession(result.accessToken, result.user);
-              navigate("/");
-            } catch (error) {
-              message.error(error instanceof Error ? error.message : t("common.loginFailed"));
-            } finally {
-              setLoading(false);
-            }
-          }}
-        >
-          <Form.Item name="username" label={t("common.username")} rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="password" label={t("common.password")} rules={[{ required: true }]}>
-            <Input.Password />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" block loading={loading}>
-            {t("web.login.submit")}
-          </Button>
-        </Form>
-        <Alert
-          style={{ marginTop: 16 }}
-          type="info"
-          showIcon
-          message={t("common.demoAccounts")}
-          description={
-            <>
-              <div>{t("web.login.demo.viewer")}</div>
-              <div>{t("web.login.demo.admin")}</div>
-              <div>{t("web.login.demo.superAdmin")}</div>
-              <div>{t("web.login.demo.member")}</div>
-            </>
-          }
-        />
-      </Card>
+      <Page narrowWidth>
+        <Card>
+          <BlockStack gap="400">
+            <Text as="h1" variant="headingLg">
+              {t("web.login.title")}
+            </Text>
+            <Text as="p" tone="subdued">
+              {t("web.login.intro")}
+            </Text>
+            <Form onSubmit={onSubmit}>
+              <FormLayout>
+                {inline.banner ? (
+                  <Banner
+                    tone={inline.banner.error ? "critical" : "success"}
+                    onDismiss={inline.clear}
+                  >
+                    {inline.banner.content}
+                  </Banner>
+                ) : null}
+                <TextField
+                  label={t("common.username")}
+                  value={username}
+                  onChange={setUsername}
+                  autoComplete="username"
+                />
+                <TextField
+                  label={t("common.password")}
+                  type="password"
+                  value={password}
+                  onChange={setPassword}
+                  autoComplete="current-password"
+                />
+                <Button submit variant="primary" loading={loading} fullWidth>
+                  {t("web.login.submit")}
+                </Button>
+              </FormLayout>
+            </Form>
+            <Box paddingBlockStart="200">
+              <Banner tone="info" title={t("common.demoAccounts")}>
+                <BlockStack gap="100">
+                  <Text as="p">{t("web.login.demo.viewer")}</Text>
+                  <Text as="p">{t("web.login.demo.admin")}</Text>
+                  <Text as="p">{t("web.login.demo.superAdmin")}</Text>
+                  <Text as="p">{t("web.login.demo.member")}</Text>
+                </BlockStack>
+              </Banner>
+            </Box>
+          </BlockStack>
+        </Card>
+      </Page>
     </div>
   );
 }

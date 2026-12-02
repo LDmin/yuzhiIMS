@@ -1,7 +1,8 @@
-import { App, Button, Card, Form, Input, Space } from "antd";
-import { useEffect, useState } from "react";
+import { BlockStack, Button, Card, Form, FormLayout, Page, Text, TextField } from "@shopify/polaris";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface AiPrompt {
   code: string;
@@ -14,25 +15,22 @@ interface AiPrompt {
  * 超级管理员修改对话用的系统提示词。
  */
 export function PromptsPage() {
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t } = useI18n();
   const [rows, setRows] = useState<AiPrompt[]>([]);
   const [saving, setSaving] = useState("");
 
-  /**
-   * 读取数据库里的提示词。
-   */
-  async function load() {
+  const load = useCallback(async () => {
     try {
       setRows(await api<AiPrompt[]>("/api/ai/prompts"));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("common.loadFailed"));
+      toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
     }
-  }
+  }, [t, toast]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   /**
    * 保存一段提示词。
@@ -44,22 +42,29 @@ export function PromptsPage() {
     try {
       const updated = await api<AiPrompt>(`/api/ai/prompts/${code}`, { method: "PATCH", body: JSON.stringify(values) });
       setRows((current) => current.map((row) => (row.code === code ? updated : row)));
-      message.success(t("admin.prompts.saved"));
+      toast.success(t("admin.prompts.saved"));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("common.saveFailed"));
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
     } finally {
       setSaving("");
     }
   }
 
   return (
-    <Space direction="vertical" size={16} style={{ display: "flex" }}>
-      {rows.map((row) => (
-        <Card key={row.code} title={row.name}>
-          <PromptForm row={row} saving={saving === row.code} onSave={(values) => save(row.code, values)} />
-        </Card>
-      ))}
-    </Space>
+    <Page title={t("admin.menu.prompts")}>
+      <BlockStack gap="400">
+        {rows.map((row) => (
+          <Card key={row.code}>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingMd">
+                {row.name}
+              </Text>
+              <PromptForm row={row} saving={saving === row.code} onSave={(values) => void save(row.code, values)} />
+            </BlockStack>
+          </Card>
+        ))}
+      </BlockStack>
+    </Page>
   );
 }
 
@@ -71,7 +76,10 @@ export function PromptsPage() {
  */
 function PromptForm(props: { row: AiPrompt; saving: boolean; onSave: (values: { name: string; content: string }) => void }) {
   const { t } = useI18n();
-  const [form] = Form.useForm<{ name: string; content: string }>();
+  const [name, setName] = useState(props.row.name);
+  const [content, setContent] = useState(props.row.content);
+  const [nameError, setNameError] = useState("");
+  const [contentError, setContentError] = useState("");
   const usage =
     props.row.code === "admin"
       ? t("admin.prompts.usage.admin")
@@ -80,21 +88,55 @@ function PromptForm(props: { row: AiPrompt; saving: boolean; onSave: (values: { 
         : t("admin.prompts.usage.default");
 
   useEffect(() => {
-    form.setFieldsValue({ name: props.row.name, content: props.row.content });
-  }, [props.row, form]);
+    setName(props.row.name);
+    setContent(props.row.content);
+  }, [props.row]);
 
   return (
-    <Form form={form} layout="vertical" onFinish={props.onSave}>
-      <p className="mb-4 text-sm text-[#5c675f]">{usage}</p>
-      <Form.Item name="name" label={t("admin.prompts.field.name")} rules={[{ required: true, message: t("admin.prompts.field.nameRequired") }]}>
-        <Input maxLength={40} />
-      </Form.Item>
-      <Form.Item name="content" label={t("admin.prompts.field.body")} rules={[{ required: true, message: t("admin.prompts.field.bodyRequired") }]}>
-        <Input.TextArea rows={8} maxLength={8000} />
-      </Form.Item>
-      <Button type="primary" htmlType="submit" loading={props.saving}>
-        {t("common.save")}
-      </Button>
+    <Form
+      onSubmit={() => {
+        let ok = true;
+        if (!name.trim()) {
+          setNameError(t("admin.prompts.field.nameRequired"));
+          ok = false;
+        } else {
+          setNameError("");
+        }
+        if (!content.trim()) {
+          setContentError(t("admin.prompts.field.bodyRequired"));
+          ok = false;
+        } else {
+          setContentError("");
+        }
+        if (!ok) return;
+        props.onSave({ name: name.trim(), content: content.trim() });
+      }}
+    >
+      <FormLayout>
+        <Text as="p" tone="subdued">
+          {usage}
+        </Text>
+        <TextField
+          label={t("admin.prompts.field.name")}
+          value={name}
+          onChange={setName}
+          maxLength={40}
+          autoComplete="off"
+          error={nameError || undefined}
+        />
+        <TextField
+          label={t("admin.prompts.field.body")}
+          value={content}
+          onChange={setContent}
+          multiline={8}
+          maxLength={8000}
+          autoComplete="off"
+          error={contentError || undefined}
+        />
+        <Button submit variant="primary" loading={props.saving}>
+          {t("common.save")}
+        </Button>
+      </FormLayout>
     </Form>
   );
 }

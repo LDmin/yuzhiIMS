@@ -1,11 +1,29 @@
-import { PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { FORECAST_METHODS, forecastMethodLabel, isAdminRole, type ForecastMethod } from "@yuzhi/shared";
-import { App, Button, Card, DatePicker, Descriptions, Form, Image, Input, InputNumber, Popover, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
-import dayjs, { type Dayjs } from "dayjs";
-import { useEffect, useState } from "react";
+import {
+  Badge,
+  Banner,
+  BlockStack,
+  Button,
+  Card,
+  Checkbox,
+  DropZone,
+  EmptySearchResult,
+  IndexTable,
+  FormLayout,
+  InlineGrid,
+  InlineStack,
+  Page,
+  Select,
+  Text,
+  TextField,
+  Tooltip,
+} from "@shopify/polaris";
+import { QuestionCircleIcon } from "@shopify/polaris-icons";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface Detail {
   id: string;
@@ -17,7 +35,8 @@ interface Detail {
   available: number;
   inTransit: number;
   belowReorder: boolean;
-  groups: Array<{ name: string; type: string }>;
+  groups: Array<{ id: string; name: string; type: string }>;
+  category: { id: string; code: string; name: string } | null;
   images: Array<{ id: string; url: string }>;
   policy: {
     serviceLevel: number;
@@ -44,8 +63,24 @@ interface Detail {
     carryingCost: number;
   } | null;
   demands: Array<{ periodStart: string; actualDemand: number; stockoutFlag: boolean; oneTimeFlag: boolean }>;
-  forecast: Array<{ periodStart: string; isFuture: boolean; actualD: number | null; f: number | null; errorPct: number | null; b: number | null; t: number | null }>;
-  transactions: Array<{ id: string; docNo: string; type: string; source: string; qtyDelta: number; onHandAfter: number; createdAt: string }>;
+  forecast: Array<{
+    periodStart: string;
+    isFuture: boolean;
+    actualD: number | null;
+    f: number | null;
+    errorPct: number | null;
+    b: number | null;
+    t: number | null;
+  }>;
+  transactions: Array<{
+    id: string;
+    docNo: string;
+    type: string;
+    source: string;
+    qtyDelta: number;
+    onHandAfter: number;
+    createdAt: string;
+  }>;
   metadata: MetadataFieldValue[];
 }
 
@@ -59,28 +94,41 @@ interface MetadataFieldValue {
   value: string | null;
 }
 
+interface PolicyForm {
+  forecastMethod: ForecastMethod;
+  forecastInterval: "week" | "month";
+  serviceLevel: string;
+  leadTimeDays: string;
+  orderCycleDays: string;
+  alpha: string;
+  beta: string;
+  movingWindow: string;
+  orderCost: string;
+  carryingCostRate: string;
+}
+
 /**
- * 指标名。点击后弹出这个数字怎么来的。
+ * 指标名。悬停时说明这个数字怎么来的。
  */
 function MetricLabel({ text, hint }: { text: string; hint: string }) {
   return (
-    <Popover trigger="click" content={<div className="max-w-[280px] leading-6">{hint}</div>}>
-      <span className="cursor-pointer">{text}</span>
-    </Popover>
+    <Tooltip content={hint}>
+      <span className="cursor-help border-b border-dotted border-current">{text}</span>
+    </Tooltip>
   );
 }
 
 /**
- * 字段名旁边的问号。悬停时说明这个参数怎么参与计划。
+ * 字段名旁边的问号。
  */
 function FieldLabel({ text, hint }: { text: string; hint: string }) {
   return (
-    <span className="inline-flex items-center gap-1">
-      {text}
-      <Tooltip title={hint}>
-        <QuestionCircleOutlined className="cursor-help text-[#8a938c]" />
+    <InlineStack gap="100" blockAlign="center">
+      <span>{text}</span>
+      <Tooltip content={hint}>
+        <Button icon={QuestionCircleIcon} variant="plain" accessibilityLabel={hint} />
       </Tooltip>
-    </span>
+    </InlineStack>
   );
 }
 
@@ -89,302 +137,599 @@ function FieldLabel({ text, hint }: { text: string; hint: string }) {
  */
 export function ItemDetailPage() {
   const { id = "" } = useParams();
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t, locale } = useI18n();
   const admin = isAdminRole(currentUser()?.role ?? "viewer");
   const [item, setItem] = useState<Detail | null>(null);
-  const [form] = Form.useForm();
-  const [metadataForm] = Form.useForm();
+  const [policy, setPolicy] = useState<PolicyForm | null>(null);
+  const [categories, setCategories] = useState<Array<{ id: string; code: string; name: string }>>([]);
+  const [categoryGroupId, setCategoryGroupId] = useState("");
+  const [metadataValues, setMetadataValues] = useState<Record<string, string | boolean>>({});
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [savingMetadata, setSavingMetadata] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
-  /**
-   * 读取物料详情并填入策略、元数据表单。
-   */
-  async function load() {
+  const load = useCallback(async () => {
     const detail = await api<Detail>(`/api/items/${id}`);
     setItem(detail);
-    form.setFieldsValue(detail.policy ?? {});
-    metadataForm.setFieldsValue(Object.fromEntries(detail.metadata.map((field) => [field.code, metadataFormValue(field)])));
-  }
+    setCategoryGroupId(detail.category?.id ?? "");
+    const p = detail.policy;
+    if (p) {
+      setPolicy({
+        forecastMethod: p.forecastMethod,
+        forecastInterval: p.forecastInterval,
+        serviceLevel: String(p.serviceLevel),
+        leadTimeDays: String(p.leadTimeDays),
+        orderCycleDays: String(p.orderCycleDays),
+        alpha: String(p.alpha),
+        beta: String(p.beta),
+        movingWindow: String(p.movingWindow),
+        orderCost: String(p.orderCost),
+        carryingCostRate: String(p.carryingCostRate),
+      });
+    } else {
+      setPolicy(null);
+    }
+    setMetadataValues(
+      Object.fromEntries(
+        detail.metadata.map((field) => [
+          field.code,
+          field.fieldType === "boolean" ? field.value === "true" : field.value ?? "",
+        ]),
+      ),
+    );
+  }, [id]);
 
   useEffect(() => {
-    void load().catch((error) => message.error(error instanceof Error ? error.message : t("common.loadFailed")));
-  }, [id]);
+    void load().catch((error) => toast.error(error instanceof Error ? error.message : t("common.loadFailed")));
+  }, [load, t, toast]);
+
+  useEffect(() => {
+    void api<Array<{ id: string; code: string; name: string }>>("/api/groups?type=seasonal")
+      .then(setCategories)
+      .catch(() => setCategories([]));
+  }, []);
 
   if (!item) return null;
 
+  const metrics: Array<{ label: string; hint: string; value: string }> = [
+    { label: t("admin.item.metric.onHand"), hint: t("admin.item.hint.onHand"), value: qty(item.onHand) },
+    { label: t("admin.item.metric.available"), hint: t("admin.item.hint.available"), value: qty(item.available) },
+    { label: t("admin.item.metric.inTransit"), hint: t("admin.item.hint.inTransit"), value: qty(item.inTransit) },
+    { label: t("admin.item.metric.unitCost"), hint: t("admin.item.hint.unitCost"), value: qty(item.unitCost) },
+    { label: t("admin.item.metric.safetyStock"), hint: t("admin.item.hint.safetyStock"), value: qty(item.snapshot?.safetyStock) },
+    {
+      label: t("admin.item.metric.leadTimeDemand"),
+      hint: t("admin.item.hint.leadTimeDemand"),
+      value: qty(item.snapshot?.leadTimeDemand),
+    },
+    {
+      label: t("admin.item.metric.reorderPoint"),
+      hint: t("admin.item.hint.reorderPoint"),
+      value: qty(item.snapshot?.reorderPoint),
+    },
+    { label: t("admin.item.metric.eoq"), hint: t("admin.item.hint.eoq"), value: qty(item.snapshot?.eoq) },
+    { label: t("admin.item.metric.errorStd"), hint: t("admin.item.hint.errorStd"), value: qty(item.snapshot?.sigma, 3) },
+    {
+      label: t("admin.item.metric.adjustedServiceLevel"),
+      hint: t("admin.item.hint.adjustedServiceLevel"),
+      value: item.snapshot ? `${(item.snapshot.asl * 100).toFixed(1)}%` : t("common.emDash"),
+    },
+    { label: t("admin.item.metric.z"), hint: t("admin.item.hint.z"), value: qty(item.snapshot?.z, 3) },
+    {
+      label: t("admin.items.category"),
+      hint: t("admin.item.hint.groups"),
+      value: item.category?.name ?? t("admin.items.categoryNone"),
+    },
+  ];
+
+  async function saveCategory() {
+    setSavingCategory(true);
+    try {
+      await api(`/api/items/${id}/category`, {
+        method: "PATCH",
+        body: JSON.stringify({ categoryGroupId: categoryGroupId || null }),
+      });
+      toast.success(t("admin.items.categorySaved"));
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function savePolicy() {
+    if (!policy) return;
+    setSavingPolicy(true);
+    try {
+      await api(`/api/items/${id}/policy`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          forecastMethod: policy.forecastMethod,
+          forecastInterval: policy.forecastInterval,
+          serviceLevel: Number(policy.serviceLevel),
+          leadTimeDays: Number(policy.leadTimeDays),
+          orderCycleDays: Number(policy.orderCycleDays),
+          alpha: Number(policy.alpha),
+          beta: Number(policy.beta),
+          movingWindow: Number(policy.movingWindow),
+          orderCost: Number(policy.orderCost),
+          carryingCostRate: Number(policy.carryingCostRate),
+        }),
+      });
+      await api(`/api/planning/run/${id}`, { method: "POST" });
+      toast.success(t("admin.item.policy.saved"));
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
+  async function saveMetadata() {
+    if (!item) return;
+    for (const field of item.metadata) {
+      if (field.required && field.fieldType !== "boolean") {
+        const raw = metadataValues[field.code];
+        if (raw == null || String(raw).trim() === "") {
+          toast.error(t("common.pleaseFill", { label: field.label }));
+          return;
+        }
+      }
+    }
+    setSavingMetadata(true);
+    try {
+      await api(`/api/items/${id}/metadata`, {
+        method: "PATCH",
+        body: JSON.stringify({ values: metadataPayload(item.metadata, metadataValues) }),
+      });
+      toast.success(t("admin.item.metadata.saved"));
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+    } finally {
+      setSavingMetadata(false);
+    }
+  }
+
+  async function onDropZoneDrop(_dropFiles: File[], acceptedFiles: File[]) {
+    if (!admin || !acceptedFiles.length) return;
+    setUploading(true);
+    try {
+      for (const file of acceptedFiles) {
+        await uploadItemImage(file, id, toast, t);
+      }
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("admin.item.images.uploadFailed"));
+    } finally {
+      setUploading(false);
+    }
+  }
+
   return (
-    <Space direction="vertical" size={16} style={{ display: "flex" }}>
-      <Card
-        title={`${item.sku} ${item.name}`}
-        extra={
-          item.belowReorder ? (
-            <Tag color="volcano">{t("common.status.belowReorder")}</Tag>
-          ) : (
-            <Tag color="green">{t("admin.item.status.ok")}</Tag>
-          )
-        }
-      >
-        <Descriptions column={4}>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.onHand")} hint={t("admin.item.hint.onHand")} />}>
-            {qty(item.onHand)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.available")} hint={t("admin.item.hint.available")} />}>
-            {qty(item.available)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.inTransit")} hint={t("admin.item.hint.inTransit")} />}>
-            {qty(item.inTransit)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.unitCost")} hint={t("admin.item.hint.unitCost")} />}>
-            {qty(item.unitCost)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.safetyStock")} hint={t("admin.item.hint.safetyStock")} />}>
-            {qty(item.snapshot?.safetyStock)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.leadTimeDemand")} hint={t("admin.item.hint.leadTimeDemand")} />}>
-            {qty(item.snapshot?.leadTimeDemand)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.reorderPoint")} hint={t("admin.item.hint.reorderPoint")} />}>
-            {qty(item.snapshot?.reorderPoint)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.eoq")} hint={t("admin.item.hint.eoq")} />}>
-            {qty(item.snapshot?.eoq)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.errorStd")} hint={t("admin.item.hint.errorStd")} />}>
-            {qty(item.snapshot?.sigma, 3)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.adjustedServiceLevel")} hint={t("admin.item.hint.adjustedServiceLevel")} />}>
-            {item.snapshot ? `${(item.snapshot.asl * 100).toFixed(1)}%` : t("common.emDash")}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.z")} hint={t("admin.item.hint.z")} />}>
-            {qty(item.snapshot?.z, 3)}
-          </Descriptions.Item>
-          <Descriptions.Item label={<MetricLabel text={t("admin.item.metric.groups")} hint={t("admin.item.hint.groups")} />}>
-            {item.groups.map((group) => group.name).join("、") || t("common.emDash")}
-          </Descriptions.Item>
-        </Descriptions>
-      </Card>
-      <Card title={t("admin.item.policy.title")}>
-        <Form
-          form={form}
-          layout="vertical"
-          disabled={!admin}
-          onFinish={async (values) => {
-            try {
-              await api(`/api/items/${id}/policy`, { method: "PATCH", body: JSON.stringify(values) });
-              await api(`/api/planning/run/${id}`, { method: "POST" });
-              message.success(t("admin.item.policy.saved"));
-              await load();
-            } catch (error) {
-              message.error(error instanceof Error ? error.message : t("common.saveFailed"));
-            }
-          }}
-        >
-          <Space wrap align="start">
-            <Form.Item name="forecastMethod" label={<FieldLabel text={t("admin.item.policy.forecastMethod")} hint={t("admin.item.hint.forecastMethod")} />}>
-              <Select
-                style={{ width: 180 }}
-                options={FORECAST_METHODS.map((value) => ({ value, label: forecastMethodLabel(value, locale) }))}
-              />
-            </Form.Item>
-            <Form.Item name="forecastInterval" label={<FieldLabel text={t("admin.item.policy.interval")} hint={t("admin.item.hint.forecastInterval")} />}>
-              <Select
-                style={{ width: 120 }}
-                options={[
-                  { value: "week", label: t("admin.item.policy.week") },
-                  { value: "month", label: t("admin.item.policy.month") },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="serviceLevel" label={<FieldLabel text={t("admin.item.policy.serviceLevel")} hint={t("admin.item.hint.serviceLevel")} />}>
-              <InputNumber min={0.5} max={0.999} step={0.01} />
-            </Form.Item>
-            <Form.Item name="leadTimeDays" label={<FieldLabel text={t("admin.item.policy.leadTimeDays")} hint={t("admin.item.hint.leadTimeDays")} />}>
-              <InputNumber min={1} />
-            </Form.Item>
-            <Form.Item name="orderCycleDays" label={<FieldLabel text={t("admin.item.policy.orderCycleDays")} hint={t("admin.item.hint.orderCycleDays")} />}>
-              <InputNumber min={1} />
-            </Form.Item>
-            <Form.Item name="alpha" label={<FieldLabel text={t("admin.item.policy.alpha")} hint={t("admin.item.hint.alpha")} />}>
-              <InputNumber min={0.01} max={0.99} step={0.05} />
-            </Form.Item>
-            <Form.Item name="beta" label={<FieldLabel text={t("admin.item.policy.beta")} hint={t("admin.item.hint.beta")} />}>
-              <InputNumber min={0.01} max={0.99} step={0.05} />
-            </Form.Item>
-            <Form.Item name="movingWindow" label={<FieldLabel text={t("admin.item.policy.moveWindow")} hint={t("admin.item.hint.moveWindow")} />}>
-              <InputNumber min={1} />
-            </Form.Item>
-            <Form.Item name="orderCost" label={<FieldLabel text={t("admin.item.policy.orderCost")} hint={t("admin.item.hint.orderCost")} />}>
-              <InputNumber min={0} />
-            </Form.Item>
-            <Form.Item name="carryingCostRate" label={<FieldLabel text={t("admin.item.policy.holdingCostRate")} hint={t("admin.item.hint.holdingCostRate")} />}>
-              <InputNumber min={0} step={0.01} />
-            </Form.Item>
-          </Space>
-          {admin ? (
-            <Button type="primary" htmlType="submit">
-              {t("admin.item.policy.submit")}
-            </Button>
-          ) : null}
-        </Form>
-      </Card>
-      <Card title={t("admin.item.images.title")}>
-        {admin ? (
-          <Upload
-            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-            multiple
-            showUploadList={false}
-            beforeUpload={(file) => {
-              void uploadItemImage(file, id, message, t)
-                .then(() => load())
-                .catch((error: unknown) => message.error(error instanceof Error ? error.message : t("admin.item.images.uploadFailed")));
-              return false;
-            }}
-          >
-            <Button icon={<PlusOutlined />}>{t("admin.item.images.add")}</Button>
-          </Upload>
-        ) : null}
-        <Image.PreviewGroup>
-          <div className="mt-4 flex flex-wrap gap-3">
-            {item.images.map((image) => (
-              <figure key={image.id} className="m-0 flex flex-col items-center">
-                <Image src={image.url} alt={item.name} width={160} height={100} style={{ objectFit: "cover" }} />
-                {admin ? (
-                  <Button
-                    type="link"
-                    danger
-                    onClick={() => {
-                      void api(`/api/items/${id}/images/${image.id}`, { method: "DELETE" })
-                        .then(() => load())
-                        .catch((error) => message.error(error instanceof Error ? error.message : t("admin.item.images.deleteFailed")));
-                    }}
-                  >
-                    {t("common.delete")}
-                  </Button>
-                ) : null}
-              </figure>
-            ))}
-          </div>
-        </Image.PreviewGroup>
-      </Card>
-      <Card
-        title={t("admin.item.metadata.title")}
-        extra={
-          admin && item.metadata.length > 0 ? (
-            <Button type="primary" onClick={() => metadataForm.submit()}>
-              {t("admin.item.metadata.save")}
-            </Button>
-          ) : null
-        }
-      >
-        {item.metadata.length === 0 ? (
-          <Typography.Text type="secondary">{t("admin.item.metadata.empty")}</Typography.Text>
+    <Page
+      title={`${item.sku} ${item.name}`}
+      backAction={{ url: "/items" }}
+      titleMetadata={
+        item.belowReorder ? (
+          <Badge tone="warning">{t("common.status.belowReorder")}</Badge>
         ) : (
-          <Form
-            form={metadataForm}
-            layout="vertical"
-            className="grid grid-cols-1 gap-x-4 sm:grid-cols-2 xl:grid-cols-3 [&_.ant-form-item]:mb-2"
-            disabled={!admin}
-            onFinish={async (values: Record<string, unknown>) => {
-              try {
-                await api(`/api/items/${id}/metadata`, {
-                  method: "PATCH",
-                  body: JSON.stringify({ values: metadataPayload(item.metadata, values) }),
-                });
-                message.success(t("admin.item.metadata.saved"));
-                await load();
-              } catch (error) {
-                message.error(error instanceof Error ? error.message : t("common.saveFailed"));
-              }
-            }}
-          >
-            {item.metadata.map((field) => (
-              <Form.Item
-                key={field.code}
-                name={field.code}
-                label={field.label}
-                extra={field.description || undefined}
-                valuePropName={field.fieldType === "boolean" ? "checked" : "value"}
-                rules={
-                  field.required && field.fieldType !== "boolean"
-                    ? [{ required: true, message: t("common.pleaseFill", { label: field.label }) }]
-                    : undefined
-                }
-              >
-                {metadataControl(field)}
-              </Form.Item>
+          <Badge tone="success">{t("admin.item.status.ok")}</Badge>
+        )
+      }
+    >
+      <BlockStack gap="400">
+        <Card>
+          <InlineGrid columns={{ xs: 1, sm: 2, md: 4 }} gap="400">
+            {metrics.map((metric) => (
+              <BlockStack key={metric.label} gap="100">
+                <Text as="p" tone="subdued" variant="bodySm">
+                  <MetricLabel text={metric.label} hint={metric.hint} />
+                </Text>
+                <Text as="p" variant="headingMd">
+                  {metric.value}
+                </Text>
+              </BlockStack>
             ))}
-          </Form>
-        )}
-      </Card>
-      <Card title={t("admin.item.forecast.title")}>
-        <Table
-          size="small"
-          rowKey="periodStart"
-          pagination={{ pageSize: 8 }}
-          scroll={{ x: "max-content" }}
-          dataSource={item.forecast}
-          columns={[
-            { title: t("admin.item.forecast.col.period"), dataIndex: "periodStart" },
-            { title: t("admin.item.forecast.col.actual"), dataIndex: "actualD", render: (value: number | null) => qty(value) },
-            { title: t("admin.item.forecast.col.forecast"), dataIndex: "f", render: (value: number | null) => qty(value) },
-            {
-              title: t("admin.item.forecast.col.error"),
-              dataIndex: "errorPct",
-              render: (value: number | null) => (value == null ? t("common.emDash") : `${(value * 100).toFixed(2)}%`),
-            },
-            { title: t("admin.item.forecast.col.baseline"), dataIndex: "b", render: (value: number | null) => qty(value) },
-            { title: t("admin.item.forecast.col.trend"), dataIndex: "t", render: (value: number | null) => qty(value, 3) },
-            {
-              title: t("admin.item.forecast.col.interval"),
-              dataIndex: "isFuture",
-              render: (value: boolean) => (value ? t("admin.item.forecast.future") : t("admin.item.forecast.history")),
-            },
-          ]}
-        />
-      </Card>
-      <Card title={t("admin.item.txns.title")}>
-        <Table
-          size="small"
-          rowKey="id"
-          pagination={false}
-          scroll={{ x: "max-content" }}
-          dataSource={item.transactions}
-          columns={[
-            { title: t("admin.item.txns.col.doc"), dataIndex: "docNo" },
-            {
-              title: t("admin.item.txns.col.type"),
-              dataIndex: "type",
-              render: (value: string) =>
-                value === "inbound" || value === "outbound" || value === "adjust" ? t(`common.docType.${value}`) : value,
-            },
-            {
-              title: t("admin.item.txns.col.source"),
-              dataIndex: "source",
-              render: (value: string) => (value === "ai" ? t("common.source.ai") : value === "manual" ? t("common.source.manual") : value),
-            },
-            { title: t("admin.item.txns.col.qtyChange"), dataIndex: "qtyDelta", render: (value: number) => qty(value) },
-            { title: t("admin.item.txns.col.balance"), dataIndex: "onHandAfter", render: (value: number) => qty(value) },
-          ]}
-        />
-      </Card>
-    </Space>
+          </InlineGrid>
+        </Card>
+
+        {admin ? (
+          <Card>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingSm">
+                {t("admin.items.category")}
+              </Text>
+              <InlineStack gap="300" blockAlign="end" wrap>
+                <div style={{ minWidth: 240, flex: 1 }}>
+                  <Select
+                    label={t("admin.items.category")}
+                    labelHidden
+                    options={[
+                      { label: t("admin.items.categoryNone"), value: "" },
+                      ...categories.map((row) => ({ label: `${row.name} (${row.code})`, value: row.id })),
+                    ]}
+                    value={categoryGroupId}
+                    onChange={setCategoryGroupId}
+                  />
+                </div>
+                <Button
+                  variant="primary"
+                  loading={savingCategory}
+                  disabled={categoryGroupId === (item.category?.id ?? "")}
+                  onClick={() => void saveCategory()}
+                >
+                  {t("common.save")}
+                </Button>
+              </InlineStack>
+            </BlockStack>
+          </Card>
+        ) : null}
+
+        <Card>
+          <BlockStack gap="300">
+            <Text as="h2" variant="headingSm">
+              {t("admin.item.policy.title")}
+            </Text>
+            {policy ? (
+              <FormLayout>
+                <FormLayout.Group>
+                  <Select
+                    label={
+                      <FieldLabel text={t("admin.item.policy.forecastMethod")} hint={t("admin.item.hint.forecastMethod")} />
+                    }
+                    options={FORECAST_METHODS.map((value) => ({ value, label: forecastMethodLabel(value, locale) }))}
+                    value={policy.forecastMethod}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, forecastMethod: value as ForecastMethod })}
+                  />
+                  <Select
+                    label={<FieldLabel text={t("admin.item.policy.interval")} hint={t("admin.item.hint.forecastInterval")} />}
+                    options={[
+                      { value: "week", label: t("admin.item.policy.week") },
+                      { value: "month", label: t("admin.item.policy.month") },
+                    ]}
+                    value={policy.forecastInterval}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, forecastInterval: value as "week" | "month" })}
+                  />
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.serviceLevel")} hint={t("admin.item.hint.serviceLevel")} />}
+                    type="number"
+                    value={policy.serviceLevel}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, serviceLevel: value })}
+                    autoComplete="off"
+                  />
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.leadTimeDays")} hint={t("admin.item.hint.leadTimeDays")} />}
+                    type="number"
+                    value={policy.leadTimeDays}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, leadTimeDays: value })}
+                    autoComplete="off"
+                  />
+                </FormLayout.Group>
+                <FormLayout.Group>
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.orderCycleDays")} hint={t("admin.item.hint.orderCycleDays")} />}
+                    type="number"
+                    value={policy.orderCycleDays}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, orderCycleDays: value })}
+                    autoComplete="off"
+                  />
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.alpha")} hint={t("admin.item.hint.alpha")} />}
+                    type="number"
+                    value={policy.alpha}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, alpha: value })}
+                    autoComplete="off"
+                  />
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.beta")} hint={t("admin.item.hint.beta")} />}
+                    type="number"
+                    value={policy.beta}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, beta: value })}
+                    autoComplete="off"
+                  />
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.moveWindow")} hint={t("admin.item.hint.moveWindow")} />}
+                    type="number"
+                    value={policy.movingWindow}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, movingWindow: value })}
+                    autoComplete="off"
+                  />
+                </FormLayout.Group>
+                <FormLayout.Group>
+                  <TextField
+                    label={<FieldLabel text={t("admin.item.policy.orderCost")} hint={t("admin.item.hint.orderCost")} />}
+                    type="number"
+                    value={policy.orderCost}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, orderCost: value })}
+                    autoComplete="off"
+                  />
+                  <TextField
+                    label={
+                      <FieldLabel text={t("admin.item.policy.holdingCostRate")} hint={t("admin.item.hint.holdingCostRate")} />
+                    }
+                    type="number"
+                    value={policy.carryingCostRate}
+                    disabled={!admin}
+                    onChange={(value) => setPolicy({ ...policy, carryingCostRate: value })}
+                    autoComplete="off"
+                  />
+                </FormLayout.Group>
+                {admin ? (
+                  <InlineStack>
+                    <Button variant="primary" loading={savingPolicy} onClick={() => void savePolicy()}>
+                      {t("admin.item.policy.submit")}
+                    </Button>
+                  </InlineStack>
+                ) : null}
+              </FormLayout>
+            ) : (
+              <Banner>{t("common.noData")}</Banner>
+            )}
+          </BlockStack>
+        </Card>
+
+        <Card>
+          <BlockStack gap="300">
+            <Text as="h2" variant="headingSm">
+              {t("admin.item.images.title")}
+            </Text>
+            {admin ? (
+              <DropZone
+                accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                type="image"
+                allowMultiple
+                disabled={uploading}
+                onDrop={onDropZoneDrop}
+              >
+                <DropZone.FileUpload actionHint={t("admin.item.images.add")} />
+              </DropZone>
+            ) : null}
+            <InlineStack gap="300" wrap>
+              {item.images.map((image) => (
+                <BlockStack key={image.id} gap="100" inlineAlign="center">
+                  <a href={image.url} target="_blank" rel="noreferrer">
+                    <img src={image.url} alt={item.name} width={160} height={100} style={{ objectFit: "cover", borderRadius: 8 }} />
+                  </a>
+                  {admin ? (
+                    <Button
+                      variant="plain"
+                      tone="critical"
+                      onClick={() => {
+                        void api(`/api/items/${id}/images/${image.id}`, { method: "DELETE" })
+                          .then(() => load())
+                          .catch((error) =>
+                            toast.error(error instanceof Error ? error.message : t("admin.item.images.deleteFailed")),
+                          );
+                      }}
+                    >
+                      {t("common.delete")}
+                    </Button>
+                  ) : null}
+                </BlockStack>
+              ))}
+            </InlineStack>
+          </BlockStack>
+        </Card>
+
+        <Card>
+          <BlockStack gap="300">
+            <InlineStack align="space-between" blockAlign="center">
+              <Text as="h2" variant="headingSm">
+                {t("admin.item.metadata.title")}
+              </Text>
+              {admin && item.metadata.length > 0 ? (
+                <Button variant="primary" loading={savingMetadata} onClick={() => void saveMetadata()}>
+                  {t("admin.item.metadata.save")}
+                </Button>
+              ) : null}
+            </InlineStack>
+            {item.metadata.length === 0 ? (
+              <Text as="p" tone="subdued">
+                {t("admin.item.metadata.empty")}
+              </Text>
+            ) : (
+              <FormLayout>
+                <FormLayout.Group>
+                  {item.metadata.map((field) => (
+                    <MetadataControl
+                      key={field.code}
+                      field={field}
+                      disabled={!admin}
+                      value={metadataValues[field.code]}
+                      onChange={(value) => setMetadataValues((current) => ({ ...current, [field.code]: value }))}
+                    />
+                  ))}
+                </FormLayout.Group>
+              </FormLayout>
+            )}
+          </BlockStack>
+        </Card>
+
+        <Card padding="0">
+          <div style={{ padding: "16px 16px 0" }}>
+            <Text as="h2" variant="headingSm">
+              {t("admin.item.forecast.title")}
+            </Text>
+          </div>
+          <IndexTable
+            resourceName={{
+              singular: t("admin.items.resource.singular"),
+              plural: t("admin.items.resource.plural"),
+            }}
+            itemCount={item.forecast.length}
+            selectable={false}
+            headings={[
+              { title: t("admin.item.forecast.col.period") },
+              { title: t("admin.item.forecast.col.actual"), alignment: "end" },
+              { title: t("admin.item.forecast.col.forecast"), alignment: "end" },
+              { title: t("admin.item.forecast.col.error"), alignment: "end" },
+              { title: t("admin.item.forecast.col.baseline"), alignment: "end" },
+              { title: t("admin.item.forecast.col.trend"), alignment: "end" },
+              { title: t("admin.item.forecast.col.interval") },
+            ]}
+            emptyState={<EmptySearchResult title={t("common.noData")} withIllustration />}
+          >
+            {item.forecast.map((row, index) => (
+              <IndexTable.Row id={`${row.periodStart}-${index}`} key={`${row.periodStart}-${index}`} position={index}>
+                <IndexTable.Cell>{row.periodStart}</IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.actualD)}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.f)}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {row.errorPct == null ? t("common.emDash") : `${(row.errorPct * 100).toFixed(2)}%`}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.b)}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.t, 3)}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>{row.isFuture ? t("admin.item.forecast.future") : t("admin.item.forecast.history")}</IndexTable.Cell>
+              </IndexTable.Row>
+            ))}
+          </IndexTable>
+        </Card>
+
+        <Card padding="0">
+          <div style={{ padding: "16px 16px 0" }}>
+            <Text as="h2" variant="headingSm">
+              {t("admin.item.txns.title")}
+            </Text>
+          </div>
+          <IndexTable
+            resourceName={{
+              singular: t("admin.documents.resource.singular"),
+              plural: t("admin.documents.resource.plural"),
+            }}
+            itemCount={item.transactions.length}
+            selectable={false}
+            headings={[
+              { title: t("admin.item.txns.col.doc") },
+              { title: t("admin.item.txns.col.type") },
+              { title: t("admin.item.txns.col.source") },
+              { title: t("admin.item.txns.col.qtyChange"), alignment: "end" },
+              { title: t("admin.item.txns.col.balance"), alignment: "end" },
+            ]}
+            emptyState={<EmptySearchResult title={t("common.noData")} withIllustration />}
+          >
+            {item.transactions.map((row, index) => (
+              <IndexTable.Row id={row.id} key={row.id} position={index}>
+                <IndexTable.Cell>
+                  <Text as="span" fontWeight="semibold">
+                    {row.docNo}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  {row.type === "inbound" || row.type === "outbound" || row.type === "adjust"
+                    ? t(`common.docType.${row.type}`)
+                    : row.type}
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  {row.source === "ai" ? t("common.source.ai") : row.source === "manual" ? t("common.source.manual") : row.source}
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.qtyDelta)}
+                  </Text>
+                </IndexTable.Cell>
+                <IndexTable.Cell>
+                  <Text as="span" alignment="end" numeric>
+                    {qty(row.onHandAfter)}
+                  </Text>
+                </IndexTable.Cell>
+              </IndexTable.Row>
+            ))}
+          </IndexTable>
+        </Card>
+      </BlockStack>
+    </Page>
+  );
+}
+
+function MetadataControl(props: {
+  field: MetadataFieldValue;
+  disabled: boolean;
+  value: string | boolean | undefined;
+  onChange: (value: string | boolean) => void;
+}) {
+  const { field, disabled, value, onChange } = props;
+  if (field.fieldType === "boolean") {
+    return (
+      <Checkbox
+        label={field.label}
+        helpText={field.description || undefined}
+        checked={Boolean(value)}
+        disabled={disabled}
+        onChange={(checked) => onChange(checked)}
+      />
+    );
+  }
+  if (field.fieldType === "select") {
+    return (
+      <Select
+        label={field.label}
+        helpText={field.description || undefined}
+        options={[
+          ...(field.required ? [] : [{ value: "", label: "—" }]),
+          ...field.options.map((option) => ({ value: option, label: option })),
+        ]}
+        value={typeof value === "string" ? value : ""}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    );
+  }
+  return (
+    <TextField
+      label={field.label}
+      helpText={field.description || undefined}
+      type={field.fieldType === "number" ? "number" : field.fieldType === "date" ? "date" : "text"}
+      value={typeof value === "string" ? value : ""}
+      disabled={disabled}
+      onChange={onChange}
+      autoComplete="off"
+    />
   );
 }
 
 /**
  * 读取本地图片并追加到物料图集。超过 2MB 时只提示。
- * @param file 选择的文件
- * @param id 物料主键
- * @param message 页面提示
  */
 async function uploadItemImage(
   file: File,
   id: string,
-  message: { error: (text: string) => void },
+  toast: { error: (text: string) => void },
   t: (key: string) => string,
 ) {
   if (file.size > 2 * 1024 * 1024) {
-    message.error(t("admin.item.images.tooLarge"));
+    toast.error(t("admin.item.images.tooLarge"));
     return;
   }
   const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -397,47 +742,20 @@ async function uploadItemImage(
 }
 
 /**
- * 把已保存的文本还原成表单控件能直接使用的值。
- * @param field 元数据字段
- * @returns 表单初始值
- */
-function metadataFormValue(field: MetadataFieldValue) {
-  if (field.fieldType === "number") return field.value == null ? null : Number(field.value);
-  if (field.fieldType === "boolean") return field.value === "true";
-  if (field.fieldType === "date") return field.value ? dayjs(field.value) : null;
-  return field.value;
-}
-
-/**
- * 按字段类型渲染输入控件。
- * @param field 元数据字段
- * @returns 对应的 Ant Design 控件
- */
-function metadataControl(field: MetadataFieldValue) {
-  if (field.fieldType === "number") return <InputNumber style={{ width: "100%" }} />;
-  if (field.fieldType === "date") return <DatePicker style={{ width: "100%" }} />;
-  if (field.fieldType === "boolean") return <Switch />;
-  if (field.fieldType === "select") {
-    return <Select allowClear={!field.required} options={field.options.map((value) => ({ value, label: value }))} />;
-  }
-  return <Input allowClear />;
-}
-
-/**
  * 把表单值收成接口要求的文本、数字、布尔或空值。
- * @param fields 当前启用的字段
- * @param values 表单值
- * @returns 以字段编码为键的提交内容
  */
-function metadataPayload(fields: MetadataFieldValue[], values: Record<string, unknown>) {
+function metadataPayload(fields: MetadataFieldValue[], values: Record<string, string | boolean>) {
   return Object.fromEntries(
     fields.map((field) => {
       const raw = values[field.code];
       if (field.fieldType === "boolean") return [field.code, Boolean(raw)];
-      if (field.fieldType === "number") return [field.code, raw == null ? null : Number(raw)];
+      if (field.fieldType === "number") {
+        const text = typeof raw === "string" ? raw.trim() : "";
+        return [field.code, text === "" ? null : Number(text)];
+      }
       if (field.fieldType === "date") {
-        const date = raw as Dayjs | null;
-        return [field.code, date ? date.format("YYYY-MM-DD") : null];
+        const text = typeof raw === "string" ? raw.trim() : "";
+        return [field.code, text || null];
       }
       const text = typeof raw === "string" ? raw.trim() : "";
       return [field.code, text || null];

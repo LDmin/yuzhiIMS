@@ -1,4 +1,4 @@
-import { Button, Empty } from "antd";
+import { Button, Frame, InlineStack, Text } from "@shopify/polaris";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Outlet, RouterProvider, createBrowserRouter, useNavigate, useOutletContext } from "react-router-dom";
 import { api, clearSession, currentUser, getToken, setSession, type SessionUser } from "./api";
@@ -11,9 +11,10 @@ import { ProductsPage } from "./pages/ProductsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SsoPage } from "./pages/SsoPage";
 import { StockPage } from "./pages/StockPage";
+import { ToastProvider } from "./toast";
 
 /**
- * 前台已登录后的顶栏布局。
+ * 前台已登录后的顶栏布局（无侧栏，Frame 仅承载 Toast）。
  */
 function Shell() {
   const navigate = useNavigate();
@@ -32,65 +33,72 @@ function Shell() {
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `shrink-0 no-underline ${isActive ? "font-semibold text-white" : "text-[#d7e3dc]"}`;
+
+  const logout = () => {
+    clearSession();
+    navigate("/login");
+  };
+
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="flex flex-col gap-2 bg-pine px-4 py-3 text-[#f6f3ec] md:h-16 md:flex-row md:items-center md:justify-between md:px-7 md:py-0">
-        <div className="flex items-center justify-between gap-3">
-          <strong>{t("web.brand.title")}</strong>
-          <span className="flex items-center gap-2 md:hidden">
-            <LanguageSwitch tone="light" />
-            <span className="max-w-28 truncate text-sm">{user?.displayName}</span>
-            <Button
-              size="small"
-              onClick={() => {
-                clearSession();
-                navigate("/login");
-              }}
-            >
-              {t("common.logout")}
-            </Button>
-          </span>
-        </div>
-        <nav className="flex gap-4 overflow-x-auto pb-1 md:pb-0">
-          {user?.canQuery ? (
-            <NavLink to="/products" className={linkClass}>
-              {t("web.nav.products")}
-            </NavLink>
-          ) : null}
-          {user?.canQuery ? (
-            <NavLink to="/" end className={linkClass}>
-              {t("web.nav.search")}
-            </NavLink>
-          ) : null}
-          {user?.canInbound || user?.canOutbound ? (
-            <NavLink to="/stock" className={linkClass}>
-              {t("web.nav.stock")}
-            </NavLink>
-          ) : null}
-          {user?.canQuery ? (
-            <NavLink to="/ai" className={linkClass}>
-              {t("web.nav.ai")}
-            </NavLink>
-          ) : null}
-        </nav>
-        <span className="hidden items-center gap-2 md:flex">
-          <LanguageSwitch tone="light" />
-          {user?.displayName}
-          <Button
-            size="small"
-            onClick={() => {
-              clearSession();
-              navigate("/login");
-            }}
-          >
-            {t("common.logout")}
-          </Button>
-        </span>
-      </header>
-      <main className="mx-auto box-border flex w-full max-w-[1080px] flex-1 flex-col px-4 py-5 pb-12 md:px-5 md:py-7">
-        <Outlet context={user} />
-      </main>
-    </div>
+    <ToastProvider>
+      {(toastMarkup) => (
+        <Frame>
+          {toastMarkup}
+          <div className="flex min-h-dvh flex-col">
+            <header className="flex flex-col gap-2 bg-[#17352c] px-4 py-3 text-[#f6f3ec] md:h-16 md:flex-row md:items-center md:justify-between md:px-7 md:py-0">
+              <div className="flex items-center justify-between gap-3">
+                <Text as="span" variant="headingMd" fontWeight="semibold">
+                  <span style={{ color: "#f6f3ec" }}>{t("web.brand.title")}</span>
+                </Text>
+                <span className="flex items-center gap-2 md:hidden">
+                  <LanguageSwitch />
+                  <Text as="span" variant="bodySm" truncate>
+                    <span style={{ color: "#f6f3ec" }}>{user?.displayName}</span>
+                  </Text>
+                  <Button size="slim" onClick={logout}>
+                    {t("common.logout")}
+                  </Button>
+                </span>
+              </div>
+              <nav className="flex gap-4 overflow-x-auto pb-1 md:pb-0">
+                {user?.canQuery ? (
+                  <NavLink to="/products" className={linkClass}>
+                    {t("web.nav.products")}
+                  </NavLink>
+                ) : null}
+                {user?.canQuery ? (
+                  <NavLink to="/" end className={linkClass}>
+                    {t("web.nav.search")}
+                  </NavLink>
+                ) : null}
+                {user?.canInbound || user?.canOutbound ? (
+                  <NavLink to="/stock" className={linkClass}>
+                    {t("web.nav.stock")}
+                  </NavLink>
+                ) : null}
+                {user?.canQuery ? (
+                  <NavLink to="/ai" className={linkClass}>
+                    {t("web.nav.ai")}
+                  </NavLink>
+                ) : null}
+              </nav>
+              <span className="hidden items-center gap-2 md:flex">
+                <LanguageSwitch />
+                <Text as="span" variant="bodyMd">
+                  <span style={{ color: "#f6f3ec" }}>{user?.displayName}</span>
+                </Text>
+                <Button size="slim" onClick={logout}>
+                  {t("common.logout")}
+                </Button>
+              </span>
+            </header>
+            <main className="mx-auto box-border flex w-full max-w-[1080px] flex-1 flex-col px-4 py-5 pb-12 md:px-5 md:py-7">
+              <Outlet context={user} />
+            </main>
+          </div>
+        </Frame>
+      )}
+    </ToastProvider>
   );
 }
 
@@ -111,7 +119,13 @@ function HomePage() {
   if (!user || user.canQuery == null) return null;
   if (user.canQuery) return <SearchPage />;
   if (user.canInbound || user.canOutbound) return <Navigate to="/stock" replace />;
-  return <Empty description={t("web.home.noPermission")} />;
+  return (
+    <InlineStack align="center" blockAlign="center">
+      <Text as="p" tone="subdued">
+        {t("web.home.noPermission")}
+      </Text>
+    </InlineStack>
+  );
 }
 
 /**

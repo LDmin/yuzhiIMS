@@ -1,9 +1,29 @@
-import { QuestionCircleOutlined } from "@ant-design/icons";
 import { ADMIN_TOOL_NAMES, type MessageVars } from "@yuzhi/shared";
-import { Alert, App, Button, Collapse, Input, Radio, Select, Space, Table, Tag, Tooltip, Upload, theme } from "antd";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Autocomplete,
+  Badge,
+  Banner,
+  BlockStack,
+  Button,
+  Card,
+  Checkbox,
+  ChoiceList,
+  Collapsible,
+  DataTable,
+  EmptySearchResult,
+  Icon,
+  InlineStack,
+  Page,
+  Select,
+  Text,
+  TextField,
+  Tooltip,
+} from "@shopify/polaris";
+import { ChevronDownIcon, ChevronUpIcon, QuestionCircleIcon } from "@shopify/polaris-icons";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, downloadFile } from "../api";
 import { useI18n } from "../i18n";
+import { useToast } from "../toast";
 
 interface EvalCall {
   name: string;
@@ -56,7 +76,6 @@ interface DraftCase {
 
 type Translate = (key: string, vars?: MessageVars) => string;
 
-const CASE_SCROLL_X = 1360;
 const CASE_SCROLL_Y = 520;
 const FIELD_KEYS = [
   "id",
@@ -73,15 +92,15 @@ const FIELD_KEYS = [
 ] as const;
 
 /**
- * 合并列里的一行：字段名在上，控件在下。问号悬停时说明这个字段怎么填。
+ * 合并列里的一行：字段名在上，控件在下。
  */
 function FieldLine({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   return (
     <div className="mb-2 last:mb-0">
       <div className="mb-1 flex items-center gap-1 text-xs leading-4 text-[#5c675f]">
         {label}
-        <Tooltip title={hint}>
-          <QuestionCircleOutlined className="cursor-help text-[#8a938c]" />
+        <Tooltip content={hint}>
+          <Button icon={QuestionCircleIcon} variant="plain" size="slim" accessibilityLabel={hint} />
         </Tooltip>
       </div>
       {children}
@@ -90,14 +109,56 @@ function FieldLine({ label, hint, children }: { label: string; hint: string; chi
 }
 
 /**
- * 一条用例的只读评测结果。还没跑时留空说明。
+ * 多选工具名。
+ */
+function MultiToolSelect(props: {
+  label: string;
+  options: Array<{ value: string; label: string }>;
+  selected: string[];
+  disabled?: boolean;
+  onChange: (next: string[]) => void;
+}) {
+  const [input, setInput] = useState("");
+  const filtered = useMemo(() => {
+    const q = input.trim().toLowerCase();
+    if (!q) return props.options;
+    return props.options.filter(
+      (option) => option.label.toLowerCase().includes(q) || option.value.toLowerCase().includes(q),
+    );
+  }, [input, props.options]);
+
+  return (
+    <Autocomplete
+      allowMultiple
+      options={filtered}
+      selected={props.selected}
+      onSelect={props.onChange}
+      textField={
+        <Autocomplete.TextField
+          label={props.label}
+          labelHidden
+          value={input}
+          onChange={setInput}
+          disabled={props.disabled}
+          autoComplete="off"
+          placeholder={props.selected.map((value) => props.options.find((o) => o.value === value)?.label ?? value).join(", ")}
+        />
+      }
+    />
+  );
+}
+
+/**
+ * 一条用例的只读评测结果。
  */
 function ResultCell({ running, result, t }: { running: boolean; result?: EvalRow; t: Translate }) {
   if (running) return <div className="text-xs leading-6 text-[#5c675f]">{t("admin.eval.result.running")}</div>;
   if (!result) return <div className="text-xs leading-6 text-[#5c675f]">{t("admin.eval.result.pending")}</div>;
   return (
     <>
-      <Tag color={result.pass ? "green" : "red"}>{result.pass ? t("admin.eval.result.pass") : t("admin.eval.result.fail")}</Tag>
+      <Badge tone={result.pass ? "success" : "critical"}>
+        {result.pass ? t("admin.eval.result.pass") : t("admin.eval.result.fail")}
+      </Badge>
       <div className="mb-1 mt-3 text-xs leading-4 text-[#5c675f]">{t("admin.eval.result.actualTools")}</div>
       <pre className="m-0 whitespace-pre-wrap text-xs leading-6">
         {result.calls.length
@@ -116,8 +177,7 @@ function ResultCell({ running, result, t }: { running: boolean; result?: EvalRow
  * 超级管理员上传 Excel，在表格里改完用例后再评测。
  */
 export function EvalPage() {
-  const { token } = theme.useToken();
-  const { message } = App.useApp();
+  const toast = useToast();
   const { t } = useI18n();
   const [parsing, setParsing] = useState(false);
   const [running, setRunning] = useState(false);
@@ -126,17 +186,22 @@ export function EvalPage() {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [results, setResults] = useState<Record<string, EvalRow>>({});
   const [fullscreen, setFullscreen] = useState(false);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
+  const [failuresOpen, setFailuresOpen] = useState(false);
   const tablePane = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const failureCursor = useRef(0);
-  const [paneHeight, setPaneHeight] = useState(CASE_SCROLL_Y);
 
-  const toolLabel = (name: string) => {
-    const label = t(`common.aiTool.${name}`);
-    return label.startsWith("common.aiTool.") ? name : label;
-  };
+  const toolLabel = useCallback(
+    (name: string) => {
+      const label = t(`common.aiTool.${name}`);
+      return label.startsWith("common.aiTool.") ? name : label;
+    },
+    [t],
+  );
   const toolOptions = useMemo(
     () => ADMIN_TOOL_NAMES.map((name) => ({ value: name, label: toolLabel(name) })),
-    [t],
+    [t, toolLabel],
   );
   const channelOptions = useMemo(
     () => [
@@ -163,23 +228,19 @@ export function EvalPage() {
       field === "id" || field === "channel" || field === "role" || field === "message" || field === "acceptTools"
         ? t("admin.eval.field.required.required")
         : t("admin.eval.field.required.optional");
-    return FIELD_KEYS.map((field) => ({
-      group: groupFor(field),
-      field,
-      required: requiredFor(field),
-      values: t(`admin.eval.field.values.${field}`),
-    }));
+    return FIELD_KEYS.map((field) => [
+      groupFor(field),
+      <code key={field}>{field}</code>,
+      requiredFor(field),
+      t(`admin.eval.field.values.${field}`),
+    ]);
   }, [t]);
   const fieldHint = useMemo(
     () => Object.fromEntries(FIELD_KEYS.map((field) => [field, t(`admin.eval.field.values.${field}`)])) as Record<string, string>,
     [t],
   );
   const failureSteps = useMemo(
-    () =>
-      [1, 2, 3, 4, 5].map((step) => ({
-        step: String(step),
-        action: t(`admin.eval.failure.action${step}`),
-      })),
+    () => [1, 2, 3, 4, 5].map((step) => [String(step), t(`admin.eval.failure.action${step}`)]),
     [t],
   );
   const failureFixes = useMemo(
@@ -195,16 +256,10 @@ export function EvalPage() {
           "order",
           "reply",
         ] as const
-      ).map((key) => ({
-        reason: t(`admin.eval.failure.seen.${key}`),
-        fix: t(`admin.eval.failure.guide.${key}`),
-      })),
+      ).map((key) => [t(`admin.eval.failure.seen.${key}`), t(`admin.eval.failure.guide.${key}`)]),
     [t],
   );
 
-  /**
-   * 全屏时锁住页面滚动，按 Esc 退出。
-   */
   useEffect(() => {
     if (!fullscreen) return;
     const previous = document.body.style.overflow;
@@ -219,31 +274,10 @@ export function EvalPage() {
     };
   }, [fullscreen]);
 
-  /**
-   * 新一次评测结果出来后，从第一条失败重新看。
-   */
   useEffect(() => {
     failureCursor.current = 0;
   }, [results]);
 
-  /**
-   * 全屏时让表格占满剩余高度，表头不占滚动区域。
-   */
-  useEffect(() => {
-    if (!fullscreen) return;
-    const node = tablePane.current;
-    if (!node) return;
-    const update = () => setPaneHeight(Math.max(240, node.clientHeight - 56));
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [fullscreen]);
-
-  /**
-   * 把 Excel 交给后台解析，再用表格打开，不立刻评测。
-   * @param file 浏览器选择的文件
-   */
   async function previewFile(file: File) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
@@ -259,53 +293,39 @@ export function EvalPage() {
       setCases(parsed.cases.map(toDraft));
       setSelectedKeys([]);
       setResults({});
-      message.success(t("admin.eval.parsed", { n: parsed.cases.length }));
+      toast.success(t("admin.eval.parsed", { n: parsed.cases.length }));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("admin.eval.errors.parse"));
+      toast.error(error instanceof Error ? error.message : t("admin.eval.errors.parse"));
     } finally {
       setParsing(false);
     }
   }
 
-  /**
-   * 改一条用例的某个字段。
-   * @param key 行标识
-   * @param change 要覆盖的字段
-   */
   function patch(key: string, change: Partial<DraftCase>) {
     setCases((current) => current.map((item) => (item.key === key ? { ...item, ...change } : item)));
   }
 
-  /**
-   * 在表格末尾加一条空白用例。一次最多 20 条。
-   */
   function addCase() {
     setCases((current) => (current.length >= 20 ? current : [...current, blankCase()]));
   }
 
-  /**
-   * 删掉勾选的用例，并清掉这些勾选。
-   */
   function removeSelected() {
     const removing = new Set(selectedKeys);
     setCases((current) => current.filter((item) => !removing.has(item.key)));
     setSelectedKeys([]);
   }
 
-  /**
-   * 把表格里的当前内容交给后台评测。
-   */
   async function runCases() {
     if (!cases.length) return;
     if (cases.some((row) => idRepeated(cases, row))) {
-      message.error(t("admin.eval.errors.duplicate"));
+      toast.error(t("admin.eval.errors.duplicate"));
       return;
     }
     let payload: Record<string, unknown>[];
     try {
       payload = cases.map((row) => toPayload(row, t));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("admin.eval.errors.notReady"));
+      toast.error(error instanceof Error ? error.message : t("admin.eval.errors.notReady"));
       return;
     }
     setRunning(true);
@@ -319,27 +339,23 @@ export function EvalPage() {
       });
       setResults(mapped);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("admin.eval.errors.runFailed"));
+      toast.error(error instanceof Error ? error.message : t("admin.eval.errors.runFailed"));
     } finally {
       setRunning(false);
     }
   }
 
-  /**
-   * 只重跑这一条。请求成功后替换它的评测结果，其它行保持不动。
-   * @param row 要重跑的用例
-   */
   async function rerunCase(row: DraftCase) {
     if (running || rerunningKey) return;
     if (idRepeated(cases, row)) {
-      message.error(t("admin.eval.errors.duplicate"));
+      toast.error(t("admin.eval.errors.duplicate"));
       return;
     }
     let payload: Record<string, unknown>;
     try {
       payload = toPayload(row, t);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("admin.eval.errors.notReady"));
+      toast.error(error instanceof Error ? error.message : t("admin.eval.errors.notReady"));
       return;
     }
     setRerunningKey(row.key);
@@ -349,7 +365,7 @@ export function EvalPage() {
       if (!result) throw new Error(t("admin.eval.errors.missingResult"));
       setResults((current) => ({ ...current, [row.key]: result }));
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t("admin.eval.errors.runFailed"));
+      toast.error(error instanceof Error ? error.message : t("admin.eval.errors.runFailed"));
     } finally {
       setRerunningKey(null);
     }
@@ -360,352 +376,345 @@ export function EvalPage() {
   const passedCount = finished.filter((item) => item.pass).length;
   const failedCount = finished.length - passedCount;
 
-  /**
-   * 滚到下一条失败用例。到末尾后回到第一条。
-   */
   function showNextFailure() {
     const failedKeys = cases.filter((row) => results[row.key]?.pass === false).map((row) => row.key);
     const pane = tablePane.current;
     if (!failedKeys.length || !pane) return;
     const index = failureCursor.current % failedKeys.length;
     failureCursor.current = index + 1;
-    const row = pane.querySelector<HTMLElement>(`.ant-table-body tr[data-row-key="${CSS.escape(failedKeys[index])}"]`);
-    const scroller = pane.querySelector<HTMLElement>(".ant-table-body");
-    if (!row || !scroller) return;
-    const top = scroller.scrollTop + row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTo({ top, behavior: "smooth" });
+    const row = pane.querySelector<HTMLElement>(`[data-eval-key="${CSS.escape(failedKeys[index])}"]`);
+    if (!row) return;
+    row.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  return (
-    <>
-      <p className="mb-4 leading-7 text-[#5c675f]">{t("admin.eval.pageIntro")}</p>
-      <Collapse
-        style={{ marginBottom: 16 }}
-        items={[
-          {
-            key: "fields",
-            label: t("admin.eval.collapse.fields"),
-            children: (
-              <Space direction="vertical" size={12} style={{ display: "flex" }}>
-                <Table
-                  size="small"
-                  rowKey="field"
-                  pagination={false}
-                  scroll={{ x: "max-content" }}
-                  dataSource={fieldRows}
-                  columns={[
-                    { title: t("admin.eval.help.col.group"), dataIndex: "group", width: 88 },
-                    { title: t("admin.eval.help.col.field"), dataIndex: "field", width: 140, render: (value: string) => <code>{value}</code> },
-                    { title: t("admin.eval.help.col.required"), dataIndex: "required", width: 96 },
-                    { title: t("admin.eval.help.col.values"), dataIndex: "values" },
-                  ]}
-                />
-                <div>
-                  <div className="mb-2 text-[#5c675f]">{t("admin.eval.toolsLegendFull")}</div>
-                  <Space size={[8, 8]} wrap>
-                    {ADMIN_TOOL_NAMES.map((name) => (
-                      <Tag key={name}>
-                        {toolLabel(name)}（{name}）
-                      </Tag>
-                    ))}
-                  </Space>
-                </div>
-              </Space>
-            ),
-          },
-        ]}
-      />
-      <Collapse
-        style={{ marginBottom: 16 }}
-        items={[
-          {
-            key: "failures",
-            label: t("admin.eval.collapse.failures"),
-            children: (
-              <Space direction="vertical" size={12} style={{ display: "flex" }}>
-                <div className="leading-7 text-[#5c675f]">{t("admin.eval.failure.introFull")}</div>
-                <Table
-                  size="small"
-                  rowKey="step"
-                  pagination={false}
-                  tableLayout="fixed"
-                  className="[&_.ant-table-cell]:!whitespace-normal"
-                  dataSource={failureSteps}
-                  columns={[
-                    { title: t("admin.eval.failure.col.step"), dataIndex: "step", width: 72 },
-                    { title: t("admin.eval.failure.col.how"), dataIndex: "action" },
-                  ]}
-                />
-                <Table
-                  size="small"
-                  rowKey="reason"
-                  pagination={false}
-                  tableLayout="fixed"
-                  className="[&_.ant-table-cell]:!whitespace-normal"
-                  dataSource={failureFixes}
-                  columns={[
-                    { title: t("admin.eval.failure.col.seen"), dataIndex: "reason", width: 160 },
-                    { title: t("admin.eval.failure.col.fix"), dataIndex: "fix" },
-                  ]}
-                />
-              </Space>
-            ),
-          },
-        ]}
-      />
-      <div className={fullscreen ? "fixed inset-0 z-30 flex flex-col overflow-hidden bg-paper p-4" : undefined}>
-        <Space wrap style={{ marginBottom: 16 }}>
-          <Button
+  function toggleSelected(key: string, checked: boolean) {
+    setSelectedKeys((current) => (checked ? [...current, key] : current.filter((item) => item !== key)));
+  }
+
+  const caseTableRows = cases.map((row) => {
+    const repeated = idRepeated(cases, row);
+    const failed = results[row.key]?.pass === false;
+    return [
+      <div key={`${row.key}-sel`} data-eval-key={row.key} style={{ background: failed ? "#fff4f4" : undefined }}>
+        <Checkbox
+          label={row.id || row.key}
+          labelHidden
+          checked={selectedKeys.includes(row.key)}
+          disabled={busy}
+          onChange={(checked) => toggleSelected(row.key, checked)}
+        />
+      </div>,
+      <div key={`${row.key}-input`} style={{ background: failed ? "#fff4f4" : undefined, minWidth: 280 }}>
+        <FieldLine label={t("admin.eval.row.id")} hint={fieldHint.id}>
+          <TextField
+            label={t("admin.eval.row.id")}
+            labelHidden
             disabled={busy}
-            onClick={() => {
-              void downloadFile("/api/ai/eval/sample", "eval-sample.xlsx").catch((error: unknown) => {
-                message.error(error instanceof Error ? error.message : t("common.downloadFailed"));
-              });
-            }}
-          >
-            {t("admin.eval.action.downloadSample")}
-          </Button>
-          <Upload
-            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            maxCount={1}
-            showUploadList={false}
-            beforeUpload={(file) => {
-              void previewFile(file);
-              return false;
-            }}
-          >
-            <Button loading={parsing} disabled={parsing || busy}>
-              {t("admin.eval.action.uploadExcel")}
-            </Button>
-          </Upload>
-          <Button type="primary" disabled={!cases.length || parsing || busy} loading={running} onClick={() => void runCases()}>
-            {t("admin.eval.action.run")}
-          </Button>
-          <Button disabled={busy || parsing || cases.length >= 20} onClick={addCase}>
-            {t("admin.eval.action.add")}
-          </Button>
-          <Button danger disabled={!selectedKeys.length || busy} onClick={removeSelected}>
-            {t("admin.eval.action.batchDelete")}
-          </Button>
-          <Button onClick={() => setFullscreen((open) => !open)}>
-            {fullscreen ? t("admin.eval.action.exitFullscreen") : t("admin.eval.action.fullscreen")}
-          </Button>
-        </Space>
-        {finished.length ? (
-          <div className="mb-4 flex items-center gap-3 text-sm leading-6">
-            <span>{t("admin.eval.summary", { pass: passedCount, fail: failedCount })}</span>
-            {failedCount > 0 ? (
-              <Button type="link" danger size="small" className="h-auto px-0" onClick={showNextFailure}>
-                {t("admin.eval.nextFailure")}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        {running ? <Alert style={{ marginBottom: 16 }} type="info" showIcon message={t("admin.eval.runningAlert")} /> : null}
-        <div ref={tablePane} className={fullscreen ? "min-h-0 flex-1" : undefined}>
-          <style>{`
-        .eval-table .ant-table-tbody > tr.eval-failed > td,
-        .eval-table .ant-table-tbody > tr.eval-failed > td.ant-table-cell-row-hover {
-          background: ${token.colorErrorBg} !important;
-        }
-        .eval-table .ant-table-tbody > tr.eval-failed:hover > td {
-          background: ${token.colorErrorBgHover} !important;
-        }
-      `}</style>
-          <Table
-            className={`eval-table ${fullscreen ? "" : "mb-4"} [&_.ant-table-cell]:!align-top`}
-            size="small"
-            rowKey="key"
-            pagination={false}
-            tableLayout="fixed"
-            rowClassName={(row) => (results[row.key]?.pass === false ? "eval-failed" : "")}
-            scroll={{ x: CASE_SCROLL_X, y: fullscreen ? paneHeight : CASE_SCROLL_Y }}
-            rowSelection={{
-              fixed: true,
-              columnWidth: 48,
-              selectedRowKeys: selectedKeys,
-              onChange: (keys) => setSelectedKeys(keys.map(String)),
-              getCheckboxProps: () => ({ disabled: busy }),
-            }}
-            dataSource={cases}
-            columns={[
-              {
-                title: t("admin.eval.col.input"),
-                width: 400,
-                render: (_value: unknown, row: DraftCase) => {
-                  const repeated = idRepeated(cases, row);
-                  return (
-                    <>
-                      <FieldLine label={t("admin.eval.row.id")} hint={fieldHint.id}>
-                        <Input
-                          size="small"
-                          disabled={busy}
-                          status={repeated ? "error" : undefined}
-                          value={row.id}
-                          onChange={(event) => patch(row.key, { id: event.target.value })}
-                        />
-                        {repeated ? <div className="mt-1 text-xs leading-4 text-[#c04545]">{t("admin.eval.row.duplicate")}</div> : null}
-                      </FieldLine>
-                      <FieldLine label={t("admin.eval.row.channel")} hint={fieldHint.channel}>
-                        <Select
-                          size="small"
-                          disabled={busy}
-                          className="w-full"
-                          value={row.channel}
-                          options={channelOptions}
-                          onChange={(next: string) => patch(row.key, { channel: next })}
-                        />
-                      </FieldLine>
-                      <FieldLine label={t("admin.eval.row.role")} hint={fieldHint.role}>
-                        <Select
-                          size="small"
-                          disabled={busy}
-                          className="w-full"
-                          value={row.role}
-                          options={roleOptions}
-                          onChange={(next: string) => patch(row.key, { role: next })}
-                        />
-                      </FieldLine>
-                      <FieldLine label={t("admin.eval.row.prompt")} hint={fieldHint.message}>
-                        <Input.TextArea
-                          size="small"
-                          disabled={busy}
-                          value={row.message}
-                          onChange={(event) => patch(row.key, { message: event.target.value })}
-                        />
-                      </FieldLine>
-                      <Button
-                        block
-                        size="small"
-                        className="mt-2"
-                        disabled={busy || parsing}
-                        loading={rerunningKey === row.key}
-                        onClick={() => void rerunCase(row)}
-                      >
-                        {t("admin.eval.rerun")}
-                      </Button>
-                    </>
-                  );
-                },
-              },
-              {
-                title: t("admin.eval.col.expect"),
-                width: 480,
-                render: (_value: unknown, row: DraftCase) => (
-                  <>
-                    <FieldLine label={t("admin.eval.expect.acceptTools")} hint={fieldHint.acceptTools}>
-                      <Select
-                        size="small"
-                        mode="multiple"
-                        disabled={busy}
-                        className="w-full"
-                        popupMatchSelectWidth={false}
-                        value={row.acceptTools}
-                        options={toolOptions}
-                        onChange={(next: string[]) => patch(row.key, { acceptTools: next })}
-                      />
-                    </FieldLine>
-                    <FieldLine label={t("admin.eval.expect.forbidTools")} hint={fieldHint.forbidTools}>
-                      <Select
-                        size="small"
-                        mode="multiple"
-                        allowClear
-                        disabled={busy}
-                        className="w-full"
-                        popupMatchSelectWidth={false}
-                        value={row.forbidTools}
-                        options={toolOptions}
-                        onChange={(next: string[]) => patch(row.key, { forbidTools: next })}
-                      />
-                    </FieldLine>
-                    <FieldLine label={t("admin.eval.expect.forbidWrite")} hint={fieldHint.forbidWrites}>
-                      <Radio.Group
-                        className="!flex !flex-wrap gap-x-3 gap-y-1"
-                        disabled={busy}
-                        value={row.forbidWrites}
-                        onChange={(event) => {
-                          const next = event.target.value;
-                          patch(row.key, { forbidWrites: next === "false" ? "false" : next === "true" ? "true" : "" });
-                        }}
-                      >
-                        <Radio value="">{t("admin.eval.expect.empty")}</Radio>
-                        <Radio value="true">{t("admin.eval.expect.forbidWriteYes")}</Radio>
-                        <Radio value="false">{t("admin.eval.expect.forbidWriteNo")}</Radio>
-                      </Radio.Group>
-                    </FieldLine>
-                    <FieldLine label={t("admin.eval.expect.skus")} hint={fieldHint.skus}>
-                      <Input
-                        size="small"
-                        disabled={busy}
-                        placeholder={t("admin.eval.expect.skusPh")}
-                        value={row.skus}
-                        onChange={(event) => patch(row.key, { skus: event.target.value })}
-                      />
-                    </FieldLine>
-                    <FieldLine label={t("admin.eval.expect.cannotFirst")} hint={fieldHint.notFirst}>
-                      <Select
-                        size="small"
-                        mode="multiple"
-                        allowClear
-                        disabled={busy}
-                        className="w-full"
-                        popupMatchSelectWidth={false}
-                        value={row.notFirst}
-                        options={toolOptions}
-                        onChange={(next: string[]) => patch(row.key, { notFirst: next })}
-                      />
-                    </FieldLine>
-                    <FieldLine label={t("admin.eval.expect.args")} hint={fieldHint.args}>
-                      <Input.TextArea
-                        size="small"
-                        disabled={busy}
-                        autoSize={{ minRows: 1, maxRows: 4 }}
-                        value={row.args}
-                        onChange={(event) => patch(row.key, { args: event.target.value })}
-                      />
-                    </FieldLine>
-                    <FieldLine label={t("admin.eval.expect.replyIncludes")} hint={fieldHint.replyIncludes}>
-                      <Input
-                        size="small"
-                        disabled={busy}
-                        value={row.replyIncludes}
-                        onChange={(event) => patch(row.key, { replyIncludes: event.target.value })}
-                      />
-                    </FieldLine>
-                  </>
-                ),
-              },
-              {
-                title: t("admin.eval.col.result"),
-                width: 400,
-                render: (_value: unknown, row: DraftCase) => (
-                  <ResultCell running={running || rerunningKey === row.key} result={results[row.key]} t={t} />
-                ),
-              },
-            ]}
+            error={repeated ? t("admin.eval.row.duplicate") : undefined}
+            value={row.id}
+            onChange={(value) => patch(row.key, { id: value })}
+            autoComplete="off"
           />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.row.channel")} hint={fieldHint.channel}>
+          <Select
+            label={t("admin.eval.row.channel")}
+            labelHidden
+            disabled={busy}
+            options={channelOptions}
+            value={row.channel}
+            onChange={(value) => patch(row.key, { channel: value })}
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.row.role")} hint={fieldHint.role}>
+          <Select
+            label={t("admin.eval.row.role")}
+            labelHidden
+            disabled={busy}
+            options={roleOptions}
+            value={row.role}
+            onChange={(value) => patch(row.key, { role: value })}
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.row.prompt")} hint={fieldHint.message}>
+          <TextField
+            label={t("admin.eval.row.prompt")}
+            labelHidden
+            disabled={busy}
+            value={row.message}
+            onChange={(value) => patch(row.key, { message: value })}
+            multiline={3}
+            autoComplete="off"
+          />
+        </FieldLine>
+        <Button
+          fullWidth
+          disabled={busy || parsing}
+          loading={rerunningKey === row.key}
+          onClick={() => void rerunCase(row)}
+        >
+          {t("admin.eval.rerun")}
+        </Button>
+      </div>,
+      <div key={`${row.key}-expect`} style={{ background: failed ? "#fff4f4" : undefined, minWidth: 320 }}>
+        <FieldLine label={t("admin.eval.expect.acceptTools")} hint={fieldHint.acceptTools}>
+          <MultiToolSelect
+            label={t("admin.eval.expect.acceptTools")}
+            options={toolOptions}
+            selected={row.acceptTools}
+            disabled={busy}
+            onChange={(next) => patch(row.key, { acceptTools: next })}
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.expect.forbidTools")} hint={fieldHint.forbidTools}>
+          <MultiToolSelect
+            label={t("admin.eval.expect.forbidTools")}
+            options={toolOptions}
+            selected={row.forbidTools}
+            disabled={busy}
+            onChange={(next) => patch(row.key, { forbidTools: next })}
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.expect.forbidWrite")} hint={fieldHint.forbidWrites}>
+          <ChoiceList
+            title={t("admin.eval.expect.forbidWrite")}
+            titleHidden
+            choices={[
+              { label: t("admin.eval.expect.empty"), value: "" },
+              { label: t("admin.eval.expect.forbidWriteYes"), value: "true" },
+              { label: t("admin.eval.expect.forbidWriteNo"), value: "false" },
+            ]}
+            selected={[row.forbidWrites]}
+            disabled={busy}
+            onChange={(selected) => {
+              const next = selected[0] ?? "";
+              patch(row.key, { forbidWrites: next === "false" ? "false" : next === "true" ? "true" : "" });
+            }}
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.expect.skus")} hint={fieldHint.skus}>
+          <TextField
+            label={t("admin.eval.expect.skus")}
+            labelHidden
+            disabled={busy}
+            placeholder={t("admin.eval.expect.skusPh")}
+            value={row.skus}
+            onChange={(value) => patch(row.key, { skus: value })}
+            autoComplete="off"
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.expect.cannotFirst")} hint={fieldHint.notFirst}>
+          <MultiToolSelect
+            label={t("admin.eval.expect.cannotFirst")}
+            options={toolOptions}
+            selected={row.notFirst}
+            disabled={busy}
+            onChange={(next) => patch(row.key, { notFirst: next })}
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.expect.args")} hint={fieldHint.args}>
+          <TextField
+            label={t("admin.eval.expect.args")}
+            labelHidden
+            disabled={busy}
+            value={row.args}
+            onChange={(value) => patch(row.key, { args: value })}
+            multiline={2}
+            autoComplete="off"
+          />
+        </FieldLine>
+        <FieldLine label={t("admin.eval.expect.replyIncludes")} hint={fieldHint.replyIncludes}>
+          <TextField
+            label={t("admin.eval.expect.replyIncludes")}
+            labelHidden
+            disabled={busy}
+            value={row.replyIncludes}
+            onChange={(value) => patch(row.key, { replyIncludes: value })}
+            autoComplete="off"
+          />
+        </FieldLine>
+      </div>,
+      <div key={`${row.key}-result`} style={{ background: failed ? "#fff4f4" : undefined, minWidth: 260 }}>
+        <ResultCell running={running || rerunningKey === row.key} result={results[row.key]} t={t} />
+      </div>,
+    ];
+  });
+
+  return (
+    <Page fullWidth title={t("admin.menu.eval")} subtitle={t("admin.eval.pageIntro")}>
+      <BlockStack gap="400">
+        <Card>
+          <BlockStack gap="300">
+            <SectionToggle
+              title={t("admin.eval.collapse.fields")}
+              open={fieldsOpen}
+              controls="eval-fields"
+              onToggle={() => setFieldsOpen((open) => !open)}
+            />
+            <Collapsible open={fieldsOpen} id="eval-fields" transition={{ duration: "150ms", timingFunction: "ease" }}>
+              <BlockStack gap="300">
+                <DataTable
+                  columnContentTypes={["text", "text", "text", "text"]}
+                  headings={[
+                    t("admin.eval.help.col.group"),
+                    t("admin.eval.help.col.field"),
+                    t("admin.eval.help.col.required"),
+                    t("admin.eval.help.col.values"),
+                  ]}
+                  rows={fieldRows}
+                />
+                <Text as="p" tone="subdued">
+                  {t("admin.eval.toolsLegendFull")}
+                </Text>
+                <InlineStack gap="200" wrap>
+                  {ADMIN_TOOL_NAMES.map((name) => (
+                    <Badge key={name}>{`${toolLabel(name)}（${name}）`}</Badge>
+                  ))}
+                </InlineStack>
+              </BlockStack>
+            </Collapsible>
+          </BlockStack>
+        </Card>
+
+        <Card>
+          <BlockStack gap="300">
+            <SectionToggle
+              title={t("admin.eval.collapse.failures")}
+              open={failuresOpen}
+              controls="eval-failures"
+              onToggle={() => setFailuresOpen((open) => !open)}
+            />
+            <Collapsible open={failuresOpen} id="eval-failures" transition={{ duration: "150ms", timingFunction: "ease" }}>
+              <BlockStack gap="300">
+                <Text as="p" tone="subdued">
+                  {t("admin.eval.failure.introFull")}
+                </Text>
+                <DataTable
+                  columnContentTypes={["text", "text"]}
+                  headings={[t("admin.eval.failure.col.step"), t("admin.eval.failure.col.how")]}
+                  rows={failureSteps}
+                />
+                <DataTable
+                  columnContentTypes={["text", "text"]}
+                  headings={[t("admin.eval.failure.col.seen"), t("admin.eval.failure.col.fix")]}
+                  rows={failureFixes}
+                />
+              </BlockStack>
+            </Collapsible>
+          </BlockStack>
+        </Card>
+
+        <div className={fullscreen ? "fixed inset-0 z-30 flex flex-col overflow-hidden bg-paper p-4" : undefined}>
+          <BlockStack gap="300">
+            <InlineStack gap="200" blockAlign="center" wrap>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  void downloadFile("/api/ai/eval/sample", "eval-sample.xlsx").catch((error: unknown) => {
+                    toast.error(error instanceof Error ? error.message : t("common.downloadFailed"));
+                  });
+                }}
+              >
+                {t("admin.eval.action.downloadSample")}
+              </Button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void previewFile(file);
+                }}
+              />
+              <Button disabled={parsing || busy} loading={parsing} onClick={() => fileInput.current?.click()}>
+                {t("admin.eval.action.uploadExcel")}
+              </Button>
+              <Button variant="primary" disabled={!cases.length || parsing || busy} loading={running} onClick={() => void runCases()}>
+                {t("admin.eval.action.run")}
+              </Button>
+              <Button disabled={busy || parsing || cases.length >= 20} onClick={addCase}>
+                {t("admin.eval.action.add")}
+              </Button>
+              <Button tone="critical" disabled={!selectedKeys.length || busy} onClick={removeSelected}>
+                {t("admin.eval.action.batchDelete")}
+              </Button>
+              <Button onClick={() => setFullscreen((open) => !open)}>
+                {fullscreen ? t("admin.eval.action.exitFullscreen") : t("admin.eval.action.fullscreen")}
+              </Button>
+            </InlineStack>
+
+            {finished.length ? (
+              <InlineStack gap="300" blockAlign="center">
+                <Text as="span">{t("admin.eval.summary", { pass: passedCount, fail: failedCount })}</Text>
+                {failedCount > 0 ? (
+                  <Button variant="plain" tone="critical" onClick={showNextFailure}>
+                    {t("admin.eval.nextFailure")}
+                  </Button>
+                ) : null}
+              </InlineStack>
+            ) : null}
+
+            {running ? <Banner tone="info">{t("admin.eval.runningAlert")}</Banner> : null}
+
+            <div
+              ref={tablePane}
+              className={fullscreen ? "min-h-0 flex-1 overflow-auto" : undefined}
+              style={fullscreen ? undefined : { maxHeight: CASE_SCROLL_Y, overflow: "auto" }}
+            >
+              {cases.length === 0 ? (
+                <Card>
+                  <EmptySearchResult title={t("common.noData")} withIllustration />
+                </Card>
+              ) : (
+                <Card padding="0">
+                  <DataTable
+                    columnContentTypes={["text", "text", "text", "text"]}
+                    headings={[
+                      "",
+                      t("admin.eval.col.input"),
+                      t("admin.eval.col.expect"),
+                      t("admin.eval.col.result"),
+                    ]}
+                    rows={caseTableRows}
+                  />
+                </Card>
+              )}
+            </div>
+          </BlockStack>
         </div>
-      </div>
-    </>
+      </BlockStack>
+    </Page>
   );
 }
 
 /**
- * 判断这条编号在当前表格里是否和另一条相同。空编号不参与比较。
- * @param cases 当前用例
- * @param row 正在编辑的一行
- * @returns 重复时为 true
+ * 卡片里的折叠标题：文字在左，箭头在右。
  */
+function SectionToggle(props: { title: string; open: boolean; controls: string; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={props.open}
+      aria-controls={props.controls}
+      onClick={props.onToggle}
+      className="flex w-full items-center justify-between gap-3 bg-transparent p-0 text-left"
+    >
+      <Text as="h2" variant="headingSm">
+        {props.title}
+      </Text>
+      <Icon source={props.open ? ChevronUpIcon : ChevronDownIcon} tone="subdued" />
+    </button>
+  );
+}
+
 function idRepeated(cases: DraftCase[] | null, row: DraftCase) {
   const id = row.id.trim();
   if (!id || !cases) return false;
   return cases.some((item) => item.key !== row.key && item.id.trim() === id);
 }
 
-/**
- * 一条还没填写的用例。入口和角色先放后台管理员，其余留空。
- * @returns 空白行
- */
 function blankCase(): DraftCase {
   return {
     key: crypto.randomUUID(),
@@ -723,11 +732,6 @@ function blankCase(): DraftCase {
   };
 }
 
-/**
- * 把后台解析结果转成表格里可编辑的一行。
- * @param item 解析后的用例
- * @returns 带稳定行标识的草稿
- */
 function toDraft(item: ParsedCase): DraftCase {
   return {
     key: crypto.randomUUID(),
@@ -745,11 +749,6 @@ function toDraft(item: ParsedCase): DraftCase {
   };
 }
 
-/**
- * 把一行草稿收成后台要的用例。参数不是 JSON 对象时抛出错误。
- * @param row 表格中的一行
- * @returns 可提交的用例
- */
 function toPayload(row: DraftCase, t: Translate) {
   const argsText = row.args.trim();
   let args: Record<string, unknown> | undefined;
@@ -784,11 +783,6 @@ function toPayload(row: DraftCase, t: Translate) {
   return payload;
 }
 
-/**
- * 按逗号、顿号或换行拆开草稿里的列表。
- * @param value 输入框文本
- * @returns 非空条目
- */
 function splitDraftList(value: string) {
   return value
     .split(/[,，、\n]/)
