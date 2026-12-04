@@ -3,6 +3,7 @@ import { ConfigModule } from "@nestjs/config";
 import { rootEnvPath } from "./common/load-env";
 import { AiModule } from "./ai/ai.module";
 import { AuthModule } from "./auth/auth.module";
+import { ErpModule } from "./erp/erp.module";
 import { GroupsModule } from "./groups/groups.module";
 import { HealthController } from "./health.controller";
 import { InventoryModule } from "./inventory/inventory.module";
@@ -22,6 +23,7 @@ import { UsersModule } from "./users/users.module";
     MetadataModule,
     InventoryModule,
     PlanningModule,
+    ErpModule,
     AiModule,
     UsersModule,
   ],

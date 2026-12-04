@@ -1,0 +1,480 @@
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { num } from "../common/numbers";
+import { PrismaService } from "../prisma/prisma.module";
+import { addDays, daysBetween, shanghaiDay } from "./dates";
+import { LedgerService } from "./ledger.service";
+import { money, movingAverage, unitCostOf } from "./money";
+import { nextDocNo } from "./numbering";
+
+/**
+ * 应收应付：发票、收付款核销和账龄。
+ */
+@Injectable()
+export class FinanceService {
+  /**
+   * 注入数据库和总账。
+   * @param prisma 数据库客户端
+   * @param ledger 总账服务
+   */
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ledger: LedgerService,
+  ) {}
+
+  /**
+   * 采购发票：勾选已入库未开票行。
+   * @param supplierCode 供应商编码
+   * @param lines 入库明细与开票数量、单价
+   * @param invoiceDate 发票日期
+   * @returns 发票
+   */
+  async createPurchaseInvoice(
+    supplierCode: string,
+    lines: Array<{ stockLineId: string; qty: number; price?: number }>,
+    invoiceDate = new Date(),
+  ) {
+    if (!lines.length) throw new BadRequestException("至少需要一行明细");
+    const supplier = await this.prisma.supplier.findUnique({ where: { code: supplierCode } });
+    if (!supplier) throw new NotFoundException("供应商不存在");
+
+    return this.prisma.$transaction(async (tx) => {
+      let subtotal = 0;
+      let tax = 0;
+      const created = [];
+      for (const line of lines) {
+        const stockLine = await tx.stockDocumentLine.findUnique({
+          where: { id: line.stockLineId },
+          include: { document: true, item: true },
+        });
+        if (!stockLine || stockLine.document.sourceType !== "purchase_receipt") {
+          throw new BadRequestException("只能对采购入库明细开票");
+        }
+        const open = num(stockLine.qty) - num(stockLine.invoicedQty) - num(stockLine.returnedQty);
+        if (line.qty <= 0 || line.qty > open + 1e-9) throw new BadRequestException("开票数量不合法");
+        const price = line.price ?? num(stockLine.price);
+        const taxRate = num(stockLine.taxRate);
+        const lineSub = money(line.qty * price);
+        const lineTax = money(lineSub * taxRate);
+        subtotal = money(subtotal + lineSub);
+        tax = money(tax + lineTax);
+        created.push({ stockLine, qty: line.qty, price, taxRate, lineSub });
+        await tx.stockDocumentLine.update({
+          where: { id: stockLine.id },
+          data: { invoicedQty: num(stockLine.invoicedQty) + line.qty },
+        });
+
+        const estimate = num(stockLine.price);
+        if (Math.abs(price - estimate) > 0.0001) {
+          const balance = await tx.inventoryBalance.findUnique({
+            where: {
+              warehouseId_itemId: {
+                warehouseId: stockLine.document.warehouseId,
+                itemId: stockLine.itemId,
+              },
+            },
+          });
+          const onHand = num(balance?.onHand);
+          const diff = money((price - estimate) * line.qty);
+          if (onHand > 1e-9) {
+            const next = movingAverage(onHand, num(stockLine.item.unitCost), 0, 0);
+            const adjusted = unitCostOf(num(stockLine.item.unitCost) + diff / onHand);
+            await tx.item.update({ where: { id: stockLine.itemId }, data: { unitCost: adjusted } });
+            void next;
+          }
+        }
+      }
+
+      const total = money(subtotal + tax);
+      const dueDate = new Date(`${addDays(shanghaiDay(invoiceDate), supplier.paymentTermDays)}T00:00:00.000Z`);
+      const invoice = await tx.purchaseInvoice.create({
+        data: {
+          docNo: await nextDocNo(tx, "PI"),
+          supplierId: supplier.id,
+          invoiceDate,
+          dueDate,
+          subtotal,
+          tax,
+          total,
+          status: "open",
+          lines: {
+            create: created.map((row) => ({
+              stockLineId: row.stockLine.id,
+              qty: row.qty,
+              price: row.price,
+              taxRate: row.taxRate,
+            })),
+          },
+        },
+      });
+
+      await this.ledger.post(tx, {
+        date: invoiceDate,
+        sourceType: "purchase_invoice",
+        sourceId: invoice.id,
+        memo: `采购发票 ${invoice.docNo}`,
+        lines: [
+          { code: "2203", debit: subtotal, credit: 0 },
+          { code: "2221", debit: tax, credit: 0 },
+          { code: "2202", debit: 0, credit: total },
+        ],
+      });
+
+      const full = await tx.purchaseInvoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+        include: { supplier: true, lines: true },
+      });
+      return {
+        id: full.id,
+        docNo: full.docNo,
+        status: full.status,
+        supplier: { code: full.supplier.code, name: full.supplier.name },
+        subtotal: num(full.subtotal),
+        tax: num(full.tax),
+        total: num(full.total),
+        paid: num(full.paid),
+        invoiceDate: shanghaiDay(full.invoiceDate),
+        dueDate: shanghaiDay(full.dueDate),
+        lines: full.lines.map((line) => ({
+          id: line.id,
+          stockLineId: line.stockLineId,
+          qty: num(line.qty),
+          price: num(line.price),
+          taxRate: num(line.taxRate),
+        })),
+      };
+    });
+  }
+
+  /**
+   * 销售发票：勾选已出库未开票行。
+   * @param customerCode 客户编码
+   * @param lines 出库明细与开票数量、单价
+   * @param invoiceDate 发票日期
+   * @returns 发票
+   */
+  async createSalesInvoice(
+    customerCode: string,
+    lines: Array<{ stockLineId: string; qty: number; price?: number }>,
+    invoiceDate = new Date(),
+  ) {
+    if (!lines.length) throw new BadRequestException("至少需要一行明细");
+    const customer = await this.prisma.customer.findUnique({ where: { code: customerCode } });
+    if (!customer) throw new NotFoundException("客户不存在");
+
+    return this.prisma.$transaction(async (tx) => {
+      let subtotal = 0;
+      let tax = 0;
+      const created = [];
+      for (const line of lines) {
+        const stockLine = await tx.stockDocumentLine.findUnique({
+          where: { id: line.stockLineId },
+          include: { document: true },
+        });
+        if (!stockLine || stockLine.document.sourceType !== "sales_delivery") {
+          throw new BadRequestException("只能对销售出库明细开票");
+        }
+        const open = num(stockLine.qty) - num(stockLine.invoicedQty) - num(stockLine.returnedQty);
+        if (line.qty <= 0 || line.qty > open + 1e-9) throw new BadRequestException("开票数量不合法");
+        const price = line.price ?? num(stockLine.price);
+        const taxRate = num(stockLine.taxRate);
+        const lineSub = money(line.qty * price);
+        const lineTax = money(lineSub * taxRate);
+        subtotal = money(subtotal + lineSub);
+        tax = money(tax + lineTax);
+        created.push({ stockLine, qty: line.qty, price, taxRate });
+        await tx.stockDocumentLine.update({
+          where: { id: stockLine.id },
+          data: { invoicedQty: num(stockLine.invoicedQty) + line.qty },
+        });
+      }
+
+      const total = money(subtotal + tax);
+      const dueDate = new Date(`${addDays(shanghaiDay(invoiceDate), customer.paymentTermDays)}T00:00:00.000Z`);
+      const invoice = await tx.salesInvoice.create({
+        data: {
+          docNo: await nextDocNo(tx, "SI"),
+          customerId: customer.id,
+          invoiceDate,
+          dueDate,
+          subtotal,
+          tax,
+          total,
+          status: "open",
+          lines: {
+            create: created.map((row) => ({
+              stockLineId: row.stockLine.id,
+              qty: row.qty,
+              price: row.price,
+              taxRate: row.taxRate,
+            })),
+          },
+        },
+      });
+
+      await this.ledger.post(tx, {
+        date: invoiceDate,
+        sourceType: "sales_invoice",
+        sourceId: invoice.id,
+        memo: `销售发票 ${invoice.docNo}`,
+        lines: [
+          { code: "1122", debit: total, credit: 0 },
+          { code: "6001", debit: 0, credit: subtotal },
+          { code: "2221", debit: 0, credit: tax },
+        ],
+      });
+
+      const full = await tx.salesInvoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+        include: { customer: true, lines: true },
+      });
+      return {
+        id: full.id,
+        docNo: full.docNo,
+        status: full.status,
+        customer: { code: full.customer.code, name: full.customer.name },
+        subtotal: num(full.subtotal),
+        tax: num(full.tax),
+        total: num(full.total),
+        paid: num(full.paid),
+        invoiceDate: shanghaiDay(full.invoiceDate),
+        dueDate: shanghaiDay(full.dueDate),
+        lines: full.lines.map((line) => ({
+          id: line.id,
+          stockLineId: line.stockLineId,
+          qty: num(line.qty),
+          price: num(line.price),
+          taxRate: num(line.taxRate),
+        })),
+      };
+    });
+  }
+
+  /**
+   * 付款并核销采购发票。
+   * @param supplierCode 供应商编码
+   * @param amount 付款金额
+   * @param allocations 发票核销
+   * @param payDate 付款日期
+   * @returns 付款单
+   */
+  async paySupplier(
+    supplierCode: string,
+    amount: number,
+    allocations: Array<{ invoiceId: string; amount: number }>,
+    payDate = new Date(),
+  ) {
+    const supplier = await this.prisma.supplier.findUnique({ where: { code: supplierCode } });
+    if (!supplier) throw new NotFoundException("供应商不存在");
+    if (amount <= 0) throw new BadRequestException("付款金额必须大于 0");
+    const allocated = money(allocations.reduce((sum, row) => sum + row.amount, 0));
+    if (Math.abs(allocated - amount) > 0.001) throw new BadRequestException("核销合计必须等于付款金额");
+
+    return this.prisma.$transaction(async (tx) => {
+      for (const row of allocations) {
+        const invoice = await tx.purchaseInvoice.findUnique({ where: { id: row.invoiceId } });
+        if (!invoice || invoice.supplierId !== supplier.id) throw new NotFoundException("应付发票不存在");
+        const open = num(invoice.total) - num(invoice.paid);
+        if (row.amount <= 0 || row.amount > open + 0.001) throw new BadRequestException("核销金额不合法");
+        const paid = money(num(invoice.paid) + row.amount);
+        await tx.purchaseInvoice.update({
+          where: { id: invoice.id },
+          data: {
+            paid,
+            status: paid + 0.001 >= num(invoice.total) ? "paid" : "partial",
+          },
+        });
+      }
+      const payment = await tx.supplierPayment.create({
+        data: {
+          docNo: await nextDocNo(tx, "SP"),
+          supplierId: supplier.id,
+          payDate,
+          amount,
+          allocations: { create: allocations },
+        },
+      });
+      await this.ledger.post(tx, {
+        date: payDate,
+        sourceType: "supplier_payment",
+        sourceId: payment.id,
+        memo: `付款 ${payment.docNo}`,
+        lines: [
+          { code: "2202", debit: amount, credit: 0 },
+          { code: "1002", debit: 0, credit: amount },
+        ],
+      });
+      return {
+        id: payment.id,
+        docNo: payment.docNo,
+        amount,
+        allocations,
+      };
+    });
+  }
+
+  /**
+   * 收款并核销销售发票。
+   * @param customerCode 客户编码
+   * @param amount 收款金额
+   * @param allocations 发票核销
+   * @param receiptDate 收款日期
+   * @returns 收款单
+   */
+  async receiveCustomer(
+    customerCode: string,
+    amount: number,
+    allocations: Array<{ invoiceId: string; amount: number }>,
+    receiptDate = new Date(),
+  ) {
+    const customer = await this.prisma.customer.findUnique({ where: { code: customerCode } });
+    if (!customer) throw new NotFoundException("客户不存在");
+    if (amount <= 0) throw new BadRequestException("收款金额必须大于 0");
+    const allocated = money(allocations.reduce((sum, row) => sum + row.amount, 0));
+    if (Math.abs(allocated - amount) > 0.001) throw new BadRequestException("核销合计必须等于收款金额");
+
+    return this.prisma.$transaction(async (tx) => {
+      for (const row of allocations) {
+        const invoice = await tx.salesInvoice.findUnique({ where: { id: row.invoiceId } });
+        if (!invoice || invoice.customerId !== customer.id) throw new NotFoundException("应收发票不存在");
+        const open = num(invoice.total) - num(invoice.paid);
+        if (row.amount <= 0 || row.amount > open + 0.001) throw new BadRequestException("核销金额不合法");
+        const paid = money(num(invoice.paid) + row.amount);
+        await tx.salesInvoice.update({
+          where: { id: invoice.id },
+          data: {
+            paid,
+            status: paid + 0.001 >= num(invoice.total) ? "paid" : "partial",
+          },
+        });
+      }
+      const receipt = await tx.customerReceipt.create({
+        data: {
+          docNo: await nextDocNo(tx, "CR"),
+          customerId: customer.id,
+          receiptDate,
+          amount,
+          allocations: { create: allocations },
+        },
+      });
+      await this.ledger.post(tx, {
+        date: receiptDate,
+        sourceType: "customer_receipt",
+        sourceId: receipt.id,
+        memo: `收款 ${receipt.docNo}`,
+        lines: [
+          { code: "1002", debit: amount, credit: 0 },
+          { code: "1122", debit: 0, credit: amount },
+        ],
+      });
+      return {
+        id: receipt.id,
+        docNo: receipt.docNo,
+        amount,
+        allocations,
+      };
+    });
+  }
+
+  /**
+   * 客户账龄。从发票日期起按账期计算逾期天数。
+   * @returns 未核销应收
+   */
+  async customerAging(asOf = new Date()) {
+    const today = shanghaiDay(asOf);
+    const rows = await this.prisma.salesInvoice.findMany({
+      where: { status: { in: ["open", "partial"] } },
+      include: { customer: true },
+      orderBy: { invoiceDate: "asc" },
+    });
+    return rows.map((row) => {
+      const open = money(num(row.total) - num(row.paid));
+      const due = shanghaiDay(row.dueDate);
+      const overdueDays = Math.max(0, daysBetween(today, due));
+      return {
+        invoiceId: row.id,
+        docNo: row.docNo,
+        customer: { code: row.customer.code, name: row.customer.name },
+        open,
+        dueDate: due,
+        overdueDays,
+        paymentTermDays: row.customer.paymentTermDays,
+      };
+    });
+  }
+
+  /**
+   * 供应商账龄。
+   * @returns 未核销应付
+   */
+  async supplierAging(asOf = new Date()) {
+    const today = shanghaiDay(asOf);
+    const rows = await this.prisma.purchaseInvoice.findMany({
+      where: { status: { in: ["open", "partial"] } },
+      include: { supplier: true },
+      orderBy: { invoiceDate: "asc" },
+    });
+    return rows.map((row) => {
+      const open = money(num(row.total) - num(row.paid));
+      const due = shanghaiDay(row.dueDate);
+      const overdueDays = Math.max(0, daysBetween(today, due));
+      return {
+        invoiceId: row.id,
+        docNo: row.docNo,
+        supplier: { code: row.supplier.code, name: row.supplier.name },
+        open,
+        dueDate: due,
+        overdueDays,
+        paymentTermDays: row.supplier.paymentTermDays,
+      };
+    });
+  }
+
+  /**
+   * 列出采购发票。
+   * @returns 发票列表
+   */
+  async listPurchaseInvoices() {
+    const rows = await this.prisma.purchaseInvoice.findMany({
+      orderBy: { invoiceDate: "desc" },
+      include: { supplier: true },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      docNo: row.docNo,
+      status: row.status,
+      supplier: { code: row.supplier.code, name: row.supplier.name },
+      subtotal: num(row.subtotal),
+      tax: num(row.tax),
+      total: num(row.total),
+      paid: num(row.paid),
+      open: money(num(row.total) - num(row.paid)),
+      invoiceDate: shanghaiDay(row.invoiceDate),
+      dueDate: shanghaiDay(row.dueDate),
+    }));
+  }
+
+  /**
+   * 列出销售发票。
+   * @returns 发票列表
+   */
+  async listSalesInvoices() {
+    const rows = await this.prisma.salesInvoice.findMany({
+      orderBy: { invoiceDate: "desc" },
+      include: { customer: true },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      docNo: row.docNo,
+      status: row.status,
+      customer: { code: row.customer.code, name: row.customer.name },
+      subtotal: num(row.subtotal),
+      tax: num(row.tax),
+      total: num(row.total),
+      paid: num(row.paid),
+      open: money(num(row.total) - num(row.paid)),
+      invoiceDate: shanghaiDay(row.invoiceDate),
+      dueDate: shanghaiDay(row.dueDate),
+    }));
+  }
+
+}

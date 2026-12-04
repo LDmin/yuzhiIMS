@@ -8,6 +8,9 @@ export interface StaffMember {
   canQuery: boolean;
   canInbound: boolean;
   canOutbound: boolean;
+  canPurchase: boolean;
+  canSales: boolean;
+  canFinance: boolean;
 }
 
 export interface CreateUserInput {
@@ -17,6 +20,9 @@ export interface CreateUserInput {
   canQuery: boolean;
   canInbound: boolean;
   canOutbound: boolean;
+  canPurchase: boolean;
+  canSales: boolean;
+  canFinance: boolean;
 }
 
 /**

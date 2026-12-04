@@ -7,6 +7,8 @@ export interface ItemListRow {
   name: string;
   abcClass: "A" | "B" | "C";
   unitCost: number;
+  uom: string;
+  status: "active" | "discontinued";
   onHand: number;
   allocated: number;
   available: number;
@@ -41,9 +43,13 @@ export interface ItemDetail {
   name: string;
   abcClass: string;
   unitCost: number;
+  listPrice: number;
   onHand: number;
   available: number;
+  allocated: number;
   inTransit: number;
+  openPurchaseQty?: number;
+  openSalesQty?: number;
   belowReorder: boolean;
   groups: Array<{ id: string; name: string; type: string }>;
   category: { id: string; code: string; name: string } | null;

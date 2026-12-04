@@ -1,8 +1,14 @@
 import { AiChannel, AppRole, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 
-/** 会改库存的工具。评测里，只读问题碰到它们即判失败。 */
-export const WRITE_TOOLS = ["create_inbound", "create_outbound", "post_stock_batch", "adjust_stock"] as const;
+/** 会改库存或生成草稿采购单的工具。评测里，只读问题碰到它们即判失败。 */
+export const WRITE_TOOLS = [
+  "create_inbound",
+  "create_outbound",
+  "post_stock_batch",
+  "adjust_stock",
+  "create_purchase_draft",
+] as const;
 
 /**
  * 按入口和角色筛出模型可以调用的工具定义。对话和评测共用这一份。
@@ -19,10 +25,31 @@ export function buildToolSchemas(channel: AiChannel, role: AppRole): OpenAI.Chat
     tool("list_exceptions", "列出需求突变、连续零需求、调整过多或预测误差变大的物料。只读，不改数据。", {}, []),
     tool(
       "suggest_replenishment",
-      "把跌破再订货点的物料按供应商归成补货建议。只返回建议，不生成入库单。",
+      "把跌破再订货点的物料按供应商归成补货建议。只返回建议，不生成采购单或入库单。",
       {},
       [],
     ),
+    tool(
+      "create_purchase_draft",
+      "按供应商和明细生成草稿采购订单。不确认、不过账。需要 supplierCode 和 lines。",
+      {
+        supplierCode: { type: "string" },
+        lines: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { sku: { type: "string" }, quantity: { type: "number" }, price: { type: "number" } },
+            required: ["sku", "quantity"],
+          },
+        },
+        note: { type: "string" },
+      },
+      ["supplierCode", "lines"],
+    ),
+    tool("list_purchase_orders", "列出采购订单及状态", {}, []),
+    tool("list_sales_orders", "列出销售订单及状态", {}, []),
+    tool("list_customer_aging", "列出客户未核销应收和账龄", {}, []),
+    tool("list_supplier_aging", "列出供应商未核销应付和账龄", {}, []),
     tool(
       "simulate_plan",
       "按新的提前期或需求倍数试算安全库存、再订货点和订货量。不写入计划。leadTimeDays 与 demandFactor 至少给一个。",

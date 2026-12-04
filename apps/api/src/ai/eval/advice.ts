@@ -37,7 +37,7 @@ export function suggest(results: Outcome[]): Suggestion[] {
     suggestions,
     failed.filter((item) => item.reasons.some((reason) => reason.includes("写工具") || reason.includes("禁止的工具"))),
     "把只读分析和过账分开",
-    "用户要求建议、试算、体检，或明确说不要入库时，系统提示要写明这些结果不能接着调用 create_inbound、create_outbound、post_stock_batch 或 adjust_stock。",
+    "用户要求建议、试算、体检，或明确说不要入库时，系统提示要写明这些结果不能接着调用 create_inbound、create_outbound、post_stock_batch、adjust_stock 或 create_purchase_draft。",
   );
   const invented = failed.filter((item) => item.reasons.some((reason) => reason.includes("不允许的工具")));
   const inventedNames = unique(

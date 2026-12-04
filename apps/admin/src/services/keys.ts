@@ -10,4 +10,10 @@ export const queryKeys = {
   users: ["users"] as const,
   metadata: ["metadata"] as const,
   prompts: ["prompts"] as const,
+  customers: ["customers"] as const,
+  purchaseOrders: ["purchaseOrders"] as const,
+  salesOrders: ["salesOrders"] as const,
+  purchaseInvoices: ["purchaseInvoices"] as const,
+  salesInvoices: ["salesInvoices"] as const,
+  trialBalance: ["trialBalance"] as const,
 };

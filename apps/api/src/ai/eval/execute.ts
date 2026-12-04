@@ -158,6 +158,8 @@ async function previewTool(name: string, args: Record<string, unknown>, prisma: 
   }
   if (name === "get_reorder_suggestions" || name === "list_exceptions" || name === "audit_master_data") return [];
   if (name === "suggest_replenishment") return { saved: false, groups: [] };
+  if (name === "list_purchase_orders" || name === "list_sales_orders") return [];
+  if (name === "list_customer_aging" || name === "list_supplier_aging") return [];
   if (name === "create_download") return { fileId: "eval", filename: "eval.csv" };
   const sku = String(args.sku ?? "");
   const item = sku ? await prisma.item.findUnique({ where: { sku }, select: { sku: true, name: true } }) : null;

@@ -26,10 +26,13 @@ type UserRecord = {
   canQuery: boolean;
   canInbound: boolean;
   canOutbound: boolean;
+  canPurchase: boolean;
+  canSales: boolean;
+  canFinance: boolean;
 };
 
 /**
- * 把数据库用户收成接口返回的资料。管理员始终拥有查询和出入库权限。
+ * 把数据库用户收成接口返回的资料。管理员始终拥有查询、出入库、采购、销售和财务权限。
  * @param user 数据库中的用户
  * @returns 不含密码的用户资料
  */
@@ -44,6 +47,9 @@ export function presentUser(user: UserRecord): AuthUser {
     canQuery: admin || user.canQuery,
     canInbound: admin || user.canInbound,
     canOutbound: admin || user.canOutbound,
+    canPurchase: admin || user.canPurchase,
+    canSales: admin || user.canSales,
+    canFinance: admin || user.canFinance,
   };
 }
 

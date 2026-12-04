@@ -4,7 +4,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
 }
 
 enum UserRole {
@@ -70,6 +70,61 @@ enum StockDocSource {
   simulate
 }
 
+enum DocSourceType {
+  manual
+  purchase_receipt
+  sales_delivery
+  transfer
+  purchase_return
+  sales_return
+}
+
+enum PurchaseOrderStatus {
+  draft
+  confirmed
+  partial
+  received
+  closed
+  cancelled
+}
+
+enum SalesOrderStatus {
+  draft
+  confirmed
+  partial
+  shipped
+  closed
+  cancelled
+}
+
+enum TransferStatus {
+  posted
+}
+
+enum ReturnKind {
+  purchase
+  sales
+}
+
+enum InvoiceStatus {
+  open
+  partial
+  paid
+}
+
+enum PeriodStatus {
+  open
+  closed
+}
+
+enum AccountCategory {
+  asset
+  liability
+  equity
+  income
+  expense
+}
+
 enum AiChannel {
   admin
   portal
@@ -84,12 +139,17 @@ model User {
   canQuery      Boolean          @default(true) @map("can_query")
   canInbound    Boolean          @default(false) @map("can_inbound")
   canOutbound   Boolean          @default(false) @map("can_outbound")
+  canPurchase   Boolean          @default(false) @map("can_purchase")
+  canSales      Boolean          @default(false) @map("can_sales")
+  canFinance    Boolean          @default(false) @map("can_finance")
   createdAt     DateTime         @default(now()) @map("created_at")
   accounts      Account[]
   ssoTickets    SsoTicket[]
   documents     StockDocument[]
   conversations AiConversation[]
   aiFiles       AiFile[]
+  purchaseOrders PurchaseOrder[]
+  salesOrders    SalesOrder[]
 
   @@map("users")
 }
@@ -160,22 +220,44 @@ model MetadataValue {
 }
 
 model Warehouse {
-  id        String             @id @default(cuid())
-  code      String             @unique
-  name      String            
-  balances  InventoryBalance[]
-  documents StockDocument[]
+  id              String             @id @default(cuid())
+  code            String             @unique
+  name            String
+  balances        InventoryBalance[]
+  documents       StockDocument[]
+  purchaseOrders  PurchaseOrder[]
+  salesOrders     SalesOrder[]
+  transfersFrom   TransferOrder[]    @relation("TransferFrom")
+  transfersTo     TransferOrder[]    @relation("TransferTo")
 
   @@map("warehouses")
 }
 
 model Supplier {
-  id    String         @id @default(cuid())
-  code  String         @unique
-  name  String        
-  items ItemSupplier[]
+  id               String            @id @default(cuid())
+  code             String            @unique
+  name             String
+  contact          String?
+  paymentTermDays  Int               @default(0) @map("payment_term_days")
+  items            ItemSupplier[]
+  purchaseOrders   PurchaseOrder[]
+  purchaseInvoices PurchaseInvoice[]
+  payments         SupplierPayment[]
 
   @@map("suppliers")
+}
+
+model Customer {
+  id              String         @id @default(cuid())
+  code            String         @unique
+  name            String
+  contact         String?
+  paymentTermDays Int            @default(0) @map("payment_term_days")
+  salesOrders     SalesOrder[]
+  salesInvoices   SalesInvoice[]
+  receipts        CustomerReceipt[]
+
+  @@map("customers")
 }
 
 model ItemGroup {
@@ -195,6 +277,7 @@ model Item {
   name       String                
   abcClass   AbcClass               @map("abc_class")
   unitCost   Decimal                @map("unit_cost")
+  listPrice  Decimal                @default(0) @map("list_price")
   uom        String                 @default("件")
   status     ItemStatus             @default(active)
   createdAt  DateTime               @default(now()) @map("created_at")
@@ -208,8 +291,11 @@ model Item {
   txns       InventoryTransaction[]
   runs       ForecastRun[]
   snapshots  PlanningSnapshot[]
-  metadata   MetadataValue[]
-  images     ItemImage[]
+  metadata       MetadataValue[]
+  images         ItemImage[]
+  purchaseLines  PurchaseOrderLine[]
+  salesLines     SalesOrderLine[]
+  transferLines  TransferOrderLine[]
 
   @@map("items")
 }
@@ -230,7 +316,8 @@ model ItemSupplier {
   itemId       String   @map("item_id")
   supplierId   String   @map("supplier_id")
   leadTimeDays Int      @map("lead_time_days")
-  moq          Decimal 
+  moq          Decimal
+  price        Decimal  @default(0)
   isPrimary    Boolean  @default(false) @map("is_primary")
   item         Item     @relation(fields: [itemId], references: [id])
   supplier     Supplier @relation(fields: [supplierId], references: [id])
@@ -383,7 +470,9 @@ model StockDocument {
   type           StockDocType
   source         StockDocSource
   warehouseId    String                   @map("warehouse_id")
-  note           String?                 
+  sourceType     DocSourceType            @default(manual) @map("source_type")
+  sourceId       String?                  @map("source_id")
+  note           String?
   createdById    String?                  @map("created_by_id")
   conversationId String?                  @map("conversation_id")
   createdAt      DateTime                 @default(now()) @map("created_at")
@@ -391,17 +480,27 @@ model StockDocument {
   createdBy      User?                    @relation(fields: [createdById], references: [id])
   lines          StockDocumentLine[]
   transactions   InventoryTransaction[]
+  returns        StockReturn[]
 
   @@map("stock_documents")
 }
 
 model StockDocumentLine {
-  id         String        @id @default(cuid())
-  documentId String        @map("document_id")
-  itemId     String        @map("item_id")
-  qty        Decimal      
-  document   StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  item       Item          @relation(fields: [itemId], references: [id])
+  id                   String                @id @default(cuid())
+  documentId           String                @map("document_id")
+  itemId               String                @map("item_id")
+  qty                  Decimal
+  price                Decimal               @default(0)
+  taxRate              Decimal               @default(0) @map("tax_rate")
+  unitCost             Decimal               @default(0) @map("unit_cost")
+  invoicedQty          Decimal               @default(0) @map("invoiced_qty")
+  returnedQty          Decimal               @default(0) @map("returned_qty")
+  orderLineId          String?               @map("order_line_id")
+  document             StockDocument         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  item                 Item                  @relation(fields: [itemId], references: [id])
+  purchaseInvoiceLines PurchaseInvoiceLine[]
+  salesInvoiceLines    SalesInvoiceLine[]
+  returnLines          StockReturnLine[]
 
   @@map("stock_document_lines")
 }
@@ -479,4 +578,285 @@ model AiToolCall {
   conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@map("ai_tool_calls")
+}
+
+model DocSequence {
+  id     String @id @default(cuid())
+  prefix String
+  dayKey String @map("day_key")
+  seq    Int    @default(0)
+
+  @@unique([prefix, dayKey])
+  @@map("doc_sequences")
+}
+
+model PurchaseOrder {
+  id          String              @id @default(cuid())
+  docNo       String              @unique @map("doc_no")
+  supplierId  String              @map("supplier_id")
+  warehouseId String              @map("warehouse_id")
+  status      PurchaseOrderStatus @default(draft)
+  note        String?
+  createdById String?             @map("created_by_id")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  supplier    Supplier            @relation(fields: [supplierId], references: [id])
+  warehouse   Warehouse           @relation(fields: [warehouseId], references: [id])
+  createdBy   User?               @relation(fields: [createdById], references: [id])
+  lines       PurchaseOrderLine[]
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id          String        @id @default(cuid())
+  orderId     String        @map("order_id")
+  itemId      String        @map("item_id")
+  qty         Decimal
+  receivedQty Decimal       @default(0) @map("received_qty")
+  price       Decimal
+  taxRate     Decimal       @default(0.13) @map("tax_rate")
+  order       PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item        Item          @relation(fields: [itemId], references: [id])
+
+  @@map("purchase_order_lines")
+}
+
+model SalesOrder {
+  id          String           @id @default(cuid())
+  docNo       String           @unique @map("doc_no")
+  customerId  String           @map("customer_id")
+  warehouseId String           @map("warehouse_id")
+  status      SalesOrderStatus @default(draft)
+  note        String?
+  createdById String?          @map("created_by_id")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  customer    Customer         @relation(fields: [customerId], references: [id])
+  warehouse   Warehouse        @relation(fields: [warehouseId], references: [id])
+  createdBy   User?            @relation(fields: [createdById], references: [id])
+  lines       SalesOrderLine[]
+
+  @@map("sales_orders")
+}
+
+model SalesOrderLine {
+  id         String     @id @default(cuid())
+  orderId    String     @map("order_id")
+  itemId     String     @map("item_id")
+  qty        Decimal
+  shippedQty Decimal    @default(0) @map("shipped_qty")
+  price      Decimal
+  taxRate    Decimal    @default(0.13) @map("tax_rate")
+  order      SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item       Item       @relation(fields: [itemId], references: [id])
+
+  @@map("sales_order_lines")
+}
+
+model TransferOrder {
+  id              String            @id @default(cuid())
+  docNo           String            @unique @map("doc_no")
+  fromWarehouseId String            @map("from_warehouse_id")
+  toWarehouseId   String            @map("to_warehouse_id")
+  status          TransferStatus    @default(posted)
+  note            String?
+  createdAt       DateTime          @default(now()) @map("created_at")
+  fromWarehouse   Warehouse         @relation("TransferFrom", fields: [fromWarehouseId], references: [id])
+  toWarehouse     Warehouse         @relation("TransferTo", fields: [toWarehouseId], references: [id])
+  lines           TransferOrderLine[]
+
+  @@map("transfer_orders")
+}
+
+model TransferOrderLine {
+  id       String        @id @default(cuid())
+  orderId  String        @map("order_id")
+  itemId   String        @map("item_id")
+  qty      Decimal
+  order    TransferOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item     Item          @relation(fields: [itemId], references: [id])
+
+  @@map("transfer_order_lines")
+}
+
+model StockReturn {
+  id              String           @id @default(cuid())
+  docNo           String           @unique @map("doc_no")
+  kind            ReturnKind
+  stockDocumentId String           @map("stock_document_id")
+  note            String?
+  createdAt       DateTime         @default(now()) @map("created_at")
+  document        StockDocument    @relation(fields: [stockDocumentId], references: [id])
+  lines           StockReturnLine[]
+
+  @@map("stock_returns")
+}
+
+model StockReturnLine {
+  id          String            @id @default(cuid())
+  returnId    String            @map("return_id")
+  stockLineId String            @map("stock_line_id")
+  qty         Decimal
+  price       Decimal
+  returnDoc   StockReturn       @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  stockLine   StockDocumentLine @relation(fields: [stockLineId], references: [id])
+
+  @@map("stock_return_lines")
+}
+
+model PurchaseInvoice {
+  id          String                @id @default(cuid())
+  docNo       String                @unique @map("doc_no")
+  supplierId  String                @map("supplier_id")
+  invoiceDate DateTime              @map("invoice_date")
+  dueDate     DateTime              @map("due_date")
+  subtotal    Decimal
+  tax         Decimal
+  total       Decimal
+  paid        Decimal               @default(0)
+  status      InvoiceStatus         @default(open)
+  supplier    Supplier              @relation(fields: [supplierId], references: [id])
+  lines       PurchaseInvoiceLine[]
+  allocations PaymentAllocation[]
+
+  @@map("purchase_invoices")
+}
+
+model PurchaseInvoiceLine {
+  id          String            @id @default(cuid())
+  invoiceId   String            @map("invoice_id")
+  stockLineId String            @map("stock_line_id")
+  qty         Decimal
+  price       Decimal
+  taxRate     Decimal           @map("tax_rate")
+  invoice     PurchaseInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  stockLine   StockDocumentLine @relation(fields: [stockLineId], references: [id])
+
+  @@map("purchase_invoice_lines")
+}
+
+model SalesInvoice {
+  id          String              @id @default(cuid())
+  docNo       String              @unique @map("doc_no")
+  customerId  String              @map("customer_id")
+  invoiceDate DateTime            @map("invoice_date")
+  dueDate     DateTime            @map("due_date")
+  subtotal    Decimal
+  tax         Decimal
+  total       Decimal
+  paid        Decimal             @default(0)
+  status      InvoiceStatus       @default(open)
+  customer    Customer            @relation(fields: [customerId], references: [id])
+  lines       SalesInvoiceLine[]
+  allocations ReceiptAllocation[]
+
+  @@map("sales_invoices")
+}
+
+model SalesInvoiceLine {
+  id          String            @id @default(cuid())
+  invoiceId   String            @map("invoice_id")
+  stockLineId String            @map("stock_line_id")
+  qty         Decimal
+  price       Decimal
+  taxRate     Decimal           @map("tax_rate")
+  invoice     SalesInvoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  stockLine   StockDocumentLine @relation(fields: [stockLineId], references: [id])
+
+  @@map("sales_invoice_lines")
+}
+
+model SupplierPayment {
+  id          String              @id @default(cuid())
+  docNo       String              @unique @map("doc_no")
+  supplierId  String              @map("supplier_id")
+  payDate     DateTime            @map("pay_date")
+  amount      Decimal
+  note        String?
+  supplier    Supplier            @relation(fields: [supplierId], references: [id])
+  allocations PaymentAllocation[]
+
+  @@map("supplier_payments")
+}
+
+model PaymentAllocation {
+  id        String          @id @default(cuid())
+  paymentId String          @map("payment_id")
+  invoiceId String          @map("invoice_id")
+  amount    Decimal
+  payment   SupplierPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice   PurchaseInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@map("payment_allocations")
+}
+
+model CustomerReceipt {
+  id          String              @id @default(cuid())
+  docNo       String              @unique @map("doc_no")
+  customerId  String              @map("customer_id")
+  receiptDate DateTime            @map("receipt_date")
+  amount      Decimal
+  note        String?
+  customer    Customer            @relation(fields: [customerId], references: [id])
+  allocations ReceiptAllocation[]
+
+  @@map("customer_receipts")
+}
+
+model ReceiptAllocation {
+  id        String          @id @default(cuid())
+  receiptId String          @map("receipt_id")
+  invoiceId String          @map("invoice_id")
+  amount    Decimal
+  receipt   CustomerReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  invoice   SalesInvoice    @relation(fields: [invoiceId], references: [id])
+
+  @@map("receipt_allocations")
+}
+
+model GlAccount {
+  id       String          @id @default(cuid())
+  code     String          @unique
+  name     String
+  category AccountCategory
+  lines    JournalLine[]
+
+  @@map("gl_accounts")
+}
+
+model FiscalPeriod {
+  id      String         @id @default(cuid())
+  year    Int
+  month   Int
+  status  PeriodStatus   @default(open)
+  entries JournalEntry[]
+
+  @@unique([year, month])
+  @@map("fiscal_periods")
+}
+
+model JournalEntry {
+  id         String        @id @default(cuid())
+  docNo      String        @unique @map("doc_no")
+  entryDate  DateTime      @map("entry_date")
+  sourceType String        @map("source_type")
+  sourceId   String        @map("source_id")
+  memo       String
+  periodId   String        @map("period_id")
+  period     FiscalPeriod  @relation(fields: [periodId], references: [id])
+  lines      JournalLine[]
+
+  @@unique([sourceType, sourceId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        String       @id @default(cuid())
+  entryId   String       @map("entry_id")
+  accountId String       @map("account_id")
+  debit     Decimal      @default(0)
+  credit    Decimal      @default(0)
+  entry     JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account   GlAccount    @relation(fields: [accountId], references: [id])
+
+  @@map("journal_lines")
 }

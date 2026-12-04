@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { AbcClass, ForecastMethod, ItemStatus, MetadataFieldType, Prisma } from "../generated/prisma/client";
 import { FORECAST_METHOD_LABEL } from "@yuzhi/shared";
 import { day, num, numOrNull } from "../common/numbers";
+import { replenishmentGap } from "../erp/money";
 import { PrismaService } from "../prisma/prisma.module";
 import { removeUpload, saveDataUrl } from "./uploads";
 
@@ -70,8 +71,27 @@ export class ItemsService {
         include: { document: true },
       }),
     ]);
+    const [openPurchase, openSales] = await Promise.all([
+      this.prisma.purchaseOrderLine.findMany({
+        where: {
+          itemId: id,
+          order: { status: { in: ["confirmed", "partial"] } },
+        },
+      }),
+      this.prisma.salesOrderLine.findMany({
+        where: {
+          itemId: id,
+          order: { status: { in: ["confirmed", "partial"] } },
+        },
+      }),
+    ]);
+    const openPurchaseQty = openPurchase.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.receivedQty)), 0);
+    const openSalesQty = openSales.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.shippedQty)), 0);
+
     return {
       ...this.card(item),
+      openPurchaseQty,
+      openSalesQty,
       demands: demands.map((row) => ({
         periodStart: day(row.periodStart),
         actualDemand: num(row.actualDemand),
@@ -400,6 +420,7 @@ export class ItemsService {
       name: item.name,
       abcClass: item.abcClass,
       unitCost: num(item.unitCost),
+      listPrice: num(item.listPrice),
       uom: item.uom,
       status: item.status,
       onHand,
@@ -423,6 +444,7 @@ export class ItemsService {
             name: item.suppliers[0].supplier.name,
             leadTimeDays: item.suppliers[0].leadTimeDays,
             moq: num(item.suppliers[0].moq),
+            price: num(item.suppliers[0].price),
           }
         : null,
       policy: item.policy
@@ -457,7 +479,9 @@ export class ItemsService {
             createdAt: snapshot.createdAt.toISOString(),
           }
         : null,
-      belowReorder: reorderPoint != null && onHand + inTransit <= reorderPoint,
+      belowReorder:
+        reorderPoint != null &&
+        replenishmentGap(reorderPoint, onHand, inTransit, allocated) >= -1e-9,
     };
   }
 }

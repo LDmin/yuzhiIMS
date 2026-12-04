@@ -9,6 +9,9 @@ export interface SessionUser {
   canQuery: boolean;
   canInbound: boolean;
   canOutbound: boolean;
+  canPurchase: boolean;
+  canSales: boolean;
+  canFinance: boolean;
 }
 
 /**
@@ -249,4 +252,13 @@ export async function downloadFile(path: string, filename: string) {
 export function qty(value: number | null | undefined, digits = 2) {
   if (value == null || !Number.isFinite(value)) return "—";
   return value.toLocaleString("zh-CN", { maximumFractionDigits: digits });
+}
+
+/**
+ * 把金额格式化成两位小数。
+ * @param value 金额
+ * @returns 展示用文本
+ */
+export function money(value: number | null | undefined) {
+  return qty(value, 2);
 }

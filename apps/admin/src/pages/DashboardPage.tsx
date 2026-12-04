@@ -305,7 +305,7 @@ export function DashboardPage() {
           </Card>
           {stock ? (
             <Card padding="0">
-              <div style={{ padding: "16px 16px 0" }}>
+              <div style={{ padding: "16px" }}>
                 <Text as="h2" variant="headingSm">
                   {t("admin.dashboard.suggestions.title")}
                 </Text>

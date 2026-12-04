@@ -3,6 +3,10 @@ import { ConfigService } from "@nestjs/config";
 import { AiChannel, AppRole, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 import { AuthUser } from "../auth/auth.decorators";
+import { FinanceService } from "../erp/finance.service";
+import { PurchasingService } from "../erp/purchasing.service";
+import { SalesService } from "../erp/sales.service";
+import { replenishmentGap } from "../erp/money";
 import { InventoryService } from "../inventory/inventory.service";
 import { ItemsService } from "../items/items.service";
 import { PlanningService } from "../planning/planning.service";
@@ -50,6 +54,10 @@ const READ_TOOLS = new Set([
   "get_reorder_suggestions",
   "list_exceptions",
   "suggest_replenishment",
+  "list_purchase_orders",
+  "list_sales_orders",
+  "list_customer_aging",
+  "list_supplier_aging",
   "simulate_plan",
   "compare_forecast_methods",
   "audit_master_data",
@@ -73,6 +81,9 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
     private readonly items: ItemsService,
     private readonly inventory: InventoryService,
     private readonly planning: PlanningService,
+    private readonly purchasing: PurchasingService,
+    private readonly sales: SalesService,
+    private readonly finance: FinanceService,
   ) {}
 
   /**
@@ -369,6 +380,11 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
     if (name === "get_reorder_suggestions") return (await this.inventory.overview()).suggestions;
     if (name === "list_exceptions") return listExceptions(this.prisma);
     if (name === "suggest_replenishment") return this.suggestReplenishment();
+    if (name === "list_purchase_orders") return this.purchasing.list();
+    if (name === "list_sales_orders") return this.sales.list();
+    if (name === "list_customer_aging") return this.finance.customerAging();
+    if (name === "list_supplier_aging") return this.finance.supplierAging();
+    if (name === "create_purchase_draft") return this.createPurchaseDraft(args, user);
     if (name === "simulate_plan") return this.simulatePlan(args);
     if (name === "compare_forecast_methods") return this.planning.compareMethods(String(args.sku ?? ""));
     if (name === "audit_master_data") return auditMasterData(this.prisma);
@@ -465,41 +481,68 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       name: detail.name,
       onHand: detail.onHand,
       available: detail.available,
+      allocated: detail.allocated,
       inTransit: detail.inTransit,
+      openPurchaseQty: detail.openPurchaseQty,
+      openSalesQty: detail.openSalesQty,
       belowReorder: detail.belowReorder,
       policy: detail.policy,
       snapshot: detail.snapshot,
       meaning: detail.snapshot
-        ? `再订货点 ${detail.snapshot.reorderPoint.toFixed(2)} = 提前期需求 ${detail.snapshot.leadTimeDemand.toFixed(2)} + 安全库存 ${detail.snapshot.safetyStock.toFixed(2)}。建议每次订货 ${detail.snapshot.eoq.toFixed(2)}。`
+        ? `再订货点 ${detail.snapshot.reorderPoint.toFixed(2)} = 提前期需求 ${detail.snapshot.leadTimeDemand.toFixed(2)} + 安全库存 ${detail.snapshot.safetyStock.toFixed(2)}。建议每次订货 ${detail.snapshot.eoq.toFixed(2)}。占用 ${detail.allocated}，在途 ${detail.inTransit}，未发销售 ${detail.openSalesQty}，未收采购 ${detail.openPurchaseQty}。`
         : "还没有计划快照。",
     };
   }
 
   /**
-   * 把需要补货的物料按主供应商归组。只给建议数量，不生成单据。
+   * 把需要补货的物料按主供应商归组。缺口含占用。只给建议，不生成单据。
    * @returns 分组后的补货建议
    */
   private async suggestReplenishment() {
     const items = await this.items.list();
-    const groups = new Map<string, { supplier: string; lines: Array<Record<string, unknown>> }>();
+    const groups = new Map<string, { supplier: string; supplierCode: string | null; lines: Array<Record<string, unknown>> }>();
     for (const item of items) {
       if (!item.belowReorder) continue;
       const supplier = item.supplier?.name ?? "未指定供应商";
-      const cover = item.onHand + item.inTransit;
-      const gap = item.snapshot ? Math.max(0, item.snapshot.reorderPoint - cover) : null;
+      const gap = item.snapshot
+        ? Math.max(0, replenishmentGap(item.snapshot.reorderPoint, item.onHand, item.inTransit, item.allocated))
+        : null;
       const suggestedQty = item.snapshot ? Math.ceil(Math.max(gap ?? 0, item.snapshot.eoq)) : null;
-      const bucket = groups.get(supplier) ?? { supplier, lines: [] };
+      const bucket = groups.get(supplier) ?? { supplier, supplierCode: item.supplier?.code ?? null, lines: [] };
       bucket.lines.push({
         sku: item.sku,
         name: item.name,
         onHand: item.onHand,
+        allocated: item.allocated,
         inTransit: item.inTransit,
         reorderPoint: item.snapshot?.reorderPoint ?? null,
+        gap,
         suggestedQty,
       });
       groups.set(supplier, bucket);
     }
     return { saved: false, groups: [...groups.values()] };
+  }
+
+  /**
+   * 按模型给出的明细生成草稿采购订单。
+   * @param args 供应商和明细
+   * @param user 当前用户
+   * @returns 草稿订单
+   */
+  private async createPurchaseDraft(args: Record<string, unknown>, user: AuthUser) {
+    if (!Array.isArray(args.lines) || !args.lines.length) throw new BadRequestException("至少需要一行明细");
+    const lines = args.lines.map((line) => {
+      const row = line && typeof line === "object" ? (line as { sku?: unknown; quantity?: unknown; price?: unknown }) : {};
+      const quantity = Number(row.quantity);
+      if (!row.sku || !Number.isFinite(quantity) || quantity <= 0) throw new BadRequestException("每一行都需要 SKU 和大于 0 的数量");
+      return {
+        sku: String(row.sku),
+        qty: quantity,
+        price: row.price == null ? undefined : Number(row.price),
+      };
+    });
+    return this.purchasing.createDraftFromSuggestion(String(args.supplierCode ?? ""), lines, user.id);
   }
 
   /**

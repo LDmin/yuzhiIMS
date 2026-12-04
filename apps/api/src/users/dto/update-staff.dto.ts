@@ -16,4 +16,16 @@ export class UpdateStaffDto {
   @IsOptional()
   @IsBoolean()
   canOutbound?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  canPurchase?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  canSales?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  canFinance?: boolean;
 }

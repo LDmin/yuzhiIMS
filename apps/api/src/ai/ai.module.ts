@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { ErpModule } from "../erp/erp.module";
 import { InventoryModule } from "../inventory/inventory.module";
 import { ItemsModule } from "../items/items.module";
 import { PlanningModule } from "../planning/planning.module";
@@ -10,7 +11,7 @@ import { PromptController } from "./prompt.controller";
 import { PromptService } from "./prompt.service";
 
 @Module({
-  imports: [ItemsModule, InventoryModule, PlanningModule],
+  imports: [ItemsModule, InventoryModule, PlanningModule, ErpModule],
   controllers: [AiController, EvalController, PromptController],
   providers: [AiService, EvalService, PromptService],
 })

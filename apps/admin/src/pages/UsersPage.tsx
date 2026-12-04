@@ -62,6 +62,9 @@ export function UsersPage() {
   const [canQuery, setCanQuery] = useState(true);
   const [canInbound, setCanInbound] = useState(false);
   const [canOutbound, setCanOutbound] = useState(false);
+  const [canPurchase, setCanPurchase] = useState(false);
+  const [canSales, setCanSales] = useState(false);
+  const [canFinance, setCanFinance] = useState(false);
 
   /**
    * 保存一个权限或启用开关。
@@ -126,6 +129,9 @@ export function UsersPage() {
     setCanQuery(true);
     setCanInbound(false);
     setCanOutbound(false);
+    setCanPurchase(false);
+    setCanSales(false);
+    setCanFinance(false);
   }
 
   async function createUser() {
@@ -149,6 +155,9 @@ export function UsersPage() {
         canQuery,
         canInbound,
         canOutbound,
+        canPurchase,
+        canSales,
+        canFinance,
       });
       setOpen(false);
       resetForm();
@@ -191,6 +200,30 @@ export function UsersPage() {
           labelHidden
           checked={row.canOutbound}
           onChange={(checked) => void toggle(row.id, { canOutbound: checked })}
+        />
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Checkbox
+          label={t("admin.users.col.purchase")}
+          labelHidden
+          checked={row.canPurchase}
+          onChange={(checked) => void toggle(row.id, { canPurchase: checked })}
+        />
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Checkbox
+          label={t("admin.users.col.sales")}
+          labelHidden
+          checked={row.canSales}
+          onChange={(checked) => void toggle(row.id, { canSales: checked })}
+        />
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Checkbox
+          label={t("admin.users.col.finance")}
+          labelHidden
+          checked={row.canFinance}
+          onChange={(checked) => void toggle(row.id, { canFinance: checked })}
         />
       </IndexTable.Cell>
       <IndexTable.Cell>
@@ -250,6 +283,9 @@ export function UsersPage() {
             { title: t("admin.users.col.query") },
             { title: t("admin.users.col.inbound") },
             { title: t("admin.users.col.outbound") },
+            { title: t("admin.users.col.purchase") },
+            { title: t("admin.users.col.sales") },
+            { title: t("admin.users.col.finance") },
             { title: t("admin.users.col.enabled") },
           ]}
           loading={loading}
@@ -293,6 +329,9 @@ export function UsersPage() {
               <Checkbox label={t("admin.users.col.query")} checked={canQuery} onChange={setCanQuery} />
               <Checkbox label={t("admin.users.col.inbound")} checked={canInbound} onChange={setCanInbound} />
               <Checkbox label={t("admin.users.col.outbound")} checked={canOutbound} onChange={setCanOutbound} />
+              <Checkbox label={t("admin.users.col.purchase")} checked={canPurchase} onChange={setCanPurchase} />
+              <Checkbox label={t("admin.users.col.sales")} checked={canSales} onChange={setCanSales} />
+              <Checkbox label={t("admin.users.col.finance")} checked={canFinance} onChange={setCanFinance} />
             </InlineStack>
           </FormLayout>
         </Modal.Section>

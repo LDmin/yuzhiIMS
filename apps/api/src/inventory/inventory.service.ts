@@ -2,7 +2,9 @@ import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDes
 import { ConfigService } from "@nestjs/config";
 import { FORECAST_METHOD_LABEL, isAdminRole } from "@yuzhi/shared";
 import { AuthUser } from "../auth/auth.decorators";
-import { StockDocSource, StockDocType } from "../generated/prisma/client";
+import { replenishmentGap } from "../erp/money";
+import { postStockDocument } from "../erp/inventory-posting";
+import { DocSourceType, StockDocSource, StockDocType } from "../generated/prisma/client";
 import { day, num } from "../common/numbers";
 import { ItemsService } from "../items/items.service";
 import { PrismaService } from "../prisma/prisma.module";
@@ -10,12 +12,15 @@ import { PrismaService } from "../prisma/prisma.module";
 export interface DocumentLineInput {
   sku: string;
   qty: number;
+  price?: number;
 }
 
 export interface CreateDocumentInput {
   type: StockDocType;
   source: StockDocSource;
   warehouseCode?: string;
+  sourceType?: DocSourceType;
+  sourceId?: string;
   note?: string;
   conversationId?: string;
   lines: DocumentLineInput[];
@@ -239,7 +244,9 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
                 inTransit: item.inTransit,
                 reorderPoint: item.snapshot?.reorderPoint ?? null,
                 eoq: item.snapshot?.eoq ?? null,
-                gap: round2((item.snapshot?.reorderPoint ?? 0) - item.onHand - item.inTransit),
+                gap: round2(
+                  replenishmentGap(item.snapshot?.reorderPoint ?? 0, item.onHand, item.inTransit, item.allocated),
+                ),
               }))
               .sort((left, right) => right.gap - left.gap),
           }
@@ -316,10 +323,19 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
       docNo: row.docNo,
       type: row.type,
       source: row.source,
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
       note: row.note,
       createdAt: row.createdAt.toISOString(),
       createdBy: row.createdBy?.displayName ?? null,
-      lines: row.lines.map((line) => ({ sku: line.item.sku, name: line.item.name, qty: num(line.qty) })),
+      lines: row.lines.map((line) => ({
+        id: line.id,
+        sku: line.item.sku,
+        name: line.item.name,
+        qty: num(line.qty),
+        price: num(line.price),
+        unitCost: num(line.unitCost),
+      })),
     }));
   }
 
@@ -358,77 +374,23 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
    * @returns 已过账的单据
    */
   async createDocument(input: CreateDocumentInput) {
-    if (!input.lines.length) throw new BadRequestException("至少需要一行明细");
     const warehouse = await this.prisma.warehouse.findUnique({
       where: { code: input.warehouseCode ?? "WH-MAIN" },
     });
     if (!warehouse) throw new NotFoundException("仓库不存在");
-    const prefix = input.type === "inbound" ? "IN" : input.type === "outbound" ? "OUT" : "ADJ";
-
-    return this.prisma.$transaction(async (tx) => {
-      const resolved = [];
-      for (const line of input.lines) {
-        if (!Number.isFinite(line.qty) || line.qty === 0) throw new BadRequestException("数量必须是非 0 数字");
-        if (input.type !== "adjust" && line.qty <= 0) throw new BadRequestException("入库和出库数量必须大于 0");
-        const item = await tx.item.findUnique({ where: { sku: line.sku } });
-        if (!item) throw new NotFoundException(`物料不存在：${line.sku}`);
-        resolved.push({ item, qty: line.qty });
-      }
-
-      const document = await tx.stockDocument.create({
-        data: {
-          docNo: `${prefix}-${Date.now()}`,
-          type: input.type,
-          source: input.source,
-          warehouseId: warehouse.id,
-          note: input.note,
-          createdById: input.userId,
-          conversationId: input.conversationId,
-          lines: { create: resolved.map((line) => ({ itemId: line.item.id, qty: line.qty })) },
-        },
-      });
-
-      const posted = [];
-      for (const line of resolved) {
-        const balance = await tx.inventoryBalance.upsert({
-          where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: line.item.id } },
-          create: { warehouseId: warehouse.id, itemId: line.item.id },
-          update: {},
-        });
-        const onHand = num(balance.onHand);
-        const available = onHand - num(balance.allocated);
-        const delta = input.type === "outbound" ? -line.qty : line.qty;
-        if (input.type === "outbound" && line.qty > available + 1e-9) {
-          throw new BadRequestException(`${line.item.sku} 可用库存不足，现有 ${available}，请求出库 ${line.qty}`);
-        }
-        const next = onHand + delta;
-        if (next < -1e-9) throw new BadRequestException(`${line.item.sku} 调整后库存不能为负`);
-        await tx.inventoryBalance.update({
-          where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: line.item.id } },
-          data: { onHand: next },
-        });
-        await tx.inventoryTransaction.create({
-          data: {
-            documentId: document.id,
-            itemId: line.item.id,
-            warehouseId: warehouse.id,
-            qtyDelta: delta,
-            onHandAfter: next,
-          },
-        });
-        posted.push({ sku: line.item.sku, name: line.item.name, qtyDelta: delta, onHandAfter: next });
-      }
-
-      return {
-        id: document.id,
-        docNo: document.docNo,
-        type: document.type,
-        source: document.source,
-        note: input.note ?? null,
-        createdAt: new Date().toISOString(),
-        lines: posted,
-      };
-    });
+    return this.prisma.$transaction((tx) =>
+      postStockDocument(tx, {
+        type: input.type,
+        source: input.source,
+        warehouseId: warehouse.id,
+        sourceType: input.sourceType ?? "manual",
+        sourceId: input.sourceId,
+        note: input.note,
+        conversationId: input.conversationId,
+        userId: input.userId,
+        lines: input.lines,
+      }),
+    );
   }
 
   /**

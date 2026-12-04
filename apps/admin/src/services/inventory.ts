@@ -11,6 +11,8 @@ export interface DocumentRow {
   docNo: string;
   type: string;
   source: string;
+  sourceType?: string;
+  sourceId?: string | null;
   note: string | null;
   createdAt: string;
   lines: DocumentLine[];

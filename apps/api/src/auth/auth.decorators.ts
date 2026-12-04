@@ -1,7 +1,7 @@
 import { createParamDecorator, ExecutionContext, SetMetadata } from "@nestjs/common";
 import { AppRole } from "@yuzhi/shared";
 
-export type StaffPermission = "query" | "inbound" | "outbound";
+export type StaffPermission = "query" | "inbound" | "outbound" | "purchase" | "sales" | "finance";
 
 export interface AuthUser {
   id: string;
@@ -12,6 +12,9 @@ export interface AuthUser {
   canQuery: boolean;
   canInbound: boolean;
   canOutbound: boolean;
+  canPurchase: boolean;
+  canSales: boolean;
+  canFinance: boolean;
 }
 
 export const IS_PUBLIC = "isPublic";

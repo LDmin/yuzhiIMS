@@ -1,16 +1,16 @@
 import { isAdminRole } from "@yuzhi/shared";
 import { Frame, Icon, Navigation, TopBar } from "@shopify/polaris";
 import {
+  CashDollarIcon,
   ChatIcon,
   CodeIcon,
-  CollectionIcon,
   DatabaseIcon,
-  ExternalIcon,
   HomeIcon,
-  InventoryIcon,
   LanguageTranslateIcon,
+  OrderIcon,
   PersonIcon,
   ProductIcon,
+  StoreIcon,
   TextIcon,
 } from "@shopify/polaris-icons";
 import { useCallback, useState, type ReactNode } from "react";
@@ -21,14 +21,18 @@ import { openPortal } from "./services/auth";
 import { useI18n } from "./i18n";
 import { AiPage } from "./pages/AiPage";
 import { CategoriesPage } from "./pages/CategoriesPage";
+import { CustomersPage } from "./pages/CustomersPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EvalPage } from "./pages/EvalPage";
+import { FinancePage } from "./pages/FinancePage";
 import { ItemDetailPage } from "./pages/ItemDetailPage";
 import { ItemsPage } from "./pages/ItemsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MetadataPage } from "./pages/MetadataPage";
 import { PromptsPage } from "./pages/PromptsPage";
+import { PurchaseOrdersPage } from "./pages/PurchaseOrdersPage";
+import { SalesOrdersPage } from "./pages/SalesOrdersPage";
 import { UsersPage } from "./pages/UsersPage";
 import { ToastProvider } from "./toast";
 
@@ -54,44 +58,103 @@ function Shell() {
     [navigate],
   );
 
-  const items = [
+  const inSection = (url: string) => path === url || path.startsWith(`${url}/`);
+
+  // 对齐 Shopify Admin：订单 / 产品（系列、库存、采购）/ 客户，财务为本系统扩展。
+  const productSubs = [
+    ...(admin
+      ? [{ url: "/categories", label: t("admin.menu.categories"), onClick: () => go("/categories") }]
+      : []),
+    { url: "/documents", label: t("admin.menu.documents"), onClick: () => go("/documents") },
+    ...(admin || user?.canPurchase
+      ? [{ url: "/purchase-orders", label: t("admin.menu.purchaseOrders"), onClick: () => go("/purchase-orders") }]
+      : []),
+  ];
+
+  const primaryItems = [
     { url: "/", label: t("admin.menu.dashboard"), icon: HomeIcon, onClick: () => go("/"), selected: path === "/" },
+    ...(admin || user?.canSales
+      ? [
+          {
+            url: "/sales-orders",
+            label: t("admin.menu.orders"),
+            icon: OrderIcon,
+            onClick: () => go("/sales-orders"),
+            selected: inSection("/sales-orders"),
+          },
+        ]
+      : []),
     {
       url: "/items",
       label: t("admin.menu.items"),
       icon: ProductIcon,
       onClick: () => go("/items"),
-      selected: path.startsWith("/items"),
+      selected:
+        inSection("/items") ||
+        inSection("/categories") ||
+        inSection("/documents") ||
+        inSection("/purchase-orders"),
+      subNavigationItems: productSubs,
     },
+    ...(admin || user?.canSales
+      ? [
+          {
+            url: "/customers",
+            label: t("admin.menu.customers"),
+            icon: PersonIcon,
+            onClick: () => go("/customers"),
+            selected: inSection("/customers"),
+          },
+        ]
+      : []),
+    ...(admin || user?.canFinance
+      ? [
+          {
+            url: "/finance",
+            label: t("admin.menu.finance"),
+            icon: CashDollarIcon,
+            onClick: () => go("/finance"),
+            selected: inSection("/finance"),
+          },
+        ]
+      : []),
+  ];
+
+  const channelItems = [
     {
-      url: "/documents",
-      label: t("admin.menu.documents"),
-      icon: InventoryIcon,
-      onClick: () => go("/documents"),
-      selected: path.startsWith("/documents"),
+      label: t("admin.menu.onlineStore"),
+      icon: StoreIcon,
+      onClick: () => {
+        setMobileNav(false);
+        void openPortal()
+          .then((result) => window.open(result.portalUrl, "_blank", "noopener,noreferrer"))
+          .catch((err: unknown) => {
+            window.alert(err instanceof Error ? err.message : t("admin.header.enterPortalFailed"));
+          });
+      },
     },
     ...(admin
       ? [
           {
-            url: "/categories",
-            label: t("admin.menu.categories"),
-            icon: CollectionIcon,
-            onClick: () => go("/categories"),
-            selected: path.startsWith("/categories"),
+            url: "/ai",
+            label: t("admin.menu.agents"),
+            icon: ChatIcon,
+            onClick: () => go("/ai"),
+            selected: path.startsWith("/ai"),
           },
+        ]
+      : []),
+  ];
+
+  const systemItems = [
+    ...(admin
+      ? [
           {
             url: "/users",
             label: t("admin.menu.users"),
             icon: PersonIcon,
             onClick: () => go("/users"),
             selected: path.startsWith("/users"),
-          },
-          {
-            url: "/ai",
-            label: t("admin.menu.ai"),
-            icon: ChatIcon,
-            onClick: () => go("/ai"),
-            selected: path.startsWith("/ai"),
           },
         ]
       : []),
@@ -124,33 +187,9 @@ function Shell() {
 
   const navigation = (
     <Navigation location={path}>
-      <Navigation.Section
-        title={t("admin.brand.title")}
-        items={items.map(({ url, label, icon, onClick, selected }) => ({
-          url,
-          label,
-          icon,
-          onClick,
-          selected,
-        }))}
-      />
-      <Navigation.Section
-        title={t("admin.brand.subtitle")}
-        items={[
-          {
-            label: t("admin.header.enterPortal"),
-            icon: ExternalIcon,
-            onClick: () => {
-              setMobileNav(false);
-              void openPortal()
-                .then((result) => window.open(result.portalUrl, "_blank", "noopener,noreferrer"))
-                .catch((err: unknown) => {
-                  window.alert(err instanceof Error ? err.message : t("admin.header.enterPortalFailed"));
-                });
-            },
-          },
-        ]}
-      />
+      <Navigation.Section items={primaryItems} />
+      <Navigation.Section title={t("admin.menu.salesChannels")} items={channelItems} />
+      {systemItems.length ? <Navigation.Section title={t("admin.menu.system")} items={systemItems} /> : null}
     </Navigation>
   );
 
@@ -265,6 +304,10 @@ const router = createBrowserRouter([
       { path: "items", element: <ItemsPage /> },
       { path: "items/:id", element: <ItemDetailPage /> },
       { path: "documents", element: <DocumentsPage /> },
+      { path: "customers", element: <CustomersPage /> },
+      { path: "purchase-orders", element: <PurchaseOrdersPage /> },
+      { path: "sales-orders", element: <SalesOrdersPage /> },
+      { path: "finance", element: <FinancePage /> },
       {
         path: "categories",
         element: (

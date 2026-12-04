@@ -1,42 +1,45 @@
 import { isAdminRole } from "@yuzhi/shared";
 import {
+  ActionList,
   Badge,
   BlockStack,
+  Box,
   Card,
   ChoiceList,
   EmptySearchResult,
   FormLayout,
-  IndexFilters,
+  Icon,
   IndexTable,
   InlineStack,
   Modal,
   Page,
+  Popover,
   Select,
+  Spinner,
   Text,
   TextField,
   Thumbnail,
   useIndexResourceState,
-  useSetIndexFiltersMode,
-  IndexFiltersMode,
-  type IndexFiltersProps,
-  type TabProps,
 } from "@shopify/polaris";
-import { ImageIcon } from "@shopify/polaris-icons";
+import { CheckIcon, ChevronDownIcon, ImageIcon, SearchIcon, XIcon } from "@shopify/polaris-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
 import { keepPreviousData, useLoadError } from "../query";
 import { listGroups } from "../services/groups";
-import { createItem, listItems } from "../services/items";
+import { createItem, listItems, type ItemListRow } from "../services/items";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
-type SortKey = "name asc" | "name desc" | "sku asc" | "sku desc" | "onHand asc" | "onHand desc" | "available asc" | "available desc";
+type ProductView = "all" | "active" | "discontinued";
+type CategoryOperator = "is" | "isNot";
+
+const UNCATEGORIZED = "none";
 
 /**
- * Shopify 库存列表式物料页：IndexFilters + IndexTable（缩略图、筛选徽章、右对齐数量）。
+ * Shopify 产品列表：视图菜单、搜索筛选和上架状态。
  */
 export function ItemsPage() {
   const navigate = useNavigate();
@@ -47,11 +50,13 @@ export function ItemsPage() {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [selectedTab, setSelectedTab] = useState(0);
+  const [view, setView] = useState<ProductView>("all");
+  const [viewOpen, setViewOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
-  const [abcFilter, setAbcFilter] = useState<string[]>([]);
-  const [sortSelected, setSortSelected] = useState<SortKey[]>(["name asc"]);
-  const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
+  const [categoryOperator, setCategoryOperator] = useState<CategoryOperator>("is");
+  const [categoryQuery, setCategoryQuery] = useState("");
+  const [menu, setMenu] = useState<"closed" | "suggest" | "category">("closed");
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const [open, setOpen] = useState(false);
   const [sku, setSku] = useState("");
@@ -83,114 +88,64 @@ export function ItemsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
   });
 
-  const tabs: TabProps[] = useMemo(
-    () => [
-      { id: "all", content: t("admin.items.tab.all"), badge: String(rows.length) },
-      {
-        id: "low",
-        content: t("admin.dashboard.health.low"),
-        badge: String(rows.filter((row) => row.belowReorder).length),
-      },
-      {
-        id: "zero",
-        content: t("admin.dashboard.health.zero"),
-        badge: String(rows.filter((row) => row.onHand <= 0).length),
-      },
-    ],
-    [rows, t],
-  );
+  const viewLabel =
+    view === "active" ? t("admin.items.status.listed") : view === "discontinued" ? t("admin.items.status.unlisted") : t("admin.items.tab.all");
+
+  const categoryChoices = useMemo(() => {
+    const keyword = categoryQuery.trim().toLowerCase();
+    const choices = [
+      { label: t("admin.items.categoryNone"), value: UNCATEGORIZED },
+      ...categories.map((row) => ({ label: row.name, value: row.id })),
+    ];
+    if (!keyword) return choices;
+    return choices.filter((choice) => choice.label.toLowerCase().includes(keyword) || categoryFilter.includes(choice.value));
+  }, [categories, categoryFilter, categoryQuery, t]);
 
   const filteredRows = useMemo(() => {
-    let next = rows;
-    if (selectedTab === 1) next = next.filter((row) => row.belowReorder);
-    if (selectedTab === 2) next = next.filter((row) => row.onHand <= 0);
-    if (categoryFilter.length) {
-      next = next.filter((row) => row.category && categoryFilter.includes(row.category.id));
-    }
-    if (abcFilter.length) {
-      next = next.filter((row) => abcFilter.includes(row.abcClass));
-    }
-
-    const [sort] = sortSelected;
-    const [field, direction] = (sort ?? "name asc").split(" ") as [string, "asc" | "desc"];
-    const factor = direction === "desc" ? -1 : 1;
-    return [...next].sort((left, right) => {
-      if (field === "onHand" || field === "available") {
-        return (left[field] - right[field]) * factor;
-      }
-      const a = String(left[field as "name" | "sku"] ?? "");
-      const b = String(right[field as "name" | "sku"] ?? "");
-      return a.localeCompare(b, undefined, { sensitivity: "base" }) * factor;
+    return rows.filter((row) => {
+      if (view === "active" && row.status !== "active") return false;
+      if (view === "discontinued" && row.status !== "discontinued") return false;
+      if (!categoryFilter.length) return true;
+      const value = row.category?.id ?? UNCATEGORIZED;
+      const matched = categoryFilter.includes(value);
+      return categoryOperator === "is" ? matched : !matched;
     });
-  }, [rows, selectedTab, categoryFilter, abcFilter, sortSelected]);
+  }, [rows, view, categoryFilter, categoryOperator]);
 
   const { selectedResources, allResourcesSelected, handleSelectionChange, clearSelection } =
     useIndexResourceState(filteredRows as unknown as Array<{ [key: string]: unknown }>, {
       resourceIDResolver: (resource) => String(resource.id),
     });
 
-  const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
-    () => [
-      { label: t("common.col.name"), value: "name asc", directionLabel: t("admin.items.sort.asc") },
-      { label: t("common.col.name"), value: "name desc", directionLabel: t("admin.items.sort.desc") },
-      { label: t("common.col.sku"), value: "sku asc", directionLabel: t("admin.items.sort.asc") },
-      { label: t("common.col.sku"), value: "sku desc", directionLabel: t("admin.items.sort.desc") },
-      { label: t("common.col.onHand"), value: "onHand asc", directionLabel: t("admin.items.sort.asc") },
-      { label: t("common.col.onHand"), value: "onHand desc", directionLabel: t("admin.items.sort.desc") },
-      { label: t("common.col.available"), value: "available asc", directionLabel: t("admin.items.sort.asc") },
-      { label: t("common.col.available"), value: "available desc", directionLabel: t("admin.items.sort.desc") },
-    ],
-    [t],
-  );
-
-  const filters: IndexFiltersProps["filters"] = [
-    {
-      key: "category",
-      label: t("admin.items.category"),
-      filter: (
-        <ChoiceList
-          title={t("admin.items.category")}
-          titleHidden
-          choices={categories.map((row) => ({ label: row.name, value: row.id }))}
-          selected={categoryFilter}
-          onChange={setCategoryFilter}
-          allowMultiple
-        />
-      ),
-      shortcut: true,
-    },
-    {
-      key: "abc",
-      label: t("common.col.abc"),
-      filter: (
-        <ChoiceList
-          title={t("common.col.abc")}
-          titleHidden
-          choices={["A", "B", "C"].map((value) => ({ label: value, value }))}
-          selected={abcFilter}
-          onChange={setAbcFilter}
-          allowMultiple
-        />
-      ),
-      shortcut: true,
-    },
-  ];
-
-  const appliedFilters: IndexFiltersProps["appliedFilters"] = [];
-  if (categoryFilter.length) {
-    const labels = categories.filter((row) => categoryFilter.includes(row.id)).map((row) => row.name);
-    appliedFilters.push({
-      key: "category",
-      label: t("admin.items.filter.category", { value: labels.join(", ") }),
-      onRemove: () => setCategoryFilter([]),
-    });
+  function selectView(next: ProductView) {
+    setView(next);
+    setViewOpen(false);
+    clearSelection();
   }
-  if (abcFilter.length) {
-    appliedFilters.push({
-      key: "abc",
-      label: t("admin.items.filter.abc", { value: abcFilter.join(", ") }),
-      onRemove: () => setAbcFilter([]),
-    });
+
+  const categoryLabels = categoryFilter.map((id) =>
+    id === UNCATEGORIZED ? t("admin.items.categoryNone") : (categories.find((row) => row.id === id)?.name ?? id),
+  );
+  const tokenPrefix = t(categoryOperator === "is" ? "admin.items.filter.categoryIs" : "admin.items.filter.categoryIsNot", {
+    value: "",
+  }).trim();
+
+  function onQueryChange(value: string) {
+    setQuery(value);
+    if (categoryFilter.length || menu === "category") return;
+    const label = t("admin.items.category").toLowerCase();
+    const keyword = value.trim().toLowerCase();
+    setMenu(!keyword || label.includes(keyword) ? "suggest" : "closed");
+  }
+
+  function clearSearch() {
+    setQuery("");
+    setDebounced("");
+    setCategoryFilter([]);
+    setCategoryOperator("is");
+    setCategoryQuery("");
+    setMenu("closed");
+    clearSelection();
   }
 
   const resourceName = {
@@ -224,64 +179,34 @@ export function ItemsPage() {
     }
   }
 
-  const rowMarkup = filteredRows.map((row, index) => {
-    const thumb = row.images[0]?.url;
-    return (
-      <IndexTable.Row
-        id={row.id}
-        key={row.id}
-        position={index}
-        selected={selectedResources.includes(row.id)}
-        onClick={() => navigate(`/items/${row.id}`)}
-      >
-        <IndexTable.Cell>
-          <InlineStack gap="300" blockAlign="center" wrap={false}>
-            <Thumbnail source={thumb || ImageIcon} alt={row.name} size="small" />
-            <BlockStack gap="050">
-              <Text as="span" variant="bodyMd" fontWeight="semibold">
-                {row.name}
-              </Text>
-              <Text as="span" variant="bodySm" tone="subdued">
-                {row.category?.name ?? t("admin.items.categoryNone")}
-              </Text>
-            </BlockStack>
-          </InlineStack>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
-          <Text as="span" variant="bodyMd">
-            {row.sku}
-          </Text>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
-          <Text as="span" alignment="end" numeric>
-            {qty(row.allocated)}
-          </Text>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
-          <Text as="span" alignment="end" numeric>
-            {qty(row.available)}
-          </Text>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
-          <Text as="span" alignment="end" numeric>
-            {qty(row.onHand)}
-          </Text>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
-          <Text as="span" alignment="end" numeric>
-            {qty(row.inTransit)}
-          </Text>
-        </IndexTable.Cell>
-        <IndexTable.Cell>
-          {row.belowReorder ? (
-            <Badge tone="warning">{t("common.status.belowReorder")}</Badge>
-          ) : (
-            <Badge tone="success">{t("admin.items.status.ok")}</Badge>
-          )}
-        </IndexTable.Cell>
-      </IndexTable.Row>
-    );
-  });
+  const rowMarkup = filteredRows.map((row, index) => (
+    <IndexTable.Row
+      id={row.id}
+      key={row.id}
+      position={index}
+      selected={selectedResources.includes(row.id)}
+      onClick={() => navigate(`/items/${row.id}`)}
+    >
+      <IndexTable.Cell>
+        <ProductCell row={row} />
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        {row.status === "active" ? (
+          <Badge tone="success">{t("admin.items.status.listed")}</Badge>
+        ) : (
+          <Badge>{t("admin.items.status.unlisted")}</Badge>
+        )}
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Text as="span" tone={row.onHand <= 0 ? "critical" : undefined}>
+          {t("admin.items.inventoryCount", { count: qty(row.onHand, 0), uom: row.uom || "件" })}
+        </Text>
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Text as="span">{row.category?.name ?? t("admin.items.categoryNone")}</Text>
+      </IndexTable.Cell>
+    </IndexTable.Row>
+  ));
 
   return (
     <Page
@@ -299,42 +224,138 @@ export function ItemsPage() {
           : undefined
       }
     >
+      <div className="product-search">
+        <div className="product-search__bar">
+          <Popover
+            active={viewOpen}
+            preferredAlignment="left"
+            activator={
+              <button
+                type="button"
+                className="product-search__view"
+                aria-expanded={viewOpen}
+                onClick={() => setViewOpen((current) => !current)}
+              >
+                <span>{viewLabel}</span>
+                <Icon source={ChevronDownIcon} tone="subdued" />
+              </button>
+            }
+            onClose={() => setViewOpen(false)}
+          >
+            <ActionList
+              actionRole="menuitem"
+              items={[
+                viewItem("all", t("admin.items.tab.all"), view, selectView),
+                viewItem("active", t("admin.items.status.listed"), view, selectView),
+                viewItem("discontinued", t("admin.items.status.unlisted"), view, selectView),
+              ]}
+            />
+          </Popover>
+          <Popover
+            active={menu !== "closed"}
+            preferredAlignment="left"
+            autofocusTarget={menu === "category" ? "first-node" : "none"}
+            preventFocusOnClose
+            activator={
+              <div
+                className="product-search__field"
+                onClick={() => {
+                  if (!categoryFilter.length) setMenu("suggest");
+                }}
+              >
+                <Icon source={SearchIcon} tone="subdued" />
+                {categoryLabels.length > 0 ? (
+                  <button
+                    type="button"
+                    className="product-search__token"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setMenu("category");
+                    }}
+                  >
+                    <span>{tokenPrefix}</span>
+                    <span className="product-search__token-value">{categoryLabels.join(", ")}</span>
+                  </button>
+                ) : null}
+                <input
+                  ref={searchRef}
+                  className="product-search__input"
+                  value={query}
+                  placeholder={categoryLabels.length ? "" : t("admin.items.searchPlaceholder")}
+                  aria-label={t("admin.items.searchPlaceholder")}
+                  onChange={(event) => onQueryChange(event.target.value)}
+                />
+                {itemsQuery.isFetching ? <Spinner size="small" /> : null}
+                {query || categoryLabels.length ? (
+                  <button
+                    type="button"
+                    className="product-search__clear"
+                    aria-label={t("admin.items.filter.clear")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      clearSearch();
+                    }}
+                  >
+                    <Icon source={XIcon} />
+                  </button>
+                ) : null}
+              </div>
+            }
+            onClose={() => setMenu("closed")}
+          >
+            {menu === "category" ? (
+              <Box padding="300" minWidth="240px">
+                <BlockStack gap="300">
+                  <TextField
+                    label={t("admin.items.filter.search")}
+                    labelHidden
+                    value={categoryQuery}
+                    onChange={setCategoryQuery}
+                    autoComplete="off"
+                    placeholder={t("admin.items.filter.search")}
+                    prefix={<Icon source={SearchIcon} />}
+                  />
+                  {categoryChoices.length ? (
+                    <ChoiceList
+                      title={t("admin.items.category")}
+                      titleHidden
+                      choices={categoryChoices}
+                      selected={categoryFilter}
+                      onChange={setCategoryFilter}
+                      allowMultiple
+                    />
+                  ) : (
+                    <Text as="p" tone="subdued">
+                      {t("admin.items.empty.title")}
+                    </Text>
+                  )}
+                  <ChoiceList
+                    title={t("admin.items.filter.is")}
+                    titleHidden
+                    choices={[
+                      { label: t("admin.items.filter.is"), value: "is" },
+                      { label: t("admin.items.filter.isNot"), value: "isNot" },
+                    ]}
+                    selected={[categoryOperator]}
+                    onChange={([value]) => setCategoryOperator(value === "isNot" ? "isNot" : "is")}
+                  />
+                </BlockStack>
+              </Box>
+            ) : (
+              <ActionList
+                actionRole="menuitem"
+                items={[
+                  {
+                    content: t("admin.items.category"),
+                    onAction: () => setMenu("category"),
+                  },
+                ]}
+              />
+            )}
+          </Popover>
+        </div>
+      </div>
       <Card padding="0">
-        <IndexFilters
-          queryValue={query}
-          queryPlaceholder={t("admin.items.searchPlaceholder")}
-          onQueryChange={setQuery}
-          onQueryClear={() => setQuery("")}
-          cancelAction={{
-            onAction: () => {
-              setQuery("");
-              setCategoryFilter([]);
-              setAbcFilter([]);
-              setMode(IndexFiltersMode.Default);
-            },
-            disabled: false,
-            loading: false,
-          }}
-          tabs={tabs}
-          selected={selectedTab}
-          onSelect={(index) => {
-            setSelectedTab(index);
-            clearSelection();
-          }}
-          canCreateNewView={false}
-          filters={filters}
-          appliedFilters={appliedFilters}
-          onClearAll={() => {
-            setCategoryFilter([]);
-            setAbcFilter([]);
-          }}
-          mode={mode}
-          setMode={setMode}
-          sortOptions={sortOptions}
-          sortSelected={sortSelected}
-          onSort={(value) => setSortSelected(value as SortKey[])}
-          loading={itemsQuery.isFetching}
-        />
         <IndexTable
           resourceName={resourceName}
           itemCount={filteredRows.length}
@@ -342,28 +363,9 @@ export function ItemsPage() {
           onSelectionChange={handleSelectionChange}
           headings={[
             { title: t("admin.items.col.product") },
-            { title: t("common.col.sku") },
-            {
-              title: t("common.col.allocated"),
-              alignment: "end",
-              tooltipContent: t("admin.items.hint.allocated"),
-            },
-            {
-              title: t("common.col.available"),
-              alignment: "end",
-              tooltipContent: t("admin.items.hint.available"),
-            },
-            {
-              title: t("common.col.onHand"),
-              alignment: "end",
-              tooltipContent: t("admin.items.hint.onHand"),
-            },
-            {
-              title: t("common.col.inTransit"),
-              alignment: "end",
-              tooltipContent: t("admin.items.hint.inTransit"),
-            },
             { title: t("common.col.status") },
+            { title: t("admin.items.col.inventory") },
+            { title: t("admin.items.category") },
           ]}
           loading={loading}
           emptyState={emptyState}
@@ -422,5 +424,27 @@ export function ItemsPage() {
         </Modal.Section>
       </Modal>
     </Page>
+  );
+}
+
+function viewItem(id: ProductView, label: string, current: ProductView, onSelect: (id: ProductView) => void) {
+  const selected = current === id;
+  return {
+    content: label,
+    active: selected,
+    prefix: selected ? <Icon source={CheckIcon} /> : <span style={{ display: "inline-block", width: 20 }} />,
+    onAction: () => onSelect(id),
+  };
+}
+
+function ProductCell(props: { row: ItemListRow }) {
+  const thumb = props.row.images[0]?.url;
+  return (
+    <InlineStack gap="300" blockAlign="center" wrap={false}>
+      <Thumbnail source={thumb || ImageIcon} alt={props.row.name} size="small" />
+      <Text as="span" variant="bodyMd" fontWeight="semibold">
+        {props.row.name}
+      </Text>
+    </InlineStack>
   );
 }

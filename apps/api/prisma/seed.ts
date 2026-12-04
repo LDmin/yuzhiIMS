@@ -4,6 +4,8 @@ import { AbcClass } from "../src/generated/prisma/client";
 import bcrypt from "bcryptjs";
 import { planItem } from "@yuzhi/planning";
 import { DEFAULT_AI_PROMPTS } from "../src/ai/prompts";
+import { CHART } from "../src/erp/ledger.service";
+import { shanghaiDay } from "../src/erp/dates";
 import { createPrismaClient } from "../src/prisma/create-client";
 
 const prisma = createPrismaClient();
@@ -105,6 +107,27 @@ function productPhotos(sku: string, name: string, group: "TOP" | "PANTS" | "HAT"
  * 清空业务表后写入演示账号、物料、需求和计划快照。
  */
 async function main() {
+  await prisma.journalLine.deleteMany();
+  await prisma.journalEntry.deleteMany();
+  await prisma.fiscalPeriod.deleteMany();
+  await prisma.glAccount.deleteMany();
+  await prisma.paymentAllocation.deleteMany();
+  await prisma.receiptAllocation.deleteMany();
+  await prisma.supplierPayment.deleteMany();
+  await prisma.customerReceipt.deleteMany();
+  await prisma.purchaseInvoiceLine.deleteMany();
+  await prisma.salesInvoiceLine.deleteMany();
+  await prisma.purchaseInvoice.deleteMany();
+  await prisma.salesInvoice.deleteMany();
+  await prisma.stockReturnLine.deleteMany();
+  await prisma.stockReturn.deleteMany();
+  await prisma.transferOrderLine.deleteMany();
+  await prisma.transferOrder.deleteMany();
+  await prisma.purchaseOrderLine.deleteMany();
+  await prisma.salesOrderLine.deleteMany();
+  await prisma.purchaseOrder.deleteMany();
+  await prisma.salesOrder.deleteMany();
+  await prisma.docSequence.deleteMany();
   await prisma.aiToolCall.deleteMany();
   await prisma.aiPrompt.deleteMany();
   await prisma.aiFile.deleteMany();
@@ -127,12 +150,26 @@ async function main() {
   await prisma.itemImage.deleteMany();
   await prisma.item.deleteMany();
   await prisma.itemGroup.deleteMany();
+  await prisma.customer.deleteMany();
   await prisma.supplier.deleteMany();
   await prisma.warehouse.deleteMany();
   await prisma.metadataField.deleteMany();
+  await prisma.ssoTicket.deleteMany();
+  await prisma.account.deleteMany();
   await prisma.user.deleteMany();
 
   await prisma.aiPrompt.createMany({ data: DEFAULT_AI_PROMPTS.map((item) => ({ ...item })) });
+  for (const account of CHART) {
+    await prisma.glAccount.create({
+      data: { code: account.code, name: account.name, category: account.category },
+    });
+  }
+  const now = new Date();
+  const day = shanghaiDay(now);
+  await prisma.fiscalPeriod.create({
+    data: { year: Number(day.slice(0, 4)), month: Number(day.slice(5, 7)), status: "open" },
+  });
+
   const seedUsers: Array<{
     username: string;
     password: string;
@@ -141,6 +178,9 @@ async function main() {
     canQuery: boolean;
     canInbound: boolean;
     canOutbound: boolean;
+    canPurchase: boolean;
+    canSales: boolean;
+    canFinance: boolean;
   }> = [
     {
       username: "admin",
@@ -150,6 +190,9 @@ async function main() {
       canQuery: true,
       canInbound: true,
       canOutbound: true,
+      canPurchase: true,
+      canSales: true,
+      canFinance: true,
     },
     {
       username: "viewer",
@@ -159,6 +202,9 @@ async function main() {
       canQuery: true,
       canInbound: false,
       canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
     },
     {
       username: "superadmin",
@@ -168,6 +214,9 @@ async function main() {
       canQuery: true,
       canInbound: true,
       canOutbound: true,
+      canPurchase: true,
+      canSales: true,
+      canFinance: true,
     },
   ];
   for (const item of seedUsers) {
@@ -179,6 +228,9 @@ async function main() {
         canQuery: item.canQuery,
         canInbound: item.canInbound,
         canOutbound: item.canOutbound,
+        canPurchase: item.canPurchase,
+        canSales: item.canSales,
+        canFinance: item.canFinance,
         accounts: {
           create: {
             provider: "credentials",
@@ -205,7 +257,16 @@ async function main() {
   });
   const admin = await prisma.user.findUniqueOrThrow({ where: { username: "admin" } });
   const warehouse = await prisma.warehouse.create({ data: { code: "WH-MAIN", name: "主仓库" } });
-  const supplier = await prisma.supplier.create({ data: { code: "SUP-01", name: "江南服饰" } });
+  await prisma.warehouse.create({ data: { code: "WH-2", name: "分仓" } });
+  const supplier = await prisma.supplier.create({
+    data: { code: "SUP-01", name: "江南服饰", contact: "陈经理", paymentTermDays: 30 },
+  });
+  const customerCash = await prisma.customer.create({
+    data: { code: "CUS-01", name: "现结零售店", contact: "前台", paymentTermDays: 0 },
+  });
+  const customerCredit = await prisma.customer.create({
+    data: { code: "CUS-02", name: "城南批发", contact: "王采购", paymentTermDays: 30 },
+  });
   const fields = {
     color: await prisma.metadataField.findUniqueOrThrow({ where: { target_code: { target: "item", code: "color" } } }),
     size: await prisma.metadataField.findUniqueOrThrow({ where: { target_code: { target: "item", code: "size" } } }),
@@ -239,6 +300,7 @@ async function main() {
         name: entry.name,
         abcClass: entry.abc,
         unitCost: entry.cost,
+        listPrice: Math.round(entry.cost * 1.8),
         policy: {
           create: {
             serviceLevel,
@@ -253,7 +315,9 @@ async function main() {
             carryingCostRate: 0.2,
           },
         },
-        suppliers: { create: { supplierId: supplier.id, leadTimeDays: 14, moq: 50, isPrimary: true } },
+        suppliers: {
+          create: { supplierId: supplier.id, leadTimeDays: 14, moq: 50, price: entry.cost, isPrimary: true },
+        },
         groups: { create: [{ groupId: groups[entry.group].id }, { groupId: configGroup.id }] },
         demands: {
           create: history.map((row, index) => ({
@@ -354,6 +418,59 @@ async function main() {
       },
     });
   }
+
+  const tee = await prisma.item.findUniqueOrThrow({ where: { sku: "TEE-White" } });
+  const shirt = await prisma.item.findUniqueOrThrow({ where: { sku: "SHIRT-Blue" } });
+  await prisma.purchaseOrder.create({
+    data: {
+      docNo: "PO-DEMO-0001",
+      supplierId: supplier.id,
+      warehouseId: warehouse.id,
+      status: "partial",
+      note: "演示采购：已部分收货",
+      createdById: admin.id,
+      lines: {
+        create: [
+          { itemId: tee.id, qty: 100, receivedQty: 40, price: 39, taxRate: 0.13 },
+          { itemId: shirt.id, qty: 50, receivedQty: 0, price: 89, taxRate: 0.13 },
+        ],
+      },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: tee.id } },
+    data: { inTransit: 60 },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: shirt.id } },
+    data: { inTransit: 50 },
+  });
+
+  await prisma.salesOrder.create({
+    data: {
+      docNo: "SO-DEMO-0001",
+      customerId: customerCredit.id,
+      warehouseId: warehouse.id,
+      status: "partial",
+      note: "演示销售：已部分发货",
+      createdById: admin.id,
+      lines: {
+        create: [
+          { itemId: tee.id, qty: 30, shippedQty: 10, price: 70, taxRate: 0.13 },
+          { itemId: shirt.id, qty: 20, shippedQty: 0, price: 160, taxRate: 0.13 },
+        ],
+      },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: tee.id } },
+    data: { allocated: 20 },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: shirt.id } },
+    data: { allocated: 20 },
+  });
+  void customerCash;
 }
 
 main()

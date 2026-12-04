@@ -1,4 +1,4 @@
-import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { loadRootEnv } from "../common/load-env";
 import { PrismaClient } from "../generated/prisma/client";
 
@@ -13,11 +13,11 @@ function ensureDatabaseUrl() {
 }
 
 /**
- * 组装 Prisma 7 客户端选项。SQLite 连接通过 better-sqlite3 适配器传入。
+ * 组装 Prisma 7 客户端选项。PostgreSQL 连接通过 pg 适配器传入。
  * @returns 带适配器的客户端构造参数
  */
 export function prismaClientOptions() {
-  return { adapter: new PrismaBetterSqlite3({ url: ensureDatabaseUrl() }) };
+  return { adapter: new PrismaPg({ connectionString: ensureDatabaseUrl() }) };
 }
 
 /**

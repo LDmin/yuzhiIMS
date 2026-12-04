@@ -163,6 +163,7 @@ export function ItemDetailPage() {
     { label: t("admin.item.metric.available"), hint: t("admin.item.hint.available"), value: qty(item.available) },
     { label: t("admin.item.metric.inTransit"), hint: t("admin.item.hint.inTransit"), value: qty(item.inTransit) },
     { label: t("admin.item.metric.unitCost"), hint: t("admin.item.hint.unitCost"), value: qty(item.unitCost) },
+    { label: t("admin.item.metric.listPrice"), hint: t("admin.item.hint.listPrice"), value: qty(item.listPrice) },
     { label: t("admin.item.metric.safetyStock"), hint: t("admin.item.hint.safetyStock"), value: qty(item.snapshot?.safetyStock) },
     {
       label: t("admin.item.metric.leadTimeDemand"),
@@ -501,7 +502,7 @@ export function ItemDetailPage() {
         </Card>
 
         <Card padding="0">
-          <div style={{ padding: "16px 16px 0" }}>
+          <div style={{ padding: "16px" }}>
             <Text as="h2" variant="headingSm">
               {t("admin.item.forecast.title")}
             </Text>
@@ -559,7 +560,7 @@ export function ItemDetailPage() {
         </Card>
 
         <Card padding="0">
-          <div style={{ padding: "16px 16px 0" }}>
+          <div style={{ padding: "16px" }}>
             <Text as="h2" variant="headingSm">
               {t("admin.item.txns.title")}
             </Text>
