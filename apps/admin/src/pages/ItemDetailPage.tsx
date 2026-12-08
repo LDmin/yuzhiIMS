@@ -282,6 +282,39 @@ export function ItemDetailPage() {
           </InlineGrid>
         </Card>
 
+        <Card>
+          <BlockStack gap="300">
+            <Text as="h2" variant="headingSm">
+              {t("admin.item.locationBalances.title")}
+            </Text>
+            {(item.locationBalances ?? []).length ? (
+              <IndexTable
+                itemCount={item.locationBalances!.length}
+                selectable={false}
+                headings={[
+                  { title: t("admin.orders.warehouse") },
+                  { title: t("admin.orders.location") },
+                  { title: t("admin.item.metric.onHand") },
+                ]}
+              >
+                {item.locationBalances!.map((row, index) => (
+                  <IndexTable.Row id={`${row.locationId}-${index}`} key={`${row.locationId}-${index}`} position={index}>
+                    <IndexTable.Cell>
+                      {row.warehouseCode} {row.warehouseName}
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>{row.locationCode}</IndexTable.Cell>
+                    <IndexTable.Cell>{qty(row.onHand)}</IndexTable.Cell>
+                  </IndexTable.Row>
+                ))}
+              </IndexTable>
+            ) : (
+              <Text as="p" tone="subdued">
+                {t("admin.item.locationBalances.empty")}
+              </Text>
+            )}
+          </BlockStack>
+        </Card>
+
         {admin ? (
           <Card>
             <BlockStack gap="300">

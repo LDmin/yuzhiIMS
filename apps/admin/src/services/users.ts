@@ -11,6 +11,7 @@ export interface StaffMember {
   canPurchase: boolean;
   canSales: boolean;
   canFinance: boolean;
+  canApprove: boolean;
 }
 
 export interface CreateUserInput {
@@ -23,6 +24,7 @@ export interface CreateUserInput {
   canPurchase: boolean;
   canSales: boolean;
   canFinance: boolean;
+  canApprove: boolean;
 }
 
 /**

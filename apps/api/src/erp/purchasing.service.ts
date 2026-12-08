@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
+import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { AuditService } from "./audit.service";
 import { balanceQty, lockBalance } from "./balance";
 import { postStockDocument } from "./inventory-posting";
 import { LedgerService } from "./ledger.service";
@@ -21,6 +23,7 @@ export interface CreatePurchaseInput {
   note?: string;
   lines: PurchaseLineInput[];
   userId?: string;
+  scope?: TenantScope;
 }
 
 /**
@@ -36,6 +39,7 @@ export class PurchasingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -77,6 +81,7 @@ export class PurchasingService {
       where: { code: input.warehouseCode ?? "WH-MAIN" },
     });
     if (!warehouse) throw new NotFoundException("仓库不存在");
+    assertTenantWarehouse(input.scope, warehouse);
 
     return this.prisma.$transaction(async (tx) => {
       const lines = [];
@@ -107,6 +112,13 @@ export class PurchasingService {
         },
         include: { supplier: true, warehouse: true, lines: { include: { item: true } } },
       });
+      await this.audit.write(tx, {
+        actorId: input.userId,
+        action: "create",
+        entityType: "purchase_order",
+        entityId: order.id,
+        after: { docNo: order.docNo, status: "draft" },
+      });
       return this.present(order);
     });
   }
@@ -114,9 +126,10 @@ export class PurchasingService {
   /**
    * 确认采购订单，按未收数量增加在途。
    * @param id 订单主键
+   * @param userId 审批人
    * @returns 确认后的订单
    */
-  async confirm(id: string) {
+  async confirm(id: string, userId?: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findUnique({
         where: { id },
@@ -137,6 +150,45 @@ export class PurchasingService {
         data: { status: "confirmed" },
         include: { supplier: true, warehouse: true, lines: { include: { item: true } } },
       });
+      await this.audit.write(tx, {
+        actorId: userId,
+        action: "confirm",
+        entityType: "purchase_order",
+        entityId: id,
+        before: { status: "draft" },
+        after: { status: "confirmed", docNo: updated.docNo },
+      });
+      return this.present(updated);
+    });
+  }
+
+  /**
+   * 取消草稿采购订单。
+   * @param id 订单主键
+   * @param userId 操作人
+   * @returns 取消后的订单
+   */
+  async cancel(id: string, userId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.purchaseOrder.findUnique({
+        where: { id },
+        include: { supplier: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      if (!order) throw new NotFoundException("采购订单不存在");
+      if (order.status !== "draft") throw new BadRequestException("只有草稿可以取消");
+      const updated = await tx.purchaseOrder.update({
+        where: { id },
+        data: { status: "cancelled" },
+        include: { supplier: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      await this.audit.write(tx, {
+        actorId: userId,
+        action: "cancel",
+        entityType: "purchase_order",
+        entityId: id,
+        before: { status: "draft" },
+        after: { status: "cancelled", docNo: updated.docNo },
+      });
       return this.present(updated);
     });
   }
@@ -148,7 +200,11 @@ export class PurchasingService {
    * @param userId 操作人
    * @returns 入库单据和更新后的订单
    */
-  async receive(id: string, lines?: Array<{ lineId: string; qty: number }>, userId?: string) {
+  async receive(
+    id: string,
+    lines?: Array<{ lineId: string; qty: number; locationId?: string; locationCode?: string }>,
+    userId?: string,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findUnique({
         where: { id },
@@ -157,12 +213,18 @@ export class PurchasingService {
       if (!order) throw new NotFoundException("采购订单不存在");
       if (!["confirmed", "partial"].includes(order.status)) throw new BadRequestException("订单状态不能收货");
 
-      const receiveMap = new Map(lines?.map((line) => [line.lineId, line.qty]) ?? []);
+      const receiveMap = new Map(lines?.map((line) => [line.lineId, line]) ?? []);
       const toReceive = order.lines
         .map((line) => {
           const open = num(line.qty) - num(line.receivedQty);
-          const qty = receiveMap.size ? receiveMap.get(line.id) ?? 0 : open;
-          return { line, qty };
+          const override = receiveMap.get(line.id);
+          const qty = receiveMap.size ? override?.qty ?? 0 : open;
+          return {
+            line,
+            qty,
+            locationId: override?.locationId,
+            locationCode: override?.locationCode,
+          };
         })
         .filter((row) => row.qty > 0);
 
@@ -188,6 +250,8 @@ export class PurchasingService {
           price: num(row.line.price),
           taxRate: num(row.line.taxRate),
           orderLineId: row.line.id,
+          locationId: row.locationId,
+          locationCode: row.locationCode,
         })),
       });
 
@@ -209,6 +273,13 @@ export class PurchasingService {
         where: { id },
         data: { status },
         include: { supplier: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      await this.audit.write(tx, {
+        actorId: userId,
+        action: "receive",
+        entityType: "purchase_order",
+        entityId: id,
+        after: { status, docNo: posted.docNo },
       });
 
       const amount = money(posted.lines.reduce((sum, line) => sum + line.qty * line.price, 0));
@@ -286,6 +357,7 @@ export class PurchasingService {
           price: num(row.stockLine.price),
           taxRate: num(row.stockLine.taxRate),
           unitCost: num(row.stockLine.unitCost),
+          locationId: row.stockLine.locationId ?? undefined,
         })),
       });
 
@@ -312,7 +384,7 @@ export class PurchasingService {
           stockDocumentId: document.id,
           note: `采购退货 ${document.docNo}`,
           lines: {
-            create: resolved.map((row, index) => ({
+            create: resolved.map((row) => ({
               stockLineId: row.stockLine.id,
               qty: row.qty,
               price: num(row.stockLine.price),

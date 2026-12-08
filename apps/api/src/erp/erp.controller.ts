@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { Type } from "class-transformer";
 import {
   IsArray,
+  IsBoolean,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Min,
@@ -11,12 +13,227 @@ import {
 } from "class-validator";
 import { AuthUser, CurrentUser, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { AuditService } from "./audit.service";
 import { CustomersService } from "./customers.service";
 import { FinanceService } from "./finance.service";
 import { LedgerService } from "./ledger.service";
 import { PurchasingService } from "./purchasing.service";
+import { ReconcileService } from "./reconcile.service";
 import { SalesService } from "./sales.service";
+import { StocktakeService } from "./stocktake.service";
+import { SuppliersService } from "./suppliers.service";
 import { TransfersService } from "./transfers.service";
+import { WarehousesService, type LayoutSaveInput } from "./warehouses.service";
+import { PrismaService } from "../prisma/prisma.module";
+import { tenantScope } from "../company/tenant";
+
+class WarehouseDto {
+  @IsString()
+  @MinLength(1)
+  code: string;
+
+  @IsString()
+  @MinLength(1)
+  name: string;
+}
+
+class LayoutRackDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsString()
+  @MinLength(1)
+  code: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  x: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  y: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  width: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  height: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  rotation?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  bayCount?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  levelCount?: number;
+}
+
+class LayoutZoneDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsString()
+  @MinLength(1)
+  code: string;
+
+  @IsString()
+  @MinLength(1)
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  color?: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  x: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  y: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  width: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  height: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  rotation?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  cols?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  rows?: number;
+}
+
+class LayoutLocationDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsString()
+  @MinLength(1)
+  code: string;
+
+  @IsString()
+  kind: "rack_slot" | "floor_pallet";
+
+  @IsOptional()
+  @IsString()
+  rackCode?: string;
+
+  @IsOptional()
+  @IsString()
+  zoneCode?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  bay?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  level?: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  x: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  y: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  width: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  height: number;
+}
+
+class LayoutSaveDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  width?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  height?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  gridSize?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  allowOutside?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  defaultRackWidth?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  defaultRackHeight?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  defaultZoneWidth?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  defaultZoneHeight?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsObject({ each: true })
+  overlays?: Record<string, unknown>[];
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => LayoutRackDto)
+  racks: LayoutRackDto[];
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => LayoutZoneDto)
+  zones: LayoutZoneDto[];
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => LayoutLocationDto)
+  locations: LayoutLocationDto[];
+}
 
 class LineQtyDto {
   @IsString()
@@ -85,6 +302,14 @@ class PartialLineDto {
   @IsNumber()
   @Min(0.000001)
   qty: number;
+
+  @IsOptional()
+  @IsString()
+  locationId?: string;
+
+  @IsOptional()
+  @IsString()
+  locationCode?: string;
 }
 
 class ReceiveShipDto {
@@ -114,6 +339,33 @@ class CustomerDto {
   paymentTermDays?: number;
 }
 
+class TransferLineDto {
+  @IsString()
+  @MinLength(1)
+  sku: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.000001)
+  qty: number;
+
+  @IsOptional()
+  @IsString()
+  fromLocationId?: string;
+
+  @IsOptional()
+  @IsString()
+  toLocationId?: string;
+
+  @IsOptional()
+  @IsString()
+  fromLocationCode?: string;
+
+  @IsOptional()
+  @IsString()
+  toLocationCode?: string;
+}
+
 class TransferDto {
   @IsString()
   fromWarehouseCode: string;
@@ -127,8 +379,32 @@ class TransferDto {
 
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => LineQtyDto)
-  lines: LineQtyDto[];
+  @Type(() => TransferLineDto)
+  lines: TransferLineDto[];
+}
+
+class LocationTransferDto {
+  @IsString()
+  warehouseCode: string;
+
+  @IsString()
+  fromLocationId: string;
+
+  @IsString()
+  toLocationId: string;
+
+  @IsString()
+  @MinLength(1)
+  sku: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.000001)
+  qty: number;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
 }
 
 class StockReturnLineDto {
@@ -226,6 +502,42 @@ class ReceiptDto {
   allocations: AllocationDto[];
 }
 
+class CreateStocktakeDto {
+  @IsString()
+  @MinLength(1)
+  warehouseId: string;
+
+  @IsOptional()
+  @IsString()
+  zoneId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  locationIds?: string[];
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+class StocktakeCountDto {
+  @IsString()
+  id: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  countedQty: number;
+}
+
+class UpdateStocktakeLinesDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StocktakeCountDto)
+  lines: StocktakeCountDto[];
+}
+
 class PeriodDto {
   @Type(() => Number)
   @IsNumber()
@@ -244,12 +556,69 @@ export class ErpController {
    */
   constructor(
     private readonly customers: CustomersService,
+    private readonly suppliers: SuppliersService,
     private readonly purchasing: PurchasingService,
     private readonly sales: SalesService,
     private readonly transfers: TransfersService,
     private readonly finance: FinanceService,
     private readonly ledger: LedgerService,
+    private readonly warehouses: WarehousesService,
+    private readonly stocktakes: StocktakeService,
+    private readonly reconcile: ReconcileService,
+    private readonly audit: AuditService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  @Staff("query", "purchase", "sales", "finance", "inbound", "outbound", "stocktake", "transfer", "org")
+  @Get("warehouses")
+  listWarehouses(@CurrentUser() user: AuthUser) {
+    return this.warehouses.list(tenantScope(user));
+  }
+
+  @Staff("inbound", "outbound")
+  @Post("warehouses")
+  createWarehouse(@Body() dto: WarehouseDto, @CurrentUser() user: AuthUser) {
+    return this.warehouses.create(dto, tenantScope(user));
+  }
+
+  @Staff("inbound", "outbound")
+  @Patch("warehouses/:id")
+  updateWarehouse(@Param("id") id: string, @Body() dto: Partial<WarehouseDto>, @CurrentUser() user: AuthUser) {
+    return this.warehouses.update(id, dto, tenantScope(user));
+  }
+
+  @Staff("query", "purchase", "sales", "finance", "inbound", "outbound", "stocktake", "transfer", "org")
+  @Get("warehouses/:id/layout")
+  getWarehouseLayout(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.warehouses.getLayout(id, tenantScope(user));
+  }
+
+  @Staff("inbound", "outbound")
+  @Post("warehouses/:id/layout")
+  saveWarehouseLayout(@Param("id") id: string, @Body() dto: LayoutSaveDto, @CurrentUser() user: AuthUser) {
+    return this.warehouses.saveLayout(id, {
+      ...dto,
+      overlays: dto.overlays as LayoutSaveInput["overlays"],
+    }, tenantScope(user));
+  }
+
+  @Staff("query", "purchase", "sales", "finance", "inbound", "outbound", "stocktake", "transfer", "org")
+  @Get("warehouses/:id/locations")
+  listWarehouseLocations(@Param("id") id: string, @Query("itemId") itemId: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.warehouses.listLocations(id, itemId, tenantScope(user));
+  }
+
+  @Staff("query", "purchase", "sales", "finance", "inbound", "outbound", "stocktake", "transfer", "org")
+  @Get("warehouses/:id/stock-by-location")
+  warehouseStockByLocation(@Param("id") id: string, @Query("sku") sku: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.warehouses.stockByLocation(id, sku, tenantScope(user));
+  }
+
+  @Staff("transfer", "inbound", "outbound")
+  @Post("location-transfers")
+  locationTransfer(@Body() dto: LocationTransferDto, @CurrentUser() user: AuthUser) {
+    return this.transfers.moveWithinWarehouse({ ...dto, userId: user.id, scope: tenantScope(user) });
+  }
 
   @Staff("query", "purchase", "sales", "finance")
   @Get("customers")
@@ -269,10 +638,34 @@ export class ErpController {
     return this.customers.update(id, dto);
   }
 
+  @Staff("query", "purchase", "finance")
+  @Get("suppliers")
+  listSuppliers() {
+    return this.suppliers.list();
+  }
+
+  @Staff("purchase")
+  @Post("suppliers")
+  createSupplier(@Body() dto: CustomerDto) {
+    return this.suppliers.create(dto);
+  }
+
+  @Staff("purchase")
+  @Patch("suppliers/:id")
+  updateSupplier(@Param("id") id: string, @Body() dto: Partial<CustomerDto>) {
+    return this.suppliers.update(id, dto);
+  }
+
   @Staff("query", "purchase")
   @Get("purchase-orders")
   listPurchaseOrders() {
     return this.purchasing.list();
+  }
+
+  @Staff("purchase")
+  @Post("purchase-orders/from-suggestions")
+  createFromSuggestions(@Body() dto: CreatePurchaseDto, @CurrentUser() user: AuthUser) {
+    return this.purchasing.createDraftFromSuggestion(dto.supplierCode, dto.lines, user.id);
   }
 
   @Staff("query", "purchase")
@@ -284,13 +677,19 @@ export class ErpController {
   @Staff("purchase")
   @Post("purchase-orders")
   createPurchaseOrder(@Body() dto: CreatePurchaseDto, @CurrentUser() user: AuthUser) {
-    return this.purchasing.create({ ...dto, userId: user.id });
+    return this.purchasing.create({ ...dto, userId: user.id, scope: tenantScope(user) });
+  }
+
+  @Staff("approve_purchase")
+  @Post("purchase-orders/:id/confirm")
+  confirmPurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.purchasing.confirm(id, user.id);
   }
 
   @Staff("purchase")
-  @Post("purchase-orders/:id/confirm")
-  confirmPurchaseOrder(@Param("id") id: string) {
-    return this.purchasing.confirm(id);
+  @Post("purchase-orders/:id/cancel")
+  cancelPurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.purchasing.cancel(id, user.id);
   }
 
   @Staff("purchase", "inbound")
@@ -320,13 +719,31 @@ export class ErpController {
   @Staff("sales")
   @Post("sales-orders")
   createSalesOrder(@Body() dto: CreateSalesDto, @CurrentUser() user: AuthUser) {
-    return this.sales.create({ ...dto, userId: user.id });
+    return this.sales.create({ ...dto, userId: user.id, scope: tenantScope(user) });
+  }
+
+  @Staff("approve_sales")
+  @Post("sales-orders/:id/confirm")
+  confirmSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.confirm(id, user.id);
   }
 
   @Staff("sales")
-  @Post("sales-orders/:id/confirm")
-  confirmSalesOrder(@Param("id") id: string) {
-    return this.sales.confirm(id);
+  @Post("sales-orders/:id/cancel")
+  cancelSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.cancel(id, user.id);
+  }
+
+  @Staff("query", "sales", "outbound")
+  @Get("sales-orders/:id/picks")
+  salesPicks(@Param("id") id: string) {
+    return this.sales.picks(id);
+  }
+
+  @Staff("sales", "outbound")
+  @Post("sales-orders/:id/picks")
+  rebuildSalesPicks(@Param("id") id: string) {
+    return this.sales.rebuildPicks(id);
   }
 
   @Staff("sales", "outbound")
@@ -347,10 +764,34 @@ export class ErpController {
     return this.transfers.list();
   }
 
-  @Staff("inbound", "outbound")
+  @Staff("transfer")
   @Post("transfers")
   createTransfer(@Body() dto: TransferDto, @CurrentUser() user: AuthUser) {
-    return this.transfers.create(dto.fromWarehouseCode, dto.toWarehouseCode, dto.lines, dto.note, user.id);
+    return this.transfers.create(dto.fromWarehouseCode, dto.toWarehouseCode, dto.lines, dto.note, user.id, tenantScope(user));
+  }
+
+  @Staff("query", "finance")
+  @Get("finance/uninvoiced-purchases")
+  uninvoicedPurchases() {
+    return this.finance.uninvoicedPurchases();
+  }
+
+  @Staff("query", "finance")
+  @Get("finance/uninvoiced-sales")
+  uninvoicedSales() {
+    return this.finance.uninvoicedSales();
+  }
+
+  @Staff("query", "purchase")
+  @Get("finance/returnable-purchases")
+  returnablePurchases() {
+    return this.finance.returnablePurchases();
+  }
+
+  @Staff("query", "sales")
+  @Get("finance/returnable-sales")
+  returnableSales() {
+    return this.finance.returnableSales();
   }
 
   @Staff("query", "finance")
@@ -437,12 +878,70 @@ export class ErpController {
     return this.ledger.incomeStatement();
   }
 
-  @Staff("purchase")
-  @Post("purchase-orders/from-suggestions")
-  createFromSuggestions(
-    @Body() dto: CreatePurchaseDto,
-    @CurrentUser() user: AuthUser,
-  ) {
-    return this.purchasing.createDraftFromSuggestion(dto.supplierCode, dto.lines, user.id);
+  @Staff("query", "finance")
+  @Get("finance/journals")
+  journals() {
+    return this.ledger.journals();
   }
+
+  @Staff("finance")
+  @Post("finance/purchase-invoices/:id/void")
+  voidPurchaseInvoice(@Param("id") id: string) {
+    return this.finance.voidPurchaseInvoice(id);
+  }
+
+  @Staff("finance")
+  @Post("finance/sales-invoices/:id/void")
+  voidSalesInvoice(@Param("id") id: string) {
+    return this.finance.voidSalesInvoice(id);
+  }
+
+  @Staff("query", "inbound", "outbound")
+  @Get("stocktakes")
+  listStocktakes() {
+    return this.stocktakes.list();
+  }
+
+  @Staff("query", "inbound", "outbound")
+  @Get("stocktakes/:id")
+  getStocktake(@Param("id") id: string) {
+    return this.stocktakes.get(id);
+  }
+
+  @Staff("inbound", "outbound")
+  @Post("stocktakes")
+  createStocktake(@Body() dto: CreateStocktakeDto, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.create({ ...dto, userId: user.id, scope: tenantScope(user) });
+  }
+
+  @Staff("inbound", "outbound")
+  @Patch("stocktakes/:id/lines")
+  updateStocktakeLines(@Param("id") id: string, @Body() dto: UpdateStocktakeLinesDto) {
+    return this.stocktakes.updateLines(id, dto.lines);
+  }
+
+  @Staff("stocktake", "inbound", "outbound")
+  @Post("stocktakes/:id/post")
+  postStocktake(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.post(id, user.id);
+  }
+
+  @Staff("inbound", "outbound")
+  @Post("stocktakes/:id/cancel")
+  cancelStocktake(@Param("id") id: string) {
+    return this.stocktakes.cancel(id);
+  }
+
+  @Staff("query", "inbound", "outbound", "finance")
+  @Get("reconcile/balances")
+  reconcileBalances(@Query("warehouseId") warehouseId?: string) {
+    return this.reconcile.balances(warehouseId || undefined);
+  }
+
+  @Staff("query")
+  @Get("audit-logs")
+  auditLogs(@Query("entityType") entityType?: string) {
+    return this.audit.list(entityType || undefined);
+  }
+
 }

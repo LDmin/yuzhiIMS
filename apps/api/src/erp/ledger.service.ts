@@ -229,4 +229,30 @@ export class LedgerService {
     const expenseTotal = money(expense.reduce((sum, row) => sum + row.amount, 0));
     return { income, expense, incomeTotal, expenseTotal, profit: money(incomeTotal - expenseTotal) };
   }
+
+  /**
+   * 最近凭证，只读。
+   * @returns 凭证及分录
+   */
+  async journals() {
+    const rows = await this.prisma.journalEntry.findMany({
+      orderBy: { entryDate: "desc" },
+      take: 80,
+      include: { lines: { include: { account: true } } },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      docNo: row.docNo,
+      entryDate: shanghaiDay(row.entryDate),
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
+      memo: row.memo,
+      lines: row.lines.map((line) => ({
+        code: line.account.code,
+        name: line.account.name,
+        debit: num(line.debit),
+        credit: num(line.credit),
+      })),
+    }));
+  }
 }

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
 import { postStockDocument } from "./inventory-posting";
@@ -7,6 +8,10 @@ import { nextDocNo } from "./numbering";
 export interface TransferLineInput {
   sku: string;
   qty: number;
+  fromLocationId?: string;
+  toLocationId?: string;
+  fromLocationCode?: string;
+  toLocationCode?: string;
 }
 
 /**
@@ -14,15 +19,10 @@ export interface TransferLineInput {
  */
 @Injectable()
 export class TransfersService {
-  /**
-   * 注入数据库客户端。
-   * @param prisma 数据库客户端
-   */
   constructor(private readonly prisma: PrismaService) {}
 
   /**
    * 列出调拨单。
-   * @returns 调拨列表
    */
   async list() {
     const rows = await this.prisma.transferOrder.findMany({
@@ -50,13 +50,7 @@ export class TransfersService {
   }
 
   /**
-   * 过账一张调拨单。
-   * @param fromCode 调出仓
-   * @param toCode 调入仓
-   * @param lines 明细
-   * @param note 备注
-   * @param userId 操作人
-   * @returns 调拨单和两张库存单据
+   * 过账一张调拨单；缺省库位时用各仓 DEFAULT。
    */
   async create(
     fromCode: string,
@@ -64,12 +58,15 @@ export class TransfersService {
     lines: TransferLineInput[],
     note?: string,
     userId?: string,
+    scope?: TenantScope,
   ) {
     if (fromCode === toCode) throw new BadRequestException("调出仓和调入仓不能相同");
     if (!lines.length) throw new BadRequestException("至少需要一行明细");
     const from = await this.prisma.warehouse.findUnique({ where: { code: fromCode } });
     const to = await this.prisma.warehouse.findUnique({ where: { code: toCode } });
     if (!from || !to) throw new NotFoundException("仓库不存在");
+    assertTenantWarehouse(scope, from);
+    assertTenantWarehouse(scope, to);
 
     return this.prisma.$transaction(async (tx) => {
       const transfer = await tx.transferOrder.create({
@@ -100,10 +97,12 @@ export class TransfersService {
         sourceId: transfer.id,
         note: `调拨出库 ${transfer.docNo}`,
         userId,
-        lines: transfer.lines.map((line) => ({
+        lines: transfer.lines.map((line, index) => ({
           itemId: line.itemId,
           qty: num(line.qty),
           unitCost: num(line.item.unitCost),
+          locationId: lines[index]?.fromLocationId,
+          locationCode: lines[index]?.fromLocationCode,
         })),
       });
 
@@ -115,10 +114,12 @@ export class TransfersService {
         sourceId: transfer.id,
         note: `调拨入库 ${transfer.docNo}`,
         userId,
-        lines: transfer.lines.map((line) => ({
+        lines: transfer.lines.map((line, index) => ({
           itemId: line.itemId,
           qty: num(line.qty),
           unitCost: num(line.item.unitCost),
+          locationId: lines[index]?.toLocationId,
+          locationCode: lines[index]?.toLocationCode,
         })),
       });
 
@@ -128,6 +129,65 @@ export class TransfersService {
         outbound,
         inbound,
       };
+    });
+  }
+
+  /**
+   * 同仓库位转移：先从源库位出、再入目标库位（仓级合计不变）。
+   */
+  async moveWithinWarehouse(input: {
+    warehouseCode: string;
+    fromLocationId: string;
+    toLocationId: string;
+    sku: string;
+    qty: number;
+    note?: string;
+    userId?: string;
+    scope?: TenantScope;
+  }) {
+    if (input.fromLocationId === input.toLocationId) {
+      throw new BadRequestException("源库位和目标库位不能相同");
+    }
+    const warehouse = await this.prisma.warehouse.findUnique({ where: { code: input.warehouseCode } });
+    if (!warehouse) throw new NotFoundException("仓库不存在");
+    assertTenantWarehouse(input.scope, warehouse);
+    const item = await this.prisma.item.findUnique({ where: { sku: input.sku } });
+    if (!item) throw new NotFoundException(`物料不存在：${input.sku}`);
+
+    return this.prisma.$transaction(async (tx) => {
+      const outbound = await postStockDocument(tx, {
+        type: "outbound",
+        source: "manual",
+        warehouseId: warehouse.id,
+        sourceType: "transfer",
+        note: input.note ?? `库位转移出 ${input.sku}`,
+        userId: input.userId,
+        lines: [
+          {
+            itemId: item.id,
+            qty: input.qty,
+            unitCost: num(item.unitCost),
+            locationId: input.fromLocationId,
+          },
+        ],
+      });
+      const inbound = await postStockDocument(tx, {
+        type: "inbound",
+        source: "manual",
+        warehouseId: warehouse.id,
+        sourceType: "transfer",
+        note: input.note ?? `库位转移入 ${input.sku}`,
+        userId: input.userId,
+        lines: [
+          {
+            itemId: item.id,
+            qty: input.qty,
+            unitCost: num(item.unitCost),
+            locationId: input.toLocationId,
+          },
+        ],
+      });
+      return { outbound, inbound };
     });
   }
 }

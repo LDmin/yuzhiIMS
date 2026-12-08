@@ -13,6 +13,7 @@ export interface StaffInput {
   canPurchase?: boolean;
   canSales?: boolean;
   canFinance?: boolean;
+  canApprove?: boolean;
 }
 
 export interface StaffPatch {
@@ -23,6 +24,7 @@ export interface StaffPatch {
   canPurchase?: boolean;
   canSales?: boolean;
   canFinance?: boolean;
+  canApprove?: boolean;
 }
 
 /**
@@ -69,6 +71,7 @@ export class UsersService {
         canPurchase: input.canPurchase ?? false,
         canSales: input.canSales ?? false,
         canFinance: input.canFinance ?? false,
+        canApprove: input.canApprove ?? false,
         accounts: {
           create: {
             provider: CREDENTIALS_PROVIDER,
@@ -100,6 +103,7 @@ export class UsersService {
         canPurchase: patch.canPurchase,
         canSales: patch.canSales,
         canFinance: patch.canFinance,
+        canApprove: patch.canApprove,
       },
     });
     return presentStaff(updated);
@@ -122,6 +126,7 @@ function presentStaff(user: {
   canPurchase: boolean;
   canSales: boolean;
   canFinance: boolean;
+  canApprove: boolean;
 }) {
   return {
     id: user.id,
@@ -134,5 +139,6 @@ function presentStaff(user: {
     canPurchase: user.canPurchase,
     canSales: user.canSales,
     canFinance: user.canFinance,
+    canApprove: user.canApprove,
   };
 }

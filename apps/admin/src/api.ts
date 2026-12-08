@@ -12,6 +12,19 @@ export interface SessionUser {
   canPurchase: boolean;
   canSales: boolean;
   canFinance: boolean;
+  canApprove: boolean;
+  canAdjust?: boolean;
+  canApprovePurchase?: boolean;
+  canApproveSales?: boolean;
+  canStocktake?: boolean;
+  canTransfer?: boolean;
+  canManageOrg?: boolean;
+  companyId?: string | null;
+  companyName?: string | null;
+  companyExpiresAt?: string | null;
+  companyGrace?: boolean;
+  needsCompany?: boolean;
+  warehouseIds?: string[];
 }
 
 /**
@@ -23,20 +36,34 @@ function t(key: string) {
 }
 
 /**
- * 判断当前用户能否进入后台。管理员始终可以；有入库或出库权限的成员也可以。
+ * 判断当前用户能否进入后台。平台管理员、待建公司用户，以及有业务/组织权限的公司成员可以进入。
  * @param user 当前登录用户
  * @returns 可以进入后台时为 true
  */
-export function canEnterAdmin(user: Pick<SessionUser, "role" | "canInbound" | "canOutbound"> | null | undefined) {
+export function canEnterAdmin(user: SessionUser | null | undefined) {
   if (!user) return false;
-  return isAdminRole(user.role) || user.canInbound || user.canOutbound;
+  if (isAdminRole(user.role) || user.needsCompany) return true;
+  return Boolean(
+    user.companyId &&
+      (user.canInbound ||
+        user.canOutbound ||
+        user.canPurchase ||
+        user.canSales ||
+        user.canFinance ||
+        user.canAdjust ||
+        user.canStocktake ||
+        user.canTransfer ||
+        user.canManageOrg ||
+        user.canQuery),
+  );
 }
 
 /**
- * 后台首页是总览。没有查询权限的人只会看到自己能办理的图表。
+ * 登录后默认进入总览；尚未注册公司的用户先去建公司。
  * @returns 登录后要进入的路径
  */
-export function adminHome(_user?: Pick<SessionUser, "canQuery"> | null) {
+export function adminHome(user?: SessionUser | null) {
+  if (user?.needsCompany) return "/company/new";
   return "/";
 }
 

@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "warehouse_zones" ADD COLUMN IF NOT EXISTS "rotation" DOUBLE PRECISION NOT NULL DEFAULT 0;

@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { DocSourceType, Prisma, StockDocSource, StockDocType } from "../generated/prisma/client";
 import { num } from "../common/numbers";
-import { balanceQty, lockBalance } from "./balance";
+import { assertLocationQty, balanceQty, lockBalance, lockLocationBalance, resolveLocation } from "./balance";
 import { recordSalesDemand } from "./demand";
 import { movingAverage, unitCostOf } from "./money";
 import { nextDocNo } from "./numbering";
@@ -14,6 +14,8 @@ export interface PostLineInput {
   taxRate?: number;
   unitCost?: number;
   orderLineId?: string;
+  locationId?: string;
+  locationCode?: string;
 }
 
 export interface PostDocumentTxInput {
@@ -36,7 +38,7 @@ export interface PostDocumentTxInput {
 }
 
 /**
- * 在已有事务里过账一张库存单据。现存只在这里改写。
+ * 在已有事务里过账一张库存单据。仓级与库位现存一并改写。
  * @param tx 当前事务
  * @param input 单据与明细
  * @returns 已过账的单据和明细行
@@ -52,8 +54,13 @@ export async function postStockDocument(tx: Prisma.TransactionClient, input: Pos
       ? await tx.item.findUnique({ where: { id: line.itemId } })
       : await tx.item.findUnique({ where: { sku: line.sku } });
     if (!item) throw new NotFoundException(`物料不存在：${line.sku ?? line.itemId}`);
+    const location = await resolveLocation(tx, input.warehouseId, {
+      locationId: line.locationId,
+      locationCode: line.locationCode,
+    });
     resolved.push({
       item,
+      location,
       qty: line.qty,
       price: line.price ?? 0,
       taxRate: line.taxRate ?? 0,
@@ -79,7 +86,9 @@ export async function postStockDocument(tx: Prisma.TransactionClient, input: Pos
   const posted = [];
   for (const line of resolved) {
     const balance = await lockBalance(tx, input.warehouseId, line.item.id);
+    const locBalance = await lockLocationBalance(tx, input.warehouseId, line.location.id, line.item.id);
     const { onHand, allocated, inTransit } = balanceQty(balance);
+    const locOnHand = num(locBalance.onHand);
     const currentCost = num(line.item.unitCost);
     const delta = input.type === "outbound" ? -line.qty : input.type === "inbound" ? line.qty : line.qty;
     const available = onHand - allocated;
@@ -88,9 +97,12 @@ export async function postStockDocument(tx: Prisma.TransactionClient, input: Pos
       if (line.qty > free + 1e-9) {
         throw new BadRequestException(`${line.item.sku} 可用库存不足，现有 ${available}，请求出库 ${line.qty}`);
       }
+      assertLocationQty(line.item.sku, locOnHand, line.qty);
     }
     const nextOnHand = onHand + delta;
+    const nextLocOnHand = locOnHand + delta;
     if (nextOnHand < -1e-9) throw new BadRequestException(`${line.item.sku} 调整后库存不能为负`);
+    if (nextLocOnHand < -1e-9) throw new BadRequestException(`${line.item.sku} 库位调整后不能为负`);
 
     let nextAllocated = allocated;
     let nextInTransit = inTransit;
@@ -119,11 +131,16 @@ export async function postStockDocument(tx: Prisma.TransactionClient, input: Pos
       where: { id: balance.id },
       data: { onHand: nextOnHand, allocated: nextAllocated, inTransit: nextInTransit },
     });
+    await tx.inventoryLocationBalance.update({
+      where: { id: locBalance.id },
+      data: { onHand: nextLocOnHand },
+    });
 
     const stockLine = await tx.stockDocumentLine.create({
       data: {
         documentId: document.id,
         itemId: line.item.id,
+        locationId: line.location.id,
         qty: line.qty,
         price: line.price,
         taxRate: line.taxRate,
@@ -137,6 +154,7 @@ export async function postStockDocument(tx: Prisma.TransactionClient, input: Pos
         documentId: document.id,
         itemId: line.item.id,
         warehouseId: input.warehouseId,
+        locationId: line.location.id,
         qtyDelta: delta,
         onHandAfter: nextOnHand,
       },
@@ -154,6 +172,8 @@ export async function postStockDocument(tx: Prisma.TransactionClient, input: Pos
       qty: line.qty,
       qtyDelta: delta,
       onHandAfter: nextOnHand,
+      locationId: line.location.id,
+      locationCode: line.location.code,
       unitCost: lineUnitCost,
       price: line.price,
       taxRate: line.taxRate,

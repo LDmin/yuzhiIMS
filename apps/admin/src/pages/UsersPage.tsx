@@ -65,6 +65,7 @@ export function UsersPage() {
   const [canPurchase, setCanPurchase] = useState(false);
   const [canSales, setCanSales] = useState(false);
   const [canFinance, setCanFinance] = useState(false);
+  const [canApprove, setCanApprove] = useState(false);
 
   /**
    * 保存一个权限或启用开关。
@@ -132,6 +133,7 @@ export function UsersPage() {
     setCanPurchase(false);
     setCanSales(false);
     setCanFinance(false);
+    setCanApprove(false);
   }
 
   async function createUser() {
@@ -158,6 +160,7 @@ export function UsersPage() {
         canPurchase,
         canSales,
         canFinance,
+        canApprove,
       });
       setOpen(false);
       resetForm();
@@ -228,6 +231,14 @@ export function UsersPage() {
       </IndexTable.Cell>
       <IndexTable.Cell>
         <Checkbox
+          label={t("admin.users.col.approve")}
+          labelHidden
+          checked={row.canApprove}
+          onChange={(checked) => void toggle(row.id, { canApprove: checked })}
+        />
+      </IndexTable.Cell>
+      <IndexTable.Cell>
+        <Checkbox
           label={t("admin.users.col.enabled")}
           labelHidden
           checked={row.enabled}
@@ -286,6 +297,7 @@ export function UsersPage() {
             { title: t("admin.users.col.purchase") },
             { title: t("admin.users.col.sales") },
             { title: t("admin.users.col.finance") },
+            { title: t("admin.users.col.approve") },
             { title: t("admin.users.col.enabled") },
           ]}
           loading={loading}
@@ -332,6 +344,7 @@ export function UsersPage() {
               <Checkbox label={t("admin.users.col.purchase")} checked={canPurchase} onChange={setCanPurchase} />
               <Checkbox label={t("admin.users.col.sales")} checked={canSales} onChange={setCanSales} />
               <Checkbox label={t("admin.users.col.finance")} checked={canFinance} onChange={setCanFinance} />
+              <Checkbox label={t("admin.users.col.approve")} checked={canApprove} onChange={setCanApprove} />
             </InlineStack>
           </FormLayout>
         </Modal.Section>

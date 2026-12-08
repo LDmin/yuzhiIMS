@@ -20,8 +20,9 @@ export interface DocumentRow {
 
 export interface PostDocumentInput {
   type: string;
+  warehouseCode?: string;
   note?: string;
-  lines: Array<{ sku: string; qty: number }>;
+  lines: Array<{ sku: string; qty: number; locationId?: string; locationCode?: string }>;
 }
 
 export interface Suggestion {

@@ -1,5 +1,6 @@
 import { Body, Controller, ForbiddenException, Get, Post, Query, UseGuards } from "@nestjs/common";
 import { isAdminRole } from "@yuzhi/shared";
+import { tenantScope } from "../company/tenant";
 import { AuthUser, CurrentUser, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
 import { CreateDocumentDto } from "./dto/create-document.dto";
@@ -73,15 +74,20 @@ export class InventoryController {
   @Post("documents")
   create(@Body() dto: CreateDocumentDto, @CurrentUser() user: AuthUser) {
     if (!isAdminRole(user.role)) {
-      const allowed = (dto.type === "inbound" && user.canInbound) || (dto.type === "outbound" && user.canOutbound);
+      const allowed =
+        (dto.type === "inbound" && user.canInbound) ||
+        (dto.type === "outbound" && user.canOutbound) ||
+        (dto.type === "adjust" && user.canAdjust);
       if (!allowed) throw new ForbiddenException("没有权限执行此操作");
     }
     return this.inventory.createDocument({
       type: dto.type,
       source: "manual",
+      warehouseCode: dto.warehouseCode,
       note: dto.note,
       lines: dto.lines,
       userId: user.id,
+      scope: tenantScope(user),
     });
   }
 }

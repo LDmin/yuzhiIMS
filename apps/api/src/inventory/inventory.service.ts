@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { FORECAST_METHOD_LABEL, isAdminRole } from "@yuzhi/shared";
+import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
 import { AuthUser } from "../auth/auth.decorators";
 import { replenishmentGap } from "../erp/money";
 import { postStockDocument } from "../erp/inventory-posting";
@@ -13,6 +14,8 @@ export interface DocumentLineInput {
   sku: string;
   qty: number;
   price?: number;
+  locationId?: string;
+  locationCode?: string;
 }
 
 export interface CreateDocumentInput {
@@ -25,6 +28,7 @@ export interface CreateDocumentInput {
   conversationId?: string;
   lines: DocumentLineInput[];
   userId?: string;
+  scope?: TenantScope;
 }
 
 @Injectable()
@@ -378,6 +382,7 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
       where: { code: input.warehouseCode ?? "WH-MAIN" },
     });
     if (!warehouse) throw new NotFoundException("仓库不存在");
+    assertTenantWarehouse(input.scope, warehouse);
     return this.prisma.$transaction((tx) =>
       postStockDocument(tx, {
         type: input.type,

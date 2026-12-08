@@ -50,6 +50,13 @@ export interface ItemDetail {
   inTransit: number;
   openPurchaseQty?: number;
   openSalesQty?: number;
+  locationBalances?: Array<{
+    warehouseCode: string;
+    warehouseName: string;
+    locationId: string;
+    locationCode: string;
+    onHand: number;
+  }>;
   belowReorder: boolean;
   groups: Array<{ id: string; name: string; type: string }>;
   category: { id: string; code: string; name: string } | null;

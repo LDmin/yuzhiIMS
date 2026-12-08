@@ -71,7 +71,7 @@ export class ItemsService {
         include: { document: true },
       }),
     ]);
-    const [openPurchase, openSales] = await Promise.all([
+    const [openPurchase, openSales, locationBalances] = await Promise.all([
       this.prisma.purchaseOrderLine.findMany({
         where: {
           itemId: id,
@@ -84,6 +84,11 @@ export class ItemsService {
           order: { status: { in: ["confirmed", "partial"] } },
         },
       }),
+      this.prisma.inventoryLocationBalance.findMany({
+        where: { itemId: id, onHand: { not: 0 } },
+        include: { location: true, warehouse: true },
+        orderBy: [{ warehouse: { code: "asc" } }, { location: { code: "asc" } }],
+      }),
     ]);
     const openPurchaseQty = openPurchase.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.receivedQty)), 0);
     const openSalesQty = openSales.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.shippedQty)), 0);
@@ -92,6 +97,13 @@ export class ItemsService {
       ...this.card(item),
       openPurchaseQty,
       openSalesQty,
+      locationBalances: locationBalances.map((row) => ({
+        warehouseCode: row.warehouse.code,
+        warehouseName: row.warehouse.name,
+        locationId: row.locationId,
+        locationCode: row.location.code,
+        onHand: num(row.onHand),
+      })),
       demands: demands.map((row) => ({
         periodStart: day(row.periodStart),
         actualDemand: num(row.actualDemand),

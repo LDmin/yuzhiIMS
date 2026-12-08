@@ -72,7 +72,14 @@ export class RolesGuard implements CanActivate {
             (perm === "outbound" && staff.canOutbound) ||
             (perm === "purchase" && staff.canPurchase) ||
             (perm === "sales" && staff.canSales) ||
-            (perm === "finance" && staff.canFinance),
+            (perm === "finance" && staff.canFinance) ||
+            (perm === "approve" && staff.canApprove) ||
+            (perm === "approve_purchase" && staff.canApprovePurchase) ||
+            (perm === "approve_sales" && staff.canApproveSales) ||
+            (perm === "adjust" && staff.canAdjust) ||
+            (perm === "stocktake" && staff.canStocktake) ||
+            (perm === "transfer" && staff.canTransfer) ||
+            (perm === "org" && staff.canManageOrg),
         ),
     );
     if (!granted) throw new ForbiddenException("没有权限执行此操作");

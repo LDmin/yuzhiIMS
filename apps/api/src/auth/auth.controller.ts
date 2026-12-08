@@ -2,8 +2,23 @@ import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
 import { AuthUser, CurrentUser, Public } from "./auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "./auth.guards";
 import { AuthService } from "./auth.service";
+import { IsString, MinLength } from "class-validator";
 import { LoginDto } from "./dto/login.dto";
 import { SsoExchangeDto } from "./dto/sso-exchange.dto";
+
+class RegisterDto {
+  @IsString()
+  @MinLength(2)
+  username: string;
+
+  @IsString()
+  @MinLength(6)
+  password: string;
+
+  @IsString()
+  @MinLength(1)
+  displayName: string;
+}
 
 @Controller("auth")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -23,6 +38,15 @@ export class AuthController {
   @Post("login")
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto.username, dto.password);
+  }
+
+  /**
+   * 注册账号。注册后还需要再注册公司才能使用业务。
+   */
+  @Public()
+  @Post("register")
+  register(@Body() dto: RegisterDto) {
+    return this.auth.register(dto);
   }
 
   /**

@@ -26,6 +26,7 @@ import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import { listDocuments, postDocument, type DocumentRow } from "../services/inventory";
 import { listItems } from "../services/items";
+import { listWarehouseLocations, listWarehouses } from "../services/erp";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
@@ -42,12 +43,17 @@ export function DocumentsPage() {
   const typeOptions = [
     ...(admin || user?.canInbound ? [{ value: "inbound", label: t("common.docType.inbound") }] : []),
     ...(admin || user?.canOutbound ? [{ value: "outbound", label: t("common.docType.outbound") }] : []),
-    ...(admin ? [{ value: "adjust", label: t("common.docType.adjust") }] : []),
+    ...(admin || user?.canAdjust ? [{ value: "adjust", label: t("common.docType.adjust") }] : []),
   ];
   const queryClient = useQueryClient();
   const itemsQuery = useQuery({ queryKey: queryKeys.items.list(""), queryFn: () => listItems() });
   const documentsQuery = useQuery({ queryKey: queryKeys.documents, queryFn: listDocuments });
-  useLoadError(itemsQuery.error ?? documentsQuery.error, (itemsQuery.errorUpdatedAt || documentsQuery.errorUpdatedAt), t("common.loadFailed"));
+  const warehousesQuery = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });
+  useLoadError(
+    itemsQuery.error ?? documentsQuery.error ?? warehousesQuery.error,
+    itemsQuery.errorUpdatedAt || documentsQuery.errorUpdatedAt || warehousesQuery.errorUpdatedAt,
+    t("common.loadFailed"),
+  );
   const items = itemsQuery.data ?? [];
   const rows = documentsQuery.data ?? [];
   const loading = documentsQuery.isLoading;
@@ -57,15 +63,35 @@ export function DocumentsPage() {
   const [sortSelected, setSortSelected] = useState<DocSort[]>(["createdAt desc"]);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
   const [type, setType] = useState(typeOptions[0]?.value ?? "inbound");
+  const [warehouseCode, setWarehouseCode] = useState("WH-MAIN");
+  const [locationId, setLocationId] = useState("");
   const [sku, setSku] = useState("");
   const [qtyValue, setQtyValue] = useState("1");
   const [note, setNote] = useState("");
+  const selectedWarehouse = useMemo(
+    () => (warehousesQuery.data ?? []).find((row) => row.code === warehouseCode),
+    [warehousesQuery.data, warehouseCode],
+  );
+  const locationsQuery = useQuery({
+    queryKey: queryKeys.warehouseLocations(selectedWarehouse?.id ?? ""),
+    queryFn: () => listWarehouseLocations(selectedWarehouse!.id),
+    enabled: Boolean(selectedWarehouse?.id),
+  });
+  const warehouseOptions = useMemo(
+    () => (warehousesQuery.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
+    [warehousesQuery.data],
+  );
+  const locationOptions = useMemo(
+    () => (locationsQuery.data ?? []).map((row) => ({ label: row.code, value: row.id })),
+    [locationsQuery.data],
+  );
   const postMutation = useMutation({
     mutationFn: postDocument,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.documents });
       void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.warehouseStock(selectedWarehouse?.id ?? "") });
     },
   });
 
@@ -163,11 +189,13 @@ export function DocumentsPage() {
       toast.error(t("admin.documents.field.item"));
       return;
     }
+    const loc = locationId || locationOptions[0]?.value;
     try {
       const result = await postMutation.mutateAsync({
         type,
+        warehouseCode,
         note: note || undefined,
-        lines: [{ sku, qty: Number(qtyValue) }],
+        lines: [{ sku, qty: Number(qtyValue), locationId: loc || undefined }],
       });
       toast.success(t("admin.documents.posted", { docNo: result.docNo }));
       setType(typeOptions[0]?.value ?? "inbound");
@@ -216,6 +244,21 @@ export function DocumentsPage() {
                   options={typeOptions}
                   value={type}
                   onChange={setType}
+                />
+                <Select
+                  label={t("admin.orders.warehouse")}
+                  options={warehouseOptions}
+                  value={warehouseCode}
+                  onChange={(value) => {
+                    setWarehouseCode(value);
+                    setLocationId("");
+                  }}
+                />
+                <Select
+                  label={t("admin.orders.location")}
+                  options={locationOptions}
+                  value={locationId || locationOptions[0]?.value || ""}
+                  onChange={setLocationId}
                 />
                 <Select
                   label={t("admin.documents.field.item")}

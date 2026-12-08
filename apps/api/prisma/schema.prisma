@@ -77,6 +77,20 @@ enum DocSourceType {
   transfer
   purchase_return
   sales_return
+  stocktake
+}
+
+enum StocktakeStatus {
+  draft
+  counting
+  posted
+  cancelled
+}
+
+enum PickStatus {
+  open
+  done
+  cancelled
 }
 
 enum PurchaseOrderStatus {
@@ -110,6 +124,7 @@ enum InvoiceStatus {
   open
   partial
   paid
+  voided
 }
 
 enum PeriodStatus {
@@ -130,6 +145,12 @@ enum AiChannel {
   portal
 }
 
+enum CompanyMemberKind {
+  owner
+  admin
+  member
+}
+
 model User {
   id            String           @id @default(cuid())
   username      String           @unique
@@ -142,6 +163,7 @@ model User {
   canPurchase   Boolean          @default(false) @map("can_purchase")
   canSales      Boolean          @default(false) @map("can_sales")
   canFinance    Boolean          @default(false) @map("can_finance")
+  canApprove    Boolean          @default(false) @map("can_approve")
   createdAt     DateTime         @default(now()) @map("created_at")
   accounts      Account[]
   ssoTickets    SsoTicket[]
@@ -150,6 +172,9 @@ model User {
   aiFiles       AiFile[]
   purchaseOrders PurchaseOrder[]
   salesOrders    SalesOrder[]
+  stocktakes     Stocktake[]
+  auditLogs      AuditLog[]
+  membership     CompanyMember?
 
   @@map("users")
 }
@@ -219,18 +244,201 @@ model MetadataValue {
   @@map("metadata_values")
 }
 
+enum WarehouseLocationKind {
+  rack_slot
+  floor_pallet
+}
+
+model Company {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  enabled     Boolean          @default(true)
+  expiresAt   DateTime         @map("expires_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  departments Department[]
+  members     CompanyMember[]
+  warehouses  Warehouse[]
+
+  @@map("companies")
+}
+
+model Department {
+  id        String          @id @default(cuid())
+  companyId String          @map("company_id")
+  code      String
+  name      String
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  members   CompanyMember[]
+
+  @@unique([companyId, code])
+  @@map("departments")
+}
+
+model CompanyMember {
+  id                  String            @id @default(cuid())
+  companyId           String            @map("company_id")
+  userId              String            @unique @map("user_id")
+  departmentId        String?           @map("department_id")
+  kind                CompanyMemberKind @default(member)
+  canQuery            Boolean           @default(true) @map("can_query")
+  canInbound          Boolean           @default(false) @map("can_inbound")
+  canOutbound         Boolean           @default(false) @map("can_outbound")
+  canAdjust           Boolean           @default(false) @map("can_adjust")
+  canPurchase         Boolean           @default(false) @map("can_purchase")
+  canSales            Boolean           @default(false) @map("can_sales")
+  canApprovePurchase  Boolean           @default(false) @map("can_approve_purchase")
+  canApproveSales     Boolean           @default(false) @map("can_approve_sales")
+  canFinance          Boolean           @default(false) @map("can_finance")
+  canStocktake        Boolean           @default(false) @map("can_stocktake")
+  canTransfer         Boolean           @default(false) @map("can_transfer")
+  canManageOrg        Boolean           @default(false) @map("can_manage_org")
+  company             Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department          Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  warehouses          MemberWarehouse[]
+
+  @@index([companyId])
+  @@map("company_members")
+}
+
+model MemberWarehouse {
+  memberId    String        @map("member_id")
+  warehouseId String        @map("warehouse_id")
+  member      CompanyMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  warehouse   Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, warehouseId])
+  @@map("member_warehouses")
+}
+
 model Warehouse {
-  id              String             @id @default(cuid())
-  code            String             @unique
+  id              String              @id @default(cuid())
+  code            String              @unique
   name            String
-  balances        InventoryBalance[]
-  documents       StockDocument[]
-  purchaseOrders  PurchaseOrder[]
-  salesOrders     SalesOrder[]
-  transfersFrom   TransferOrder[]    @relation("TransferFrom")
-  transfersTo     TransferOrder[]    @relation("TransferTo")
+  companyId       String?             @map("company_id")
+  company         Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  memberLinks     MemberWarehouse[]
+  balances          InventoryBalance[]
+  locationBalances  InventoryLocationBalance[]
+  documents         StockDocument[]
+  purchaseOrders    PurchaseOrder[]
+  salesOrders       SalesOrder[]
+  transfersFrom     TransferOrder[]     @relation("TransferFrom")
+  transfersTo       TransferOrder[]     @relation("TransferTo")
+  layout            WarehouseLayout?
+  racks             WarehouseRack[]
+  zones             WarehouseZone[]
+  locations         WarehouseLocation[]
+  stocktakes        Stocktake[]
 
   @@map("warehouses")
+}
+
+/// 仓库平面画布参数；货架/分区细节存在 racks、zones 与 locations。
+model WarehouseLayout {
+  id                 String    @id @default(cuid())
+  warehouseId        String    @unique @map("warehouse_id")
+  width              Int       @default(1200)
+  height             Int       @default(800)
+  gridSize           Int       @default(20) @map("grid_size")
+  /// 货架/分区是否允许超出画布边界。
+  allowOutside       Boolean   @default(false) @map("allow_outside")
+  defaultRackWidth   Int       @default(200) @map("default_rack_width")
+  defaultRackHeight  Int       @default(90) @map("default_rack_height")
+  defaultZoneWidth   Int       @default(160) @map("default_zone_width")
+  defaultZoneHeight  Int       @default(140) @map("default_zone_height")
+  /// 装饰层：线条 / 圆 / 禁区多边形 / 标注等 JSON。
+  overlays           Json      @default("[]")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  warehouse          Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@map("warehouse_layouts")
+}
+
+model WarehouseRack {
+  id          String              @id @default(cuid())
+  warehouseId String              @map("warehouse_id")
+  code        String
+  x           Float
+  y           Float
+  width       Float
+  height      Float
+  rotation    Float               @default(0)
+  bayCount    Int                 @default(2) @map("bay_count")
+  levelCount  Int                 @default(3) @map("level_count")
+  warehouse   Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  locations   WarehouseLocation[]
+
+  @@unique([warehouseId, code])
+  @@index([warehouseId])
+  @@map("warehouse_racks")
+}
+
+model WarehouseZone {
+  id          String              @id @default(cuid())
+  warehouseId String              @map("warehouse_id")
+  code        String
+  name        String
+  color       String              @default("#f5c542")
+  x           Float
+  y           Float
+  width       Float
+  height      Float
+  rotation    Float               @default(0)
+  cols        Int                 @default(2)
+  rows        Int                 @default(2)
+  warehouse   Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  locations   WarehouseLocation[]
+
+  @@unique([warehouseId, code])
+  @@index([warehouseId])
+  @@map("warehouse_zones")
+}
+
+model WarehouseLocation {
+  id          String                     @id @default(cuid())
+  warehouseId String                     @map("warehouse_id")
+  code        String
+  kind        WarehouseLocationKind
+  rackId      String?                    @map("rack_id")
+  zoneId      String?                    @map("zone_id")
+  bay         Int?
+  level       Int?
+  x           Float
+  y           Float
+  width       Float
+  height      Float
+  warehouse   Warehouse                  @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  rack        WarehouseRack?             @relation(fields: [rackId], references: [id], onDelete: Cascade)
+  zone        WarehouseZone?             @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  balances    InventoryLocationBalance[]
+  documentLines StockDocumentLine[]
+  transactions  InventoryTransaction[]
+  stocktakeLines StocktakeLine[]
+  pickLines      PickListLine[]
+
+  @@unique([warehouseId, code])
+  @@index([warehouseId])
+  @@index([rackId])
+  @@index([zoneId])
+  @@map("warehouse_locations")
+}
+
+/// 库位现存；仓级占用/在途仍在 InventoryBalance。
+model InventoryLocationBalance {
+  id          String            @id @default(cuid())
+  warehouseId String            @map("warehouse_id")
+  locationId  String            @map("location_id")
+  itemId      String            @map("item_id")
+  onHand      Decimal           @default(0) @map("on_hand")
+  warehouse   Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  location    WarehouseLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  item        Item              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([locationId, itemId])
+  @@index([warehouseId, itemId])
+  @@map("inventory_location_balances")
 }
 
 model Supplier {
@@ -286,16 +494,19 @@ model Item {
   policy     PlanningPolicy?
   demands    DemandPeriod[]
   events     EventIndex[]
-  balances   InventoryBalance[]
-  lines      StockDocumentLine[]
-  txns       InventoryTransaction[]
-  runs       ForecastRun[]
-  snapshots  PlanningSnapshot[]
-  metadata       MetadataValue[]
-  images         ItemImage[]
-  purchaseLines  PurchaseOrderLine[]
-  salesLines     SalesOrderLine[]
-  transferLines  TransferOrderLine[]
+  balances           InventoryBalance[]
+  locationBalances   InventoryLocationBalance[]
+  lines              StockDocumentLine[]
+  txns               InventoryTransaction[]
+  runs               ForecastRun[]
+  snapshots          PlanningSnapshot[]
+  metadata           MetadataValue[]
+  images             ItemImage[]
+  purchaseLines      PurchaseOrderLine[]
+  salesLines         SalesOrderLine[]
+  transferLines      TransferOrderLine[]
+  stocktakeLines     StocktakeLine[]
+  pickLines          PickListLine[]
 
   @@map("items")
 }
@@ -481,6 +692,7 @@ model StockDocument {
   lines          StockDocumentLine[]
   transactions   InventoryTransaction[]
   returns        StockReturn[]
+  stocktake      Stocktake?
 
   @@map("stock_documents")
 }
@@ -489,6 +701,7 @@ model StockDocumentLine {
   id                   String                @id @default(cuid())
   documentId           String                @map("document_id")
   itemId               String                @map("item_id")
+  locationId           String?               @map("location_id")
   qty                  Decimal
   price                Decimal               @default(0)
   taxRate              Decimal               @default(0) @map("tax_rate")
@@ -498,25 +711,30 @@ model StockDocumentLine {
   orderLineId          String?               @map("order_line_id")
   document             StockDocument         @relation(fields: [documentId], references: [id], onDelete: Cascade)
   item                 Item                  @relation(fields: [itemId], references: [id])
+  location             WarehouseLocation?    @relation(fields: [locationId], references: [id])
   purchaseInvoiceLines PurchaseInvoiceLine[]
   salesInvoiceLines    SalesInvoiceLine[]
   returnLines          StockReturnLine[]
 
+  @@index([locationId])
   @@map("stock_document_lines")
 }
 
 model InventoryTransaction {
-  id          String        @id @default(cuid())
-  documentId  String        @map("document_id")
-  itemId      String        @map("item_id")
-  warehouseId String        @map("warehouse_id")
-  qtyDelta    Decimal       @map("qty_delta")
-  onHandAfter Decimal       @map("on_hand_after")
-  createdAt   DateTime      @default(now()) @map("created_at")
-  document    StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  item        Item          @relation(fields: [itemId], references: [id])
+  id          String             @id @default(cuid())
+  documentId  String             @map("document_id")
+  itemId      String             @map("item_id")
+  warehouseId String             @map("warehouse_id")
+  locationId  String?            @map("location_id")
+  qtyDelta    Decimal            @map("qty_delta")
+  onHandAfter Decimal            @map("on_hand_after")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  document    StockDocument      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  item        Item               @relation(fields: [itemId], references: [id])
+  location    WarehouseLocation? @relation(fields: [locationId], references: [id])
 
   @@index([itemId, createdAt])
+  @@index([locationId])
   @@map("inventory_transactions")
 }
 
@@ -634,6 +852,7 @@ model SalesOrder {
   warehouse   Warehouse        @relation(fields: [warehouseId], references: [id])
   createdBy   User?            @relation(fields: [createdById], references: [id])
   lines       SalesOrderLine[]
+  pickList    PickList?
 
   @@map("sales_orders")
 }
@@ -847,6 +1066,86 @@ model JournalEntry {
 
   @@unique([sourceType, sourceId])
   @@map("journal_entries")
+}
+
+/// 盘点单：快照库位账面，确认时按差异生成 adjust 单据。
+model Stocktake {
+  id               String          @id @default(cuid())
+  docNo            String          @unique @map("doc_no")
+  warehouseId      String          @map("warehouse_id")
+  status           StocktakeStatus @default(draft)
+  note             String?
+  createdById      String?         @map("created_by_id")
+  postedDocumentId String?         @unique @map("posted_document_id")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  postedAt         DateTime?       @map("posted_at")
+  warehouse        Warehouse       @relation(fields: [warehouseId], references: [id])
+  createdBy        User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  postedDocument   StockDocument?  @relation(fields: [postedDocumentId], references: [id], onDelete: SetNull)
+  lines            StocktakeLine[]
+
+  @@index([warehouseId, createdAt])
+  @@map("stocktakes")
+}
+
+model StocktakeLine {
+  id          String            @id @default(cuid())
+  stocktakeId String            @map("stocktake_id")
+  itemId      String            @map("item_id")
+  locationId  String            @map("location_id")
+  bookQty     Decimal           @map("book_qty")
+  countedQty  Decimal?          @map("counted_qty")
+  varianceQty Decimal           @default(0) @map("variance_qty")
+  stocktake   Stocktake         @relation(fields: [stocktakeId], references: [id], onDelete: Cascade)
+  item        Item              @relation(fields: [itemId], references: [id])
+  location    WarehouseLocation @relation(fields: [locationId], references: [id])
+
+  @@index([stocktakeId])
+  @@map("stocktake_lines")
+}
+
+/// 关键业务动作的操作记录。
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?  @map("actor_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// 销售确认后的库位拣货建议，发运仍走原销售出库。
+model PickList {
+  id           String         @id @default(cuid())
+  salesOrderId String         @unique @map("sales_order_id")
+  status       PickStatus     @default(open)
+  createdAt    DateTime       @default(now()) @map("created_at")
+  salesOrder   SalesOrder     @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  lines        PickListLine[]
+
+  @@map("pick_lists")
+}
+
+model PickListLine {
+  id          String            @id @default(cuid())
+  pickListId  String            @map("pick_list_id")
+  orderLineId String            @map("order_line_id")
+  itemId      String            @map("item_id")
+  locationId  String            @map("location_id")
+  qty         Decimal
+  pickList    PickList          @relation(fields: [pickListId], references: [id], onDelete: Cascade)
+  item        Item              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  location    WarehouseLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([pickListId])
+  @@map("pick_list_lines")
 }
 
 model JournalLine {

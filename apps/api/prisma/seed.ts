@@ -7,6 +7,7 @@ import { DEFAULT_AI_PROMPTS } from "../src/ai/prompts";
 import { CHART } from "../src/erp/ledger.service";
 import { shanghaiDay } from "../src/erp/dates";
 import { createPrismaClient } from "../src/prisma/create-client";
+import { buildRackLocations, buildZoneLocations, WarehousesService } from "../src/erp/warehouses.service";
 
 const prisma = createPrismaClient();
 
@@ -27,28 +28,25 @@ const catalog: Array<{
   stockoutAt?: number;
   oneTimeAt?: number;
 }> = [
-  { sku: "TEE-White", name: "纯棉 T 恤 白色", abc: "A", cost: 39, group: "TOP", color: "白色", size: "M", onHand: 800, demand: basic },
-  { sku: "TEE-Black", name: "纯棉 T 恤 黑色", abc: "A", cost: 39, group: "TOP", color: "黑色", size: "M", onHand: 40, demand: basic.map((value) => Math.round(value * 0.72)) },
-  { sku: "SHIRT-Blue", name: "牛津纺衬衫 蓝色", abc: "B", cost: 89, group: "TOP", color: "蓝色", size: "L", onHand: 120, demand: mid },
-  { sku: "KNIT-Gray", name: "圆领毛衣 灰色", abc: "B", cost: 129, group: "TOP", color: "灰色", size: "M", onHand: 60, demand: mid.slice(0, 8) },
-  { sku: "JACKET-Khaki", name: "工装外套 卡其", abc: "A", cost: 259, group: "TOP", color: "卡其", size: "L", onHand: 25, demand: mid.slice(0, 10) },
-  { sku: "JEAN-Blue", name: "直筒牛仔裤 蓝色", abc: "A", cost: 159, group: "PANTS", color: "蓝色", size: "32", onHand: 220, demand: basic.slice(0, 12) },
-  { sku: "JEAN-Black", name: "修身牛仔裤 黑色", abc: "B", cost: 169, group: "PANTS", color: "黑色", size: "31", onHand: 18, demand: basic.slice(0, 10).map((value) => Math.round(value * 0.45)) },
-  { sku: "CHINO-Khaki", name: "休闲长裤 卡其", abc: "B", cost: 139, group: "PANTS", color: "卡其", size: "32", onHand: 90, demand: mid.slice(0, 10) },
-  { sku: "SWEAT-Gray", name: "运动卫裤 灰色", abc: "C", cost: 99, group: "PANTS", color: "灰色", size: "M", onHand: 150, demand: mid.slice(1, 9), oneTimeAt: 4 },
-  { sku: "CAP-Black", name: "棒球帽 黑色", abc: "B", cost: 49, group: "HAT", color: "黑色", size: "均码", onHand: 30, demand: mid.slice(0, 8) },
-  { sku: "CAP-Beige", name: "棒球帽 米色", abc: "C", cost: 49, group: "HAT", color: "米色", size: "均码", onHand: 80, demand: slow },
-  { sku: "BEANIE-Navy", name: "针织冷帽 藏青", abc: "C", cost: 39, group: "HAT", color: "藏青", size: "均码", onHand: 12, demand: slow, stockoutAt: 4 },
-  { sku: "SCARF-Camel", name: "羊绒围巾 驼色", abc: "A", cost: 199, group: "SCARF", color: "驼色", size: "均码", onHand: 16, demand: mid.slice(0, 8) },
-  { sku: "SCARF-Gray", name: "羊毛围巾 灰色", abc: "B", cost: 89, group: "SCARF", color: "灰色", size: "均码", onHand: 70, demand: slow },
-  { sku: "SCARF-Red", name: "格纹围巾 红色", abc: "C", cost: 69, group: "SCARF", color: "红色", size: "均码", onHand: 40, demand: slow.slice(0, 8) },
+  { sku: "TEE-White", name: "木棉社 重磅纯棉短袖 云白", abc: "A", cost: 42, group: "TOP", color: "白色", size: "M", onHand: 860, demand: basic },
+  { sku: "TEE-Black", name: "木棉社 重磅纯棉短袖 墨黑", abc: "A", cost: 42, group: "TOP", color: "黑色", size: "M", onHand: 120, demand: basic.map((v) => Math.round(v * 0.72)) },
+  { sku: "SHIRT-Blue", name: "北岛 牛津纺长袖衬衫 静海蓝", abc: "B", cost: 96, group: "TOP", color: "蓝色", size: "L", onHand: 180, demand: mid },
+  { sku: "KNIT-Gray", name: "北岛 精纺圆领毛衣 雾灰", abc: "B", cost: 138, group: "TOP", color: "灰色", size: "M", onHand: 95, demand: mid.slice(0, 8) },
+  { sku: "JACKET-Khaki", name: "木棉社 工装夹克 沙卡其", abc: "A", cost: 268, group: "TOP", color: "卡其", size: "L", onHand: 48, demand: mid.slice(0, 10) },
+  { sku: "JEAN-Blue", name: "木棉社 直筒牛仔裤 原蓝", abc: "A", cost: 168, group: "PANTS", color: "蓝色", size: "32", onHand: 260, demand: basic.slice(0, 12) },
+  { sku: "JEAN-Black", name: "木棉社 修身牛仔裤 夜黑", abc: "B", cost: 178, group: "PANTS", color: "黑色", size: "31", onHand: 64, demand: basic.slice(0, 10).map((v) => Math.round(v * 0.45)) },
+  { sku: "CHINO-Khaki", name: "北岛 斜纹休闲裤 卡其", abc: "B", cost: 148, group: "PANTS", color: "卡其", size: "32", onHand: 140, demand: mid.slice(0, 10) },
+  { sku: "SWEAT-Gray", name: "木棉社 加绒运动卫裤 浅灰", abc: "C", cost: 108, group: "PANTS", color: "灰色", size: "M", onHand: 210, demand: mid.slice(1, 9), oneTimeAt: 4 },
+  { sku: "CAP-Black", name: "北岛 刺绣棒球帽 黑色", abc: "B", cost: 52, group: "HAT", color: "黑色", size: "均码", onHand: 90, demand: mid.slice(0, 8) },
+  { sku: "CAP-Beige", name: "北岛 刺绣棒球帽 米杏", abc: "C", cost: 52, group: "HAT", color: "米色", size: "均码", onHand: 110, demand: slow },
+  { sku: "BEANIE-Navy", name: "木棉社 罗纹针织冷帽 藏青", abc: "C", cost: 45, group: "HAT", color: "藏青", size: "均码", onHand: 36, demand: slow, stockoutAt: 4 },
+  { sku: "SCARF-Camel", name: "北岛 山羊绒围巾 驼色", abc: "A", cost: 218, group: "SCARF", color: "驼色", size: "均码", onHand: 42, demand: mid.slice(0, 8) },
+  { sku: "SCARF-Gray", name: "北岛 美利奴羊毛围巾 烟灰", abc: "B", cost: 98, group: "SCARF", color: "灰色", size: "均码", onHand: 88, demand: slow },
+  { sku: "SCARF-Red", name: "木棉社 苏格兰格纹围巾 酒红", abc: "C", cost: 76, group: "SCARF", color: "红色", size: "均码", onHand: 55, demand: slow.slice(0, 8) },
 ];
 
 /**
  * 从起始周起，按 7 天一步生成需求期间。
- * @param start 第一期起始日，格式 YYYY-MM-DD
- * @param values 各周需求
- * @returns 期间起始日和需求
  */
 function weeks(start: string, values: number[]) {
   const [year, month, day] = start.split("-").map(Number);
@@ -72,11 +70,6 @@ const SWATCH: Record<string, string> = {
 
 /**
  * 画出一件示意服装，并写成两张可访问的 SVG。
- * @param sku 物料编码，用作文件名
- * @param name 展示名称
- * @param group 上衣、裤子、帽子或围巾
- * @param color 颜色名称
- * @returns 两张图片的访问地址
  */
 function productPhotos(sku: string, name: string, group: "TOP" | "PANTS" | "HAT" | "SCARF", color: string) {
   const fill = SWATCH[color] ?? "#8d9399";
@@ -103,8 +96,15 @@ function productPhotos(sku: string, name: string, group: "TOP" | "PANTS" | "HAT"
   });
 }
 
+function daysAgo(n: number) {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  d.setHours(12, 0, 0, 0);
+  return d;
+}
+
 /**
- * 清空业务表后写入演示账号、物料、需求和计划快照。
+ * 清空业务表后写入真实感演示数据：账号、仓库布局、商品、供需、采购销售、退货与财务。
  */
 async function main() {
   await prisma.journalLine.deleteMany();
@@ -133,9 +133,15 @@ async function main() {
   await prisma.aiFile.deleteMany();
   await prisma.aiMessage.deleteMany();
   await prisma.aiConversation.deleteMany();
+  await prisma.auditLog.deleteMany();
+  await prisma.pickListLine.deleteMany();
+  await prisma.pickList.deleteMany();
+  await prisma.stocktakeLine.deleteMany();
+  await prisma.stocktake.deleteMany();
   await prisma.inventoryTransaction.deleteMany();
   await prisma.stockDocumentLine.deleteMany();
   await prisma.stockDocument.deleteMany();
+  await prisma.inventoryLocationBalance.deleteMany();
   await prisma.inventoryBalance.deleteMany();
   await prisma.forecastPoint.deleteMany();
   await prisma.planningSnapshot.deleteMany();
@@ -152,7 +158,15 @@ async function main() {
   await prisma.itemGroup.deleteMany();
   await prisma.customer.deleteMany();
   await prisma.supplier.deleteMany();
+  await prisma.warehouseLocation.deleteMany();
+  await prisma.warehouseRack.deleteMany();
+  await prisma.warehouseZone.deleteMany();
+  await prisma.warehouseLayout.deleteMany();
+  await prisma.memberWarehouse.deleteMany();
+  await prisma.companyMember.deleteMany();
+  await prisma.department.deleteMany();
   await prisma.warehouse.deleteMany();
+  await prisma.company.deleteMany();
   await prisma.metadataField.deleteMany();
   await prisma.ssoTicket.deleteMany();
   await prisma.account.deleteMany();
@@ -166,9 +180,24 @@ async function main() {
   }
   const now = new Date();
   const day = shanghaiDay(now);
-  await prisma.fiscalPeriod.create({
-    data: { year: Number(day.slice(0, 4)), month: Number(day.slice(5, 7)), status: "open" },
+  const year = Number(day.slice(0, 4));
+  const month = Number(day.slice(5, 7));
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear = month === 1 ? year - 1 : year;
+  const periodPrev = await prisma.fiscalPeriod.create({
+    data: { year: prevYear, month: prevMonth, status: "open" },
   });
+  const period = await prisma.fiscalPeriod.create({
+    data: { year, month, status: "open" },
+  });
+
+  function periodFor(date: Date) {
+    const key = shanghaiDay(date);
+    const y = Number(key.slice(0, 4));
+    const m = Number(key.slice(5, 7));
+    if (y === prevYear && m === prevMonth) return periodPrev.id;
+    return period.id;
+  }
 
   const seedUsers: Array<{
     username: string;
@@ -185,7 +214,7 @@ async function main() {
     {
       username: "admin",
       password: "admin123",
-      displayName: "管理员",
+      displayName: "系统管理员",
       role: "admin",
       canQuery: true,
       canInbound: true,
@@ -193,18 +222,6 @@ async function main() {
       canPurchase: true,
       canSales: true,
       canFinance: true,
-    },
-    {
-      username: "viewer",
-      password: "viewer123",
-      displayName: "查询员",
-      role: "viewer",
-      canQuery: true,
-      canInbound: false,
-      canOutbound: false,
-      canPurchase: false,
-      canSales: false,
-      canFinance: false,
     },
     {
       username: "superadmin",
@@ -217,6 +234,66 @@ async function main() {
       canPurchase: true,
       canSales: true,
       canFinance: true,
+    },
+    {
+      username: "purchaser",
+      password: "purchase123",
+      displayName: "采购员·李婉清",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: true,
+      canSales: false,
+      canFinance: false,
+    },
+    {
+      username: "sales",
+      password: "sales123",
+      displayName: "销售员·王晨阳",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: true,
+      canFinance: false,
+    },
+    {
+      username: "warehouse",
+      password: "warehouse123",
+      displayName: "仓管·赵立峰",
+      role: "viewer",
+      canQuery: true,
+      canInbound: true,
+      canOutbound: true,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
+    },
+    {
+      username: "finance",
+      password: "finance123",
+      displayName: "会计·钱思涵",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: true,
+    },
+    {
+      username: "viewer",
+      password: "viewer123",
+      displayName: "查询员·周宁",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
     },
   ];
   for (const item of seedUsers) {
@@ -231,6 +308,7 @@ async function main() {
         canPurchase: item.canPurchase,
         canSales: item.canSales,
         canFinance: item.canFinance,
+        canApprove: item.role !== "viewer" || item.username === "finance",
         accounts: {
           create: {
             provider: "credentials",
@@ -241,6 +319,7 @@ async function main() {
       },
     });
   }
+
   await prisma.metadataField.createMany({
     data: [
       { target: "item", code: "color", label: "颜色", fieldType: "text", sortOrder: 10 },
@@ -255,18 +334,185 @@ async function main() {
       { target: "item", code: "brand", label: "品牌", fieldType: "text", sortOrder: 30 },
     ],
   });
+
   const admin = await prisma.user.findUniqueOrThrow({ where: { username: "admin" } });
-  const warehouse = await prisma.warehouse.create({ data: { code: "WH-MAIN", name: "主仓库" } });
-  await prisma.warehouse.create({ data: { code: "WH-2", name: "分仓" } });
-  const supplier = await prisma.supplier.create({
-    data: { code: "SUP-01", name: "江南服饰", contact: "陈经理", paymentTermDays: 30 },
+  const whService = new WarehousesService(prisma as never);
+
+  const demoExpires = new Date();
+  demoExpires.setUTCDate(demoExpires.getUTCDate() + 365);
+  const demoCompany = await prisma.company.create({
+    data: {
+      id: "cmp_yuzhi_default",
+      code: "YUZHI",
+      name: "羽织演示",
+      enabled: true,
+      expiresAt: demoExpires,
+    },
   });
-  const customerCash = await prisma.customer.create({
-    data: { code: "CUS-01", name: "现结零售店", contact: "前台", paymentTermDays: 0 },
+  const viewerUsers = await prisma.user.findMany({ where: { role: "viewer" } });
+  for (const user of viewerUsers) {
+    const canApprove = user.canApprove;
+    await prisma.companyMember.create({
+      data: {
+        id: `mem_${user.id}`,
+        companyId: demoCompany.id,
+        userId: user.id,
+        kind: "member",
+        canQuery: user.canQuery,
+        canInbound: user.canInbound,
+        canOutbound: user.canOutbound,
+        canAdjust: false,
+        canPurchase: user.canPurchase,
+        canSales: user.canSales,
+        canApprovePurchase: canApprove,
+        canApproveSales: canApprove,
+        canFinance: user.canFinance,
+        canStocktake: user.canInbound || user.canOutbound,
+        canTransfer: user.canInbound || user.canOutbound,
+        canManageOrg: false,
+      },
+    });
+  }
+
+  const whMain = await prisma.warehouse.create({
+    data: {
+      code: "WH-MAIN",
+      name: "上海浦东中央仓",
+      companyId: demoCompany.id,
+      layout: { create: { width: 1200, height: 800, gridSize: 20 } },
+    },
   });
-  const customerCredit = await prisma.customer.create({
-    data: { code: "CUS-02", name: "城南批发", contact: "王采购", paymentTermDays: 30 },
+  const whJd = await prisma.warehouse.create({
+    data: {
+      code: "WH-JD",
+      name: "上海嘉定备货仓",
+      companyId: demoCompany.id,
+      layout: { create: { width: 1000, height: 700, gridSize: 20 } },
+    },
   });
+  const whHz = await prisma.warehouse.create({
+    data: {
+      code: "WH-HZ",
+      name: "杭州萧山电商仓",
+      companyId: demoCompany.id,
+      layout: { create: { width: 900, height: 640, gridSize: 20 } },
+    },
+  });
+  await whService.seedDemoLayout(whMain.id);
+
+  const jdRacks = [
+    { code: "R01", x: 40, y: 40, width: 220, height: 90, bayCount: 3, levelCount: 3 },
+    { code: "R02", x: 40, y: 160, width: 220, height: 90, bayCount: 3, levelCount: 3 },
+  ];
+  const jdZones = [{ code: "A", name: "整托暂存区", color: "#58d68d", x: 320, y: 40, width: 240, height: 180, cols: 3, rows: 3 }];
+  await whService.saveLayout(whJd.id, {
+    width: 1000,
+    height: 700,
+    gridSize: 20,
+    racks: jdRacks,
+    zones: jdZones,
+    locations: [
+      ...jdRacks.flatMap((rack) =>
+        buildRackLocations(rack).map((loc) => ({
+          code: loc.code,
+          kind: "rack_slot" as const,
+          rackCode: rack.code,
+          bay: loc.bay,
+          level: loc.level,
+          x: loc.x,
+          y: loc.y,
+          width: loc.width,
+          height: loc.height,
+        })),
+      ),
+      ...jdZones.flatMap((zone) =>
+        buildZoneLocations(zone).map((loc) => ({
+          code: loc.code,
+          kind: "floor_pallet" as const,
+          zoneCode: zone.code,
+          x: loc.x,
+          y: loc.y,
+          width: loc.width,
+          height: loc.height,
+        })),
+      ),
+    ],
+  });
+
+  const hzRacks = [{ code: "R01", x: 40, y: 40, width: 200, height: 90, bayCount: 2, levelCount: 4 }];
+  const hzZones = [{ code: "A", name: "直播闪发区", color: "#af7ac5", x: 280, y: 40, width: 200, height: 160, cols: 2, rows: 2 }];
+  await whService.saveLayout(whHz.id, {
+    width: 900,
+    height: 640,
+    gridSize: 20,
+    racks: hzRacks,
+    zones: hzZones,
+    locations: [
+      ...hzRacks.flatMap((rack) =>
+        buildRackLocations(rack).map((loc) => ({
+          code: loc.code,
+          kind: "rack_slot" as const,
+          rackCode: rack.code,
+          bay: loc.bay,
+          level: loc.level,
+          x: loc.x,
+          y: loc.y,
+          width: loc.width,
+          height: loc.height,
+        })),
+      ),
+      ...hzZones.flatMap((zone) =>
+        buildZoneLocations(zone).map((loc) => ({
+          code: loc.code,
+          kind: "floor_pallet" as const,
+          zoneCode: zone.code,
+          x: loc.x,
+          y: loc.y,
+          width: loc.width,
+          height: loc.height,
+        })),
+      ),
+    ],
+  });
+
+  const supplierSu = await prisma.supplier.create({
+    data: {
+      code: "SUP-SUFANG",
+      name: "苏州苏纺服饰有限公司",
+      contact: "陈晓梅",
+      paymentTermDays: 30,
+    },
+  });
+  const supplierNb = await prisma.supplier.create({
+    data: {
+      code: "SUP-NINGBO",
+      name: "宁波甬海针织制品厂",
+      contact: "周建国",
+      paymentTermDays: 45,
+    },
+  });
+  const supplierGz = await prisma.supplier.create({
+    data: {
+      code: "SUP-GUANGZ",
+      name: "广州番禺辅料商行",
+      contact: "何丽萍",
+      paymentTermDays: 15,
+    },
+  });
+
+  const cusCash = await prisma.customer.create({
+    data: { code: "CUS-DOUYIN", name: "杭州星河直播供应链（现结）", contact: "前台·小林", paymentTermDays: 0 },
+  });
+  const cusCredit = await prisma.customer.create({
+    data: { code: "CUS-YOUCANG", name: "杭州优衣仓连锁有限公司", contact: "采购·张若楠", paymentTermDays: 30 },
+  });
+  const cusDept = await prisma.customer.create({
+    data: { code: "CUS-JADEPT", name: "上海静安第一百货专柜", contact: "柜长·刘芳", paymentTermDays: 45 },
+  });
+  const cusNj = await prisma.customer.create({
+    data: { code: "CUS-NJXK", name: "南京新街口奥莱集合店", contact: "店长·孙凯", paymentTermDays: 30 },
+  });
+
   const fields = {
     color: await prisma.metadataField.findUniqueOrThrow({ where: { target_code: { target: "item", code: "color" } } }),
     size: await prisma.metadataField.findUniqueOrThrow({ where: { target_code: { target: "item", code: "size" } } }),
@@ -274,9 +520,9 @@ async function main() {
   };
   const groups = {
     TOP: await prisma.itemGroup.create({ data: { code: "TOP", name: "上衣", type: "seasonal" } }),
-    PANTS: await prisma.itemGroup.create({ data: { code: "PANTS", name: "裤子", type: "seasonal" } }),
-    HAT: await prisma.itemGroup.create({ data: { code: "HAT", name: "帽子", type: "seasonal" } }),
-    SCARF: await prisma.itemGroup.create({ data: { code: "SCARF", name: "围巾", type: "seasonal" } }),
+    PANTS: await prisma.itemGroup.create({ data: { code: "PANTS", name: "裤装", type: "seasonal" } }),
+    HAT: await prisma.itemGroup.create({ data: { code: "HAT", name: "帽饰", type: "seasonal" } }),
+    SCARF: await prisma.itemGroup.create({ data: { code: "SCARF", name: "围巾配饰", type: "seasonal" } }),
   };
   const configGroup = await prisma.itemGroup.create({
     data: { code: "WEEKLY", name: "常规周预测", type: "forecast_config" },
@@ -291,16 +537,20 @@ async function main() {
     });
   }
 
+  const itemBySku = new Map<string, { id: string; cost: number; onHand: number }>();
+
   for (const entry of catalog) {
     const serviceLevel = entry.abc === "A" ? 0.99 : entry.abc === "B" ? 0.95 : 0.9;
     const history = weeks("2026-06-01", entry.demand);
+    const primarySupplier = entry.group === "HAT" || entry.group === "SCARF" ? supplierNb : supplierSu;
+    const brand = entry.name.startsWith("北岛") ? "北岛" : "木棉社";
     const item = await prisma.item.create({
       data: {
         sku: entry.sku,
         name: entry.name,
         abcClass: entry.abc,
         unitCost: entry.cost,
-        listPrice: Math.round(entry.cost * 1.8),
+        listPrice: Math.round(entry.cost * 1.85),
         policy: {
           create: {
             serviceLevel,
@@ -316,7 +566,22 @@ async function main() {
           },
         },
         suppliers: {
-          create: { supplierId: supplier.id, leadTimeDays: 14, moq: 50, price: entry.cost, isPrimary: true },
+          create: [
+            {
+              supplierId: primarySupplier.id,
+              leadTimeDays: primarySupplier.id === supplierNb.id ? 21 : 14,
+              moq: 50,
+              price: entry.cost,
+              isPrimary: true,
+            },
+            {
+              supplierId: supplierGz.id,
+              leadTimeDays: 10,
+              moq: 20,
+              price: Math.round(entry.cost * 1.08),
+              isPrimary: false,
+            },
+          ],
         },
         groups: { create: [{ groupId: groups[entry.group].id }, { groupId: configGroup.id }] },
         demands: {
@@ -330,28 +595,31 @@ async function main() {
         },
       },
     });
+    itemBySku.set(entry.sku, { id: item.id, cost: entry.cost, onHand: entry.onHand });
+
     await prisma.stockDocument.create({
       data: {
-        docNo: `IN-OPEN-${entry.sku}`,
+        docNo: `IN-QC-${entry.sku}`,
         type: "inbound",
         source: "manual",
-        warehouseId: warehouse.id,
-        note: "期初入库",
+        warehouseId: whMain.id,
+        note: "2026 秋冬期初盘点入库",
         createdById: admin.id,
-        lines: { create: { itemId: item.id, qty: entry.onHand } },
+        createdAt: daysAgo(40),
+        lines: { create: { itemId: item.id, qty: entry.onHand, price: entry.cost, unitCost: entry.cost } },
         transactions: {
-          create: { itemId: item.id, warehouseId: warehouse.id, qtyDelta: entry.onHand, onHandAfter: entry.onHand },
+          create: { itemId: item.id, warehouseId: whMain.id, qtyDelta: entry.onHand, onHandAfter: entry.onHand },
         },
       },
     });
     await prisma.inventoryBalance.create({
-      data: { warehouseId: warehouse.id, itemId: item.id, onHand: entry.onHand },
+      data: { warehouseId: whMain.id, itemId: item.id, onHand: entry.onHand },
     });
     await prisma.metadataValue.createMany({
       data: [
         { fieldId: fields.color.id, itemId: item.id, value: entry.color },
         { fieldId: fields.size.id, itemId: item.id, value: entry.size },
-        { fieldId: fields.brand.id, itemId: item.id, value: "素织" },
+        { fieldId: fields.brand.id, itemId: item.id, value: brand },
       ],
     });
     const photos = productPhotos(entry.sku, entry.name, entry.group, entry.color);
@@ -419,58 +687,521 @@ async function main() {
     });
   }
 
-  const tee = await prisma.item.findUniqueOrThrow({ where: { sku: "TEE-White" } });
-  const shirt = await prisma.item.findUniqueOrThrow({ where: { sku: "SHIRT-Blue" } });
+  const tee = itemBySku.get("TEE-White")!;
+  const teeBlack = itemBySku.get("TEE-Black")!;
+  const shirt = itemBySku.get("SHIRT-Blue")!;
+  const jean = itemBySku.get("JEAN-Blue")!;
+  const scarf = itemBySku.get("SCARF-Camel")!;
+  const cap = itemBySku.get("CAP-Black")!;
+
+  const demoLocations = await prisma.warehouseLocation.findMany({
+    where: { warehouseId: whMain.id, code: { not: "DEFAULT" } },
+    orderBy: { code: "asc" },
+    take: 18,
+  });
+  const defaultLoc = await prisma.warehouseLocation.findUnique({
+    where: { warehouseId_code: { warehouseId: whMain.id, code: "DEFAULT" } },
+  });
+  const openingBalances = await prisma.inventoryBalance.findMany({ where: { warehouseId: whMain.id } });
+  let locIndex = 0;
+  for (const bal of openingBalances) {
+    const loc = demoLocations[locIndex % Math.max(demoLocations.length, 1)] ?? defaultLoc;
+    locIndex += 1;
+    if (!loc) continue;
+    await prisma.inventoryLocationBalance.create({
+      data: {
+        warehouseId: whMain.id,
+        locationId: loc.id,
+        itemId: bal.itemId,
+        onHand: bal.onHand,
+      },
+    });
+  }
+
+  // 调拨：浦东 → 嘉定
+  const transferQty = 40;
+  await prisma.transferOrder.create({
+    data: {
+      docNo: "TO-20261128-001",
+      fromWarehouseId: whMain.id,
+      toWarehouseId: whJd.id,
+      status: "posted",
+      note: "嘉定门店补货：重磅短袖云白",
+      createdAt: daysAgo(12),
+      lines: { create: [{ itemId: tee.id, qty: transferQty }] },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: tee.id } },
+    data: { onHand: { decrement: transferQty } },
+  });
+  await prisma.inventoryBalance.create({
+    data: { warehouseId: whJd.id, itemId: tee.id, onHand: transferQty },
+  });
+  await prisma.inventoryBalance.create({
+    data: { warehouseId: whHz.id, itemId: cap.id, onHand: 20 },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: cap.id } },
+    data: { onHand: { decrement: 20 } },
+  });
+
+  // 采购单
   await prisma.purchaseOrder.create({
     data: {
-      docNo: "PO-DEMO-0001",
-      supplierId: supplier.id,
-      warehouseId: warehouse.id,
+      docNo: "PO-20261201-001",
+      supplierId: supplierSu.id,
+      warehouseId: whMain.id,
       status: "partial",
-      note: "演示采购：已部分收货",
+      note: "秋冬补货：短袖与衬衫，已部分到货",
       createdById: admin.id,
+      createdAt: daysAgo(6),
       lines: {
         create: [
-          { itemId: tee.id, qty: 100, receivedQty: 40, price: 39, taxRate: 0.13 },
-          { itemId: shirt.id, qty: 50, receivedQty: 0, price: 89, taxRate: 0.13 },
+          { itemId: tee.id, qty: 200, receivedQty: 80, price: tee.cost, taxRate: 0.13 },
+          { itemId: shirt.id, qty: 80, receivedQty: 0, price: shirt.cost, taxRate: 0.13 },
         ],
       },
     },
   });
   await prisma.inventoryBalance.update({
-    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: tee.id } },
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: tee.id } },
+    data: { inTransit: 120 },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: shirt.id } },
+    data: { inTransit: 80 },
+  });
+
+  await prisma.purchaseOrder.create({
+    data: {
+      docNo: "PO-20261203-002",
+      supplierId: supplierNb.id,
+      warehouseId: whMain.id,
+      status: "confirmed",
+      note: "围巾帽饰备货，待收货",
+      createdById: admin.id,
+      createdAt: daysAgo(4),
+      lines: {
+        create: [
+          { itemId: scarf.id, qty: 60, receivedQty: 0, price: scarf.cost, taxRate: 0.13 },
+          { itemId: cap.id, qty: 120, receivedQty: 0, price: cap.cost, taxRate: 0.13 },
+        ],
+      },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: scarf.id } },
     data: { inTransit: 60 },
   });
   await prisma.inventoryBalance.update({
-    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: shirt.id } },
-    data: { inTransit: 50 },
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: cap.id } },
+    data: { inTransit: 120 },
+  });
+
+  await prisma.purchaseOrder.create({
+    data: {
+      docNo: "PO-20261205-003",
+      supplierId: supplierGz.id,
+      warehouseId: whHz.id,
+      status: "draft",
+      note: "电商仓辅料加急草稿，未确认",
+      createdById: admin.id,
+      createdAt: daysAgo(1),
+      lines: {
+        create: [{ itemId: teeBlack.id, qty: 50, receivedQty: 0, price: Math.round(teeBlack.cost * 1.08), taxRate: 0.13 }],
+      },
+    },
+  });
+
+  // 销售单
+  await prisma.salesOrder.create({
+    data: {
+      docNo: "SO-20261202-001",
+      customerId: cusCredit.id,
+      warehouseId: whMain.id,
+      status: "partial",
+      note: "优衣仓连锁冬季铺货，已部分发运",
+      createdById: admin.id,
+      createdAt: daysAgo(5),
+      lines: {
+        create: [
+          { itemId: tee.id, qty: 60, shippedQty: 20, price: 79, taxRate: 0.13 },
+          { itemId: jean.id, qty: 40, shippedQty: 0, price: 299, taxRate: 0.13 },
+        ],
+      },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: tee.id } },
+    data: { allocated: 40 },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: jean.id } },
+    data: { allocated: 40 },
   });
 
   await prisma.salesOrder.create({
     data: {
-      docNo: "SO-DEMO-0001",
-      customerId: customerCredit.id,
-      warehouseId: warehouse.id,
-      status: "partial",
-      note: "演示销售：已部分发货",
+      docNo: "SO-20261204-002",
+      customerId: cusDept.id,
+      warehouseId: whMain.id,
+      status: "confirmed",
+      note: "静安百货专柜补单，待拣货出库",
       createdById: admin.id,
+      createdAt: daysAgo(3),
       lines: {
         create: [
-          { itemId: tee.id, qty: 30, shippedQty: 10, price: 70, taxRate: 0.13 },
-          { itemId: shirt.id, qty: 20, shippedQty: 0, price: 160, taxRate: 0.13 },
+          { itemId: scarf.id, qty: 15, shippedQty: 0, price: 399, taxRate: 0.13 },
+          { itemId: shirt.id, qty: 25, shippedQty: 0, price: 189, taxRate: 0.13 },
         ],
       },
     },
   });
   await prisma.inventoryBalance.update({
-    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: tee.id } },
-    data: { allocated: 20 },
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: scarf.id } },
+    data: { allocated: 15 },
   });
   await prisma.inventoryBalance.update({
-    where: { warehouseId_itemId: { warehouseId: warehouse.id, itemId: shirt.id } },
-    data: { allocated: 20 },
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: shirt.id } },
+    data: { allocated: 25 },
   });
-  void customerCash;
+
+  await prisma.salesOrder.create({
+    data: {
+      docNo: "SO-20261206-003",
+      customerId: cusCash.id,
+      warehouseId: whHz.id,
+      status: "draft",
+      note: "直播场次备货草稿",
+      createdById: admin.id,
+      createdAt: daysAgo(0),
+      lines: {
+        create: [{ itemId: cap.id, qty: 30, shippedQty: 0, price: 99, taxRate: 0.13 }],
+      },
+    },
+  });
+
+  await prisma.salesOrder.create({
+    data: {
+      docNo: "SO-20261120-004",
+      customerId: cusNj.id,
+      warehouseId: whMain.id,
+      status: "shipped",
+      note: "南京奥莱周末大促，已全部发货",
+      createdById: admin.id,
+      createdAt: daysAgo(17),
+      lines: {
+        create: [
+          { itemId: teeBlack.id, qty: 30, shippedQty: 30, price: 79, taxRate: 0.13 },
+          { itemId: jean.id, qty: 20, shippedQty: 20, price: 299, taxRate: 0.13 },
+        ],
+      },
+    },
+  });
+
+  // 采购收货单据（用于发票 / 采购退货）
+  const receiptDoc = await prisma.stockDocument.create({
+    data: {
+      docNo: "IN-PO-20261125-001",
+      type: "inbound",
+      source: "manual",
+      sourceType: "purchase_receipt",
+      warehouseId: whMain.id,
+      note: "苏纺到货：云白短袖首批",
+      createdById: admin.id,
+      createdAt: daysAgo(14),
+      lines: {
+        create: {
+          itemId: tee.id,
+          qty: 80,
+          price: tee.cost,
+          unitCost: tee.cost,
+          taxRate: 0.13,
+          invoicedQty: 80,
+          returnedQty: 8,
+        },
+      },
+      transactions: {
+        create: {
+          itemId: tee.id,
+          warehouseId: whMain.id,
+          qtyDelta: 80,
+          onHandAfter: tee.onHand - transferQty + 80,
+        },
+      },
+    },
+    include: { lines: true },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: tee.id } },
+    data: { onHand: { increment: 80 } },
+  });
+
+  const receiptLine = receiptDoc.lines[0];
+  await prisma.stockReturn.create({
+    data: {
+      docNo: "PR-20261127-001",
+      kind: "purchase",
+      stockDocumentId: receiptDoc.id,
+      note: "色差次品退回苏纺，已扣减库存",
+      createdAt: daysAgo(12),
+      lines: { create: [{ stockLineId: receiptLine.id, qty: 8, price: tee.cost }] },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: tee.id } },
+    data: { onHand: { decrement: 8 } },
+  });
+
+  const purchaseInvoice = await prisma.purchaseInvoice.create({
+    data: {
+      docNo: "PI-20261126-001",
+      supplierId: supplierSu.id,
+      invoiceDate: daysAgo(13),
+      dueDate: daysAgo(-17),
+      subtotal: 80 * tee.cost,
+      tax: Math.round(80 * tee.cost * 0.13 * 100) / 100,
+      total: Math.round(80 * tee.cost * 1.13 * 100) / 100,
+      paid: 2000,
+      status: "partial",
+      lines: {
+        create: [{ stockLineId: receiptLine.id, qty: 80, price: tee.cost, taxRate: 0.13 }],
+      },
+    },
+  });
+  await prisma.supplierPayment.create({
+    data: {
+      docNo: "SP-20261201-001",
+      supplierId: supplierSu.id,
+      payDate: daysAgo(6),
+      amount: 2000,
+      note: "苏纺货款首笔电汇",
+      allocations: { create: [{ invoiceId: purchaseInvoice.id, amount: 2000 }] },
+    },
+  });
+
+  // 销售出库单据（用于发票 / 销售退货）
+  const shipDoc = await prisma.stockDocument.create({
+    data: {
+      docNo: "OUT-SO-20261120-001",
+      type: "outbound",
+      source: "manual",
+      sourceType: "sales_delivery",
+      warehouseId: whMain.id,
+      note: "南京奥莱大促出库",
+      createdById: admin.id,
+      createdAt: daysAgo(17),
+      lines: {
+        create: [
+          {
+            itemId: teeBlack.id,
+            qty: 30,
+            price: 79,
+            unitCost: teeBlack.cost,
+            taxRate: 0.13,
+            invoicedQty: 30,
+            returnedQty: 4,
+          },
+          {
+            itemId: jean.id,
+            qty: 20,
+            price: 299,
+            unitCost: jean.cost,
+            taxRate: 0.13,
+            invoicedQty: 20,
+            returnedQty: 0,
+          },
+        ],
+      },
+      transactions: {
+        create: [
+          {
+            itemId: teeBlack.id,
+            warehouseId: whMain.id,
+            qtyDelta: -30,
+            onHandAfter: teeBlack.onHand - 30,
+          },
+          {
+            itemId: jean.id,
+            warehouseId: whMain.id,
+            qtyDelta: -20,
+            onHandAfter: jean.onHand - 20,
+          },
+        ],
+      },
+    },
+    include: { lines: true },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: teeBlack.id } },
+    data: { onHand: { decrement: 30 } },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: jean.id } },
+    data: { onHand: { decrement: 20 } },
+  });
+
+  const shipTeeLine = shipDoc.lines.find((l) => l.itemId === teeBlack.id)!;
+  const shipJeanLine = shipDoc.lines.find((l) => l.itemId === jean.id)!;
+
+  await prisma.stockReturn.create({
+    data: {
+      docNo: "SR-20261122-001",
+      kind: "sales",
+      stockDocumentId: shipDoc.id,
+      note: "顾客尺码不合退回 4 件短袖，已重新入库",
+      createdAt: daysAgo(15),
+      lines: { create: [{ stockLineId: shipTeeLine.id, qty: 4, price: 79 }] },
+    },
+  });
+  await prisma.inventoryBalance.update({
+    where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: teeBlack.id } },
+    data: { onHand: { increment: 4 } },
+  });
+
+  const salesSubtotal = 30 * 79 + 20 * 299;
+  const salesTax = Math.round(salesSubtotal * 0.13 * 100) / 100;
+  const salesTotal = Math.round((salesSubtotal + salesTax) * 100) / 100;
+  const salesInvoice = await prisma.salesInvoice.create({
+    data: {
+      docNo: "SI-20261121-001",
+      customerId: cusNj.id,
+      invoiceDate: daysAgo(16),
+      dueDate: daysAgo(-14),
+      subtotal: salesSubtotal,
+      tax: salesTax,
+      total: salesTotal,
+      paid: 3000,
+      status: "partial",
+      lines: {
+        create: [
+          { stockLineId: shipTeeLine.id, qty: 30, price: 79, taxRate: 0.13 },
+          { stockLineId: shipJeanLine.id, qty: 20, price: 299, taxRate: 0.13 },
+        ],
+      },
+    },
+  });
+  await prisma.customerReceipt.create({
+    data: {
+      docNo: "CR-20261128-001",
+      customerId: cusNj.id,
+      receiptDate: daysAgo(9),
+      amount: 3000,
+      note: "南京奥莱回款（银行转账）",
+      allocations: { create: [{ invoiceId: salesInvoice.id, amount: 3000 }] },
+    },
+  });
+
+  const cash = await prisma.glAccount.findUniqueOrThrow({ where: { code: "1002" } });
+  const ap = await prisma.glAccount.findUniqueOrThrow({ where: { code: "2202" } });
+  const ar = await prisma.glAccount.findUniqueOrThrow({ where: { code: "1122" } });
+  const inv = await prisma.glAccount.findUniqueOrThrow({ where: { code: "1405" } });
+  const income = await prisma.glAccount.findUniqueOrThrow({ where: { code: "6001" } });
+  const cogs = await prisma.glAccount.findUniqueOrThrow({ where: { code: "6401" } });
+  const taxAcc = await prisma.glAccount.findUniqueOrThrow({ where: { code: "2221" } });
+
+  const dPurchaseInv = daysAgo(13);
+  const dPay = daysAgo(6);
+  const dSalesInv = daysAgo(16);
+  const dReceipt = daysAgo(9);
+
+  await prisma.journalEntry.create({
+    data: {
+      docNo: "JV-20261126-001",
+      entryDate: dPurchaseInv,
+      sourceType: "purchase_invoice",
+      sourceId: purchaseInvoice.id,
+      memo: "采购发票：苏纺云白短袖首批",
+      periodId: periodFor(dPurchaseInv),
+      lines: {
+        create: [
+          { accountId: inv.id, debit: Number(purchaseInvoice.subtotal), credit: 0 },
+          { accountId: taxAcc.id, debit: Number(purchaseInvoice.tax), credit: 0 },
+          { accountId: ap.id, debit: 0, credit: Number(purchaseInvoice.total) },
+        ],
+      },
+    },
+  });
+  await prisma.journalEntry.create({
+    data: {
+      docNo: "JV-20261201-002",
+      entryDate: dPay,
+      sourceType: "supplier_payment",
+      sourceId: "SP-20261201-001",
+      memo: "支付苏纺货款 2000 元",
+      periodId: periodFor(dPay),
+      lines: {
+        create: [
+          { accountId: ap.id, debit: 2000, credit: 0 },
+          { accountId: cash.id, debit: 0, credit: 2000 },
+        ],
+      },
+    },
+  });
+  await prisma.journalEntry.create({
+    data: {
+      docNo: "JV-20261121-003",
+      entryDate: dSalesInv,
+      sourceType: "sales_invoice",
+      sourceId: salesInvoice.id,
+      memo: "销售发票：南京奥莱大促",
+      periodId: periodFor(dSalesInv),
+      lines: {
+        create: [
+          { accountId: ar.id, debit: salesTotal, credit: 0 },
+          { accountId: income.id, debit: 0, credit: salesSubtotal },
+          { accountId: taxAcc.id, debit: 0, credit: salesTax },
+        ],
+      },
+    },
+  });
+  const cogsAmt = 30 * teeBlack.cost + 20 * jean.cost;
+  await prisma.journalEntry.create({
+    data: {
+      docNo: "JV-20261121-004",
+      entryDate: dSalesInv,
+      sourceType: "sales_cogs",
+      sourceId: `${salesInvoice.id}-cogs`,
+      memo: "结转南京奥莱出库成本",
+      periodId: periodFor(dSalesInv),
+      lines: {
+        create: [
+          { accountId: cogs.id, debit: cogsAmt, credit: 0 },
+          { accountId: inv.id, debit: 0, credit: cogsAmt },
+        ],
+      },
+    },
+  });
+  await prisma.journalEntry.create({
+    data: {
+      docNo: "JV-20261128-005",
+      entryDate: dReceipt,
+      sourceType: "customer_receipt",
+      sourceId: "CR-20261128-001",
+      memo: "收到南京奥莱回款 3000 元",
+      periodId: periodFor(dReceipt),
+      lines: {
+        create: [
+          { accountId: cash.id, debit: 3000, credit: 0 },
+          { accountId: ar.id, debit: 0, credit: 3000 },
+        ],
+      },
+    },
+  });
+
+  console.log(
+    JSON.stringify(
+      {
+        warehouses: [whMain.code, whJd.code, whHz.code],
+        items: catalog.length,
+        suppliers: 3,
+        customers: 4,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 main()

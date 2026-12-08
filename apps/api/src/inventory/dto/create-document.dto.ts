@@ -9,11 +9,23 @@ export class LineDto {
   @Type(() => Number)
   @IsNumber()
   qty: number;
+
+  @IsOptional()
+  @IsString()
+  locationId?: string;
+
+  @IsOptional()
+  @IsString()
+  locationCode?: string;
 }
 
 export class CreateDocumentDto {
   @IsIn(["inbound", "outbound", "adjust"])
   type: "inbound" | "outbound" | "adjust";
+
+  @IsOptional()
+  @IsString()
+  warehouseCode?: string;
 
   @IsOptional()
   @IsString()

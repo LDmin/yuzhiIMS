@@ -39,4 +39,8 @@ export class CreateStaffDto {
   @IsOptional()
   @IsBoolean()
   canFinance?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  canApprove?: boolean;
 }

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
 import { addDays, daysBetween, shanghaiDay } from "./dates";
@@ -273,6 +274,7 @@ export class FinanceService {
       for (const row of allocations) {
         const invoice = await tx.purchaseInvoice.findUnique({ where: { id: row.invoiceId } });
         if (!invoice || invoice.supplierId !== supplier.id) throw new NotFoundException("应付发票不存在");
+        if (invoice.status === "voided") throw new BadRequestException("已作废发票不能核销");
         const open = num(invoice.total) - num(invoice.paid);
         if (row.amount <= 0 || row.amount > open + 0.001) throw new BadRequestException("核销金额不合法");
         const paid = money(num(invoice.paid) + row.amount);
@@ -336,6 +338,7 @@ export class FinanceService {
       for (const row of allocations) {
         const invoice = await tx.salesInvoice.findUnique({ where: { id: row.invoiceId } });
         if (!invoice || invoice.customerId !== customer.id) throw new NotFoundException("应收发票不存在");
+        if (invoice.status === "voided") throw new BadRequestException("已作废发票不能核销");
         const open = num(invoice.total) - num(invoice.paid);
         if (row.amount <= 0 || row.amount > open + 0.001) throw new BadRequestException("核销金额不合法");
         const paid = money(num(invoice.paid) + row.amount);
@@ -430,6 +433,122 @@ export class FinanceService {
   }
 
   /**
+   * 可开采购发票的入库行：已入库未退完且未开完票。
+   * @returns 待开票行
+   */
+  async uninvoicedPurchases() {
+    const rows = await this.prisma.stockDocumentLine.findMany({
+      where: { document: { sourceType: "purchase_receipt", type: "inbound" } },
+      include: {
+        item: true,
+        document: { include: { warehouse: true } },
+      },
+      orderBy: { document: { createdAt: "desc" } },
+      take: 200,
+    });
+    return rows
+      .map((row) => {
+        const open = num(row.qty) - num(row.invoicedQty) - num(row.returnedQty);
+        return {
+          stockLineId: row.id,
+          docNo: row.document.docNo,
+          warehouseCode: row.document.warehouse.code,
+          sku: row.item.sku,
+          name: row.item.name,
+          openQty: open,
+          price: num(row.price),
+          taxRate: num(row.taxRate),
+        };
+      })
+      .filter((row) => row.openQty > 1e-9);
+  }
+
+  /**
+   * 可开销售发票的出库行。
+   * @returns 待开票行
+   */
+  async uninvoicedSales() {
+    const rows = await this.prisma.stockDocumentLine.findMany({
+      where: { document: { sourceType: "sales_delivery", type: "outbound" } },
+      include: {
+        item: true,
+        document: { include: { warehouse: true } },
+      },
+      orderBy: { document: { createdAt: "desc" } },
+      take: 200,
+    });
+    return rows
+      .map((row) => {
+        const open = num(row.qty) - num(row.invoicedQty) - num(row.returnedQty);
+        return {
+          stockLineId: row.id,
+          docNo: row.document.docNo,
+          warehouseCode: row.document.warehouse.code,
+          sku: row.item.sku,
+          name: row.item.name,
+          openQty: open,
+          price: num(row.price),
+          taxRate: num(row.taxRate),
+        };
+      })
+      .filter((row) => row.openQty > 1e-9);
+  }
+
+  /**
+   * 可退货的采购入库行。
+   * @returns 可退货行
+   */
+  async returnablePurchases() {
+    const rows = await this.prisma.stockDocumentLine.findMany({
+      where: { document: { sourceType: "purchase_receipt", type: "inbound" } },
+      include: { item: true, document: true },
+      orderBy: { document: { createdAt: "desc" } },
+      take: 200,
+    });
+    return rows
+      .map((row) => {
+        const open = num(row.qty) - num(row.returnedQty);
+        return {
+          stockLineId: row.id,
+          stockDocumentId: row.documentId,
+          docNo: row.document.docNo,
+          sku: row.item.sku,
+          name: row.item.name,
+          openQty: open,
+          price: num(row.price),
+        };
+      })
+      .filter((row) => row.openQty > 1e-9);
+  }
+
+  /**
+   * 可退货的销售出库行。
+   * @returns 可退货行
+   */
+  async returnableSales() {
+    const rows = await this.prisma.stockDocumentLine.findMany({
+      where: { document: { sourceType: "sales_delivery", type: "outbound" } },
+      include: { item: true, document: true },
+      orderBy: { document: { createdAt: "desc" } },
+      take: 200,
+    });
+    return rows
+      .map((row) => {
+        const open = num(row.qty) - num(row.returnedQty);
+        return {
+          stockLineId: row.id,
+          stockDocumentId: row.documentId,
+          docNo: row.document.docNo,
+          sku: row.item.sku,
+          name: row.item.name,
+          openQty: open,
+          price: num(row.price),
+        };
+      })
+      .filter((row) => row.openQty > 1e-9);
+  }
+
+  /**
    * 列出采购发票。
    * @returns 发票列表
    */
@@ -475,6 +594,64 @@ export class FinanceService {
       invoiceDate: shanghaiDay(row.invoiceDate),
       dueDate: shanghaiDay(row.dueDate),
     }));
+  }
+
+  /**
+   * 作废未核销的采购发票，并红冲对应凭证、回退已开票数量。
+   * @param id 发票主键
+   * @returns 作废后的发票摘要
+   */
+  async voidPurchaseInvoice(id: string) {
+    return this.voidInvoice("purchase", id);
+  }
+
+  /**
+   * 作废未核销的销售发票，并红冲对应凭证、回退已开票数量。
+   * @param id 发票主键
+   * @returns 作废后的发票摘要
+   */
+  async voidSalesInvoice(id: string) {
+    return this.voidInvoice("sales", id);
+  }
+
+  private async voidInvoice(kind: "purchase" | "sales", id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      if (kind === "purchase") {
+        const invoice = await tx.purchaseInvoice.findUnique({ where: { id }, include: { lines: true, supplier: true } });
+        if (!invoice) throw new NotFoundException("采购发票不存在");
+        this.assertVoidable(invoice.status, num(invoice.paid));
+        await this.releaseInvoicedQty(tx, invoice.lines);
+        await this.ledger.reverse(tx, "purchase_invoice", invoice.id, new Date());
+        const updated = await tx.purchaseInvoice.update({ where: { id }, data: { status: "voided" } });
+        return { id: updated.id, docNo: updated.docNo, status: updated.status };
+      }
+      const invoice = await tx.salesInvoice.findUnique({ where: { id }, include: { lines: true, customer: true } });
+      if (!invoice) throw new NotFoundException("销售发票不存在");
+      this.assertVoidable(invoice.status, num(invoice.paid));
+      await this.releaseInvoicedQty(tx, invoice.lines);
+      await this.ledger.reverse(tx, "sales_invoice", invoice.id, new Date());
+      const updated = await tx.salesInvoice.update({ where: { id }, data: { status: "voided" } });
+      return { id: updated.id, docNo: updated.docNo, status: updated.status };
+    });
+  }
+
+  private assertVoidable(status: string, paid: number) {
+    if (status === "voided") throw new BadRequestException("发票已作废");
+    if (status !== "open" || paid > 0.001) throw new BadRequestException("只有未核销的发票可以作废");
+  }
+
+  private async releaseInvoicedQty(
+    tx: Prisma.TransactionClient,
+    lines: Array<{ stockLineId: string; qty: Prisma.Decimal | number }>,
+  ) {
+    for (const line of lines) {
+      const stock = await tx.stockDocumentLine.findUnique({ where: { id: line.stockLineId } });
+      if (!stock) continue;
+      await tx.stockDocumentLine.update({
+        where: { id: stock.id },
+        data: { invoicedQty: Math.max(0, num(stock.invoicedQty) - num(line.qty)) },
+      });
+    }
   }
 
 }

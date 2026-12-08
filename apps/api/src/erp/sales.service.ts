@@ -2,7 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
-import { balanceQty, lockBalance } from "./balance";
+import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { AuditService } from "./audit.service";
+import { balanceQty, ensureDefaultLocation, lockBalance } from "./balance";
 import { postStockDocument } from "./inventory-posting";
 import { LedgerService } from "./ledger.service";
 import { money } from "./money";
@@ -21,6 +23,7 @@ export interface CreateSalesInput {
   note?: string;
   lines: SalesLineInput[];
   userId?: string;
+  scope?: TenantScope;
 }
 
 /**
@@ -36,6 +39,7 @@ export class SalesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -77,6 +81,7 @@ export class SalesService {
       where: { code: input.warehouseCode ?? "WH-MAIN" },
     });
     if (!warehouse) throw new NotFoundException("仓库不存在");
+    assertTenantWarehouse(input.scope, warehouse);
 
     return this.prisma.$transaction(async (tx) => {
       const lines = [];
@@ -103,16 +108,24 @@ export class SalesService {
         },
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
+      await this.audit.write(tx, {
+        actorId: input.userId,
+        action: "create",
+        entityType: "sales_order",
+        entityId: order.id,
+        after: { docNo: order.docNo, status: "draft" },
+      });
       return this.present(order);
     });
   }
 
   /**
-   * 确认销售订单。可用量不足时拒绝。
+   * 确认销售订单。可用量不足时拒绝，并按库位生成拣货建议。
    * @param id 订单主键
+   * @param userId 审批人
    * @returns 确认后的订单
    */
-  async confirm(id: string) {
+  async confirm(id: string, userId?: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
         where: { id },
@@ -137,7 +150,88 @@ export class SalesService {
         data: { status: "confirmed" },
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
+      await this.replacePickList(tx, updated);
+      await this.audit.write(tx, {
+        actorId: userId,
+        action: "confirm",
+        entityType: "sales_order",
+        entityId: id,
+        before: { status: "draft" },
+        after: { status: "confirmed", docNo: updated.docNo },
+      });
       return this.present(updated);
+    });
+  }
+
+  /**
+   * 取消草稿销售订单。
+   * @param id 订单主键
+   * @param userId 操作人
+   * @returns 取消后的订单
+   */
+  async cancel(id: string, userId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id },
+        include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      if (!order) throw new NotFoundException("销售订单不存在");
+      if (order.status !== "draft") throw new BadRequestException("只有草稿可以取消");
+      const updated = await tx.salesOrder.update({
+        where: { id },
+        data: { status: "cancelled" },
+        include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      await this.audit.write(tx, {
+        actorId: userId,
+        action: "cancel",
+        entityType: "sales_order",
+        entityId: id,
+        before: { status: "draft" },
+        after: { status: "cancelled", docNo: updated.docNo },
+      });
+      return this.present(updated);
+    });
+  }
+
+  /**
+   * 读取销售订单的拣货建议。
+   * @param id 订单主键
+   * @returns 拣货单；尚未生成时为空
+   */
+  async picks(id: string) {
+    const order = await this.prisma.salesOrder.findUnique({ where: { id } });
+    if (!order) throw new NotFoundException("销售订单不存在");
+    return this.presentPicks(
+      await this.prisma.pickList.findUnique({
+        where: { salesOrderId: id },
+        include: { lines: { include: { item: true, location: true } } },
+      }),
+    );
+  }
+
+  /**
+   * 按当前库位现存重算拣货建议。已全部发货的订单不再重算。
+   * @param id 订单主键
+   * @returns 拣货单
+   */
+  async rebuildPicks(id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id },
+        include: { lines: true },
+      });
+      if (!order) throw new NotFoundException("销售订单不存在");
+      if (!["confirmed", "partial"].includes(order.status)) {
+        throw new BadRequestException("只有已确认的订单可以生成拣货建议");
+      }
+      await this.replacePickList(tx, order);
+      return this.presentPicks(
+        await tx.pickList.findUnique({
+          where: { salesOrderId: id },
+          include: { lines: { include: { item: true, location: true } } },
+        }),
+      );
     });
   }
 
@@ -148,7 +242,11 @@ export class SalesService {
    * @param userId 操作人
    * @returns 出库单据和更新后的订单
    */
-  async ship(id: string, lines?: Array<{ lineId: string; qty: number }>, userId?: string) {
+  async ship(
+    id: string,
+    lines?: Array<{ lineId: string; qty: number; locationId?: string; locationCode?: string }>,
+    userId?: string,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
         where: { id },
@@ -157,12 +255,18 @@ export class SalesService {
       if (!order) throw new NotFoundException("销售订单不存在");
       if (!["confirmed", "partial"].includes(order.status)) throw new BadRequestException("订单状态不能发货");
 
-      const shipMap = new Map(lines?.map((line) => [line.lineId, line.qty]) ?? []);
+      const shipMap = new Map(lines?.map((line) => [line.lineId, line]) ?? []);
       const toShip = order.lines
         .map((line) => {
           const open = num(line.qty) - num(line.shippedQty);
-          const qty = shipMap.size ? shipMap.get(line.id) ?? 0 : open;
-          return { line, qty };
+          const override = shipMap.get(line.id);
+          const qty = shipMap.size ? override?.qty ?? 0 : open;
+          return {
+            line,
+            qty,
+            locationId: override?.locationId,
+            locationCode: override?.locationCode,
+          };
         })
         .filter((row) => row.qty > 0);
 
@@ -189,6 +293,8 @@ export class SalesService {
           taxRate: num(row.line.taxRate),
           unitCost: num(row.line.item.unitCost),
           orderLineId: row.line.id,
+          locationId: row.locationId,
+          locationCode: row.locationCode,
         })),
       });
 
@@ -210,6 +316,16 @@ export class SalesService {
         where: { id },
         data: { status },
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      if (status === "shipped") {
+        await tx.pickList.updateMany({ where: { salesOrderId: id }, data: { status: "done" } });
+      }
+      await this.audit.write(tx, {
+        actorId: userId,
+        action: "ship",
+        entityType: "sales_order",
+        entityId: id,
+        after: { status, docNo: posted.docNo },
       });
 
       const cogs = money(posted.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0));
@@ -272,6 +388,7 @@ export class SalesService {
           price: num(row.stockLine.price),
           taxRate: num(row.stockLine.taxRate),
           unitCost: num(row.stockLine.unitCost),
+          locationId: row.stockLine.locationId ?? undefined,
         })),
       });
 
@@ -321,6 +438,69 @@ export class SalesService {
 
       return { return: ret, document: posted };
     });
+  }
+
+  private async replacePickList(
+    tx: Prisma.TransactionClient,
+    order: { id: string; warehouseId: string; lines: Array<{ id: string; itemId: string; qty: Prisma.Decimal | number }> },
+  ) {
+    await tx.pickList.deleteMany({ where: { salesOrderId: order.id } });
+    const fallback = await ensureDefaultLocation(tx, order.warehouseId);
+    const pickLines: Array<{ orderLineId: string; itemId: string; locationId: string; qty: number }> = [];
+    for (const line of order.lines) {
+      let remaining = num(line.qty);
+      const locations = await tx.inventoryLocationBalance.findMany({
+        where: { warehouseId: order.warehouseId, itemId: line.itemId, onHand: { gt: 0 } },
+        orderBy: { onHand: "desc" },
+      });
+      for (const location of locations) {
+        if (remaining <= 1e-9) break;
+        const take = Math.min(remaining, num(location.onHand));
+        if (take <= 1e-9) continue;
+        pickLines.push({
+          orderLineId: line.id,
+          itemId: line.itemId,
+          locationId: location.locationId,
+          qty: take,
+        });
+        remaining -= take;
+      }
+      if (remaining > 1e-9) {
+        pickLines.push({
+          orderLineId: line.id,
+          itemId: line.itemId,
+          locationId: fallback.id,
+          qty: remaining,
+        });
+      }
+    }
+    await tx.pickList.create({
+      data: {
+        salesOrderId: order.id,
+        status: "open",
+        lines: { create: pickLines },
+      },
+    });
+  }
+
+  private presentPicks(
+    row: Prisma.PickListGetPayload<{ include: { lines: { include: { item: true; location: true } } } }> | null,
+  ) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      status: row.status,
+      salesOrderId: row.salesOrderId,
+      lines: row.lines.map((line) => ({
+        id: line.id,
+        orderLineId: line.orderLineId,
+        sku: line.item.sku,
+        name: line.item.name,
+        locationId: line.locationId,
+        locationCode: line.location.code,
+        qty: num(line.qty),
+      })),
+    };
   }
 
   private present(
