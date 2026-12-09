@@ -19,8 +19,8 @@ export class ItemsController {
   constructor(private readonly items: ItemsService) {}
 
   /**
-   * 搜索物料。支持状态、分类、库存、排序与分页；未传 page/pageSize 时返回全部命中项。
-   * @returns `{ items, total, counts }`
+   * 搜索物料。默认按产品聚合；`flat=1` 返回扁平 SKU。未传 page/pageSize 时返回全部命中项。
+   * @returns `{ products, items, total, counts }`
    */
   @Staff("query", "inbound", "outbound")
   @Get()
@@ -35,6 +35,7 @@ export class ItemsController {
     @Query("dir") dir?: string,
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
+    @Query("flat") flat?: string,
   ) {
     const parsedPage = page != null && page !== "" ? Number(page) : undefined;
     const parsedSize = pageSize != null && pageSize !== "" ? Number(pageSize) : undefined;
@@ -54,6 +55,7 @@ export class ItemsController {
         dir: dir === "desc" ? "desc" : "asc",
         page: Number.isFinite(parsedPage) ? parsedPage : undefined,
         pageSize: Number.isFinite(parsedSize) ? parsedSize : undefined,
+        flat: flat === "1" || flat === "true",
       },
       tenantScope(user),
     );

@@ -5,6 +5,10 @@ export interface ItemListRow {
   id: string;
   sku: string;
   name: string;
+  productId?: string | null;
+  product?: { id: string; code: string; name: string; status: string } | null;
+  color?: string | null;
+  size?: string | null;
   abcClass: "A" | "B" | "C";
   unitCost: number;
   uom: string;
@@ -15,10 +19,21 @@ export interface ItemListRow {
   inTransit: number;
   gap: number | null;
   suggestedQty: number | null;
+  leadTimeDemand?: number | null;
   belowReorder: boolean;
+  warehouseBalances?: Array<{
+    warehouseId: string;
+    warehouseCode: string;
+    onHand: number;
+    allocated: number;
+    inTransit: number;
+    available: number;
+    gap: number | null;
+    suggestedQty: number | null;
+  }>;
   category: { id: string; code: string; name: string } | null;
   images: Array<{ id: string; url: string }>;
-  snapshot: { reorderPoint: number; eoq: number } | null;
+  snapshot: { reorderPoint: number; eoq: number; leadTimeDemand?: number } | null;
   supplier?: {
     code: string;
     name: string;
@@ -28,12 +43,30 @@ export interface ItemListRow {
   } | null;
 }
 
+export interface ProductListRow {
+  id: string;
+  code: string;
+  name: string;
+  status: "active" | "discontinued";
+  category: { id: string; code: string; name: string } | null;
+  images: Array<{ id: string; url: string }>;
+  onHand: number;
+  available: number;
+  inTransit: number;
+  belowReorderCount: number;
+  variantCount: number;
+  skus: ItemListRow[];
+}
+
 export interface CreateItemInput {
   sku: string;
   name: string;
   abcClass: string;
   unitCost: number;
   categoryGroupId?: string;
+  productId?: string;
+  productCode?: string;
+  productName?: string;
 }
 
 export interface ItemMetadataValue {
@@ -114,6 +147,8 @@ export interface ItemDetail {
     createdAt: string;
   }>;
   metadata: ItemMetadataValue[];
+  product?: { id: string; code: string; name: string; status: string } | null;
+  variants?: ItemListRow[];
 }
 
 export interface ItemPolicyInput {
@@ -139,19 +174,22 @@ export type ListItemsQuery = {
   dir?: "asc" | "desc";
   page?: number;
   pageSize?: number;
+  /** true 时扁平 SKU（选品器）；默认按产品聚合 */
+  flat?: boolean;
 };
 
 export type ListItemsResult = {
+  products: ProductListRow[];
   items: ItemListRow[];
   total: number;
   counts: { all: number; active: number; discontinued: number };
 };
 
 /**
- * 按关键字与筛选条件查询物料。传 page/pageSize 时服务端分页；都不传则返回全部命中项。
+ * 按关键字与筛选条件查询。默认产品视图；`flat: true` 返回扁平 SKU。
  */
 export function listItems(input: string | ListItemsQuery = {}) {
-  const query = typeof input === "string" ? { q: input } : input;
+  const query = typeof input === "string" ? { q: input, flat: true } : input;
   const params = new URLSearchParams();
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.status === "active" || query.status === "discontinued") params.set("status", query.status);
@@ -162,6 +200,7 @@ export function listItems(input: string | ListItemsQuery = {}) {
   if (query.dir === "desc" || query.dir === "asc") params.set("dir", query.dir);
   if (query.page != null) params.set("page", String(query.page));
   if (query.pageSize != null) params.set("pageSize", String(query.pageSize));
+  if (query.flat) params.set("flat", "1");
   const qs = params.toString();
   return api<ListItemsResult>(`/api/items${qs ? `?${qs}` : ""}`);
 }

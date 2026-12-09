@@ -265,11 +265,27 @@ model Company {
   suppliers   Supplier[]
   customers   Customer[]
   itemGroups  ItemGroup[]
+  products    Product[]
   items       Item[]
   fiscalPeriods FiscalPeriod[]
   auditLogs     AuditLog[]
 
   @@map("companies")
+}
+
+model Product {
+  id        String     @id @default(cuid())
+  companyId String     @map("company_id")
+  code      String
+  name      String
+  status    ItemStatus @default(active)
+  createdAt DateTime   @default(now()) @map("created_at")
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items     Item[]
+
+  @@unique([companyId, code])
+  @@index([companyId])
+  @@map("products")
 }
 
 model Department {
@@ -510,6 +526,7 @@ model ItemGroup {
 model Item {
   id         String                 @id @default(cuid())
   companyId  String                 @map("company_id")
+  productId  String?                @map("product_id")
   sku        String
   name       String
   abcClass   AbcClass               @map("abc_class")
@@ -519,6 +536,7 @@ model Item {
   status     ItemStatus             @default(active)
   createdAt  DateTime               @default(now()) @map("created_at")
   company    Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product    Product?               @relation(fields: [productId], references: [id], onDelete: Restrict)
   suppliers  ItemSupplier[]
   groups     ItemGroupMember[]
   policy     PlanningPolicy?
@@ -540,6 +558,7 @@ model Item {
 
   @@unique([companyId, sku])
   @@index([companyId])
+  @@index([productId])
   @@map("items")
 }
 

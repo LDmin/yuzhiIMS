@@ -45,7 +45,9 @@ export interface ItemDetail {
  * 按关键字查询物料。空关键字返回全部。
  */
 export async function listItems(q = "") {
-  const result = await api<{ items: ItemListRow[] }>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+  const qs = new URLSearchParams({ flat: "1" });
+  if (q) qs.set("q", q);
+  const result = await api<{ items: ItemListRow[] }>(`/api/items?${qs}`);
   return result.items;
 }
 

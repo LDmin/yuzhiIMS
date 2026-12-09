@@ -21,7 +21,7 @@ import {
 import { QuestionCircleIcon } from "@shopify/polaris-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
@@ -82,6 +82,7 @@ function FieldLabel({ text, hint }: { text: string; hint: string }) {
  */
 export function ItemDetailPage() {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const toast = useToast();
   const { t, locale } = useI18n();
   const admin = Boolean(currentUser()?.canManageOrg);
@@ -257,6 +258,7 @@ export function ItemDetailPage() {
   return (
     <Page
       title={`${item.sku} ${item.name}`}
+      subtitle={item.product ? `${item.product.code} · ${item.product.name}` : undefined}
       backAction={{ url: "/items" }}
       titleMetadata={
         item.belowReorder ? (
@@ -281,6 +283,48 @@ export function ItemDetailPage() {
             ))}
           </InlineGrid>
         </Card>
+
+        {(item.variants?.length ?? 0) > 0 ? (
+          <Card>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingSm">
+                {t("admin.item.variants.title")}
+              </Text>
+              <IndexTable
+                itemCount={item.variants!.length}
+                selectable={false}
+                headings={[
+                  { title: t("common.col.sku") },
+                  { title: t("common.col.name") },
+                  { title: t("common.col.onHand"), alignment: "end" },
+                ]}
+              >
+                {item.variants!.map((row, index) => (
+                  <IndexTable.Row
+                    id={row.id}
+                    key={row.id}
+                    position={index}
+                    onClick={() => navigate(`/items/${row.id}`)}
+                  >
+                    <IndexTable.Cell>
+                      <Text as="span" fontWeight="semibold">
+                        {row.sku}
+                      </Text>
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      {[row.color, row.size].filter(Boolean).join(" · ") || row.name}
+                    </IndexTable.Cell>
+                    <IndexTable.Cell>
+                      <Text as="span" alignment="end" numeric>
+                        {qty(row.onHand, 0)}
+                      </Text>
+                    </IndexTable.Cell>
+                  </IndexTable.Row>
+                ))}
+              </IndexTable>
+            </BlockStack>
+          </Card>
+        ) : null}
 
         <Card>
           <BlockStack gap="300">

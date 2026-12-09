@@ -8,15 +8,18 @@ import { PrismaService } from "../prisma/prisma.module";
 import { removeUpload, saveDataUrl } from "./uploads";
 
 const itemInclude = {
+  product: true,
   policy: true,
-  balances: { include: { warehouse: { select: { companyId: true } } } },
+  balances: { include: { warehouse: { select: { companyId: true, code: true } } } },
   groups: { include: { group: true } },
   suppliers: { include: { supplier: true } },
   images: { orderBy: { sortOrder: "asc" as const } },
   snapshots: { orderBy: { createdAt: "desc" as const }, take: 1 },
+  metadata: { include: { field: true } },
 } satisfies Prisma.ItemInclude;
 
 type ItemRecord = Prisma.ItemGetPayload<{ include: typeof itemInclude }>;
+type ItemCard = ReturnType<ItemsService["card"]>;
 
 export type ItemListQuery = {
   q?: string;
@@ -28,10 +31,28 @@ export type ItemListQuery = {
   dir?: "asc" | "desc";
   page?: number;
   pageSize?: number;
+  /** true 时返回扁平 SKU（选品器/内部）；默认按产品聚合 */
+  flat?: boolean;
+};
+
+export type ProductListRow = {
+  id: string;
+  code: string;
+  name: string;
+  status: ItemStatus;
+  category: { id: string; code: string; name: string } | null;
+  images: Array<{ id: string; url: string }>;
+  onHand: number;
+  available: number;
+  inTransit: number;
+  belowReorderCount: number;
+  variantCount: number;
+  skus: ItemCard[];
 };
 
 export type ItemListResult = {
-  items: ReturnType<ItemsService["card"]>[];
+  products: ProductListRow[];
+  items: ItemCard[];
   total: number;
   counts: { all: number; active: number; discontinued: number };
 };
@@ -53,16 +74,13 @@ export class ItemsService {
    * @returns 物料卡片列表
    */
   async list(query?: string, scope?: TenantScope) {
-    const result = await this.search({ q: query }, scope);
+    const result = await this.search({ q: query, flat: true }, scope);
     return result.items;
   }
 
   /**
-   * 按关键字、状态、分类、库存与排序筛选物料，支持分页。
-   * 库存类条件（不足/充足/零库存）依赖结存与计划快照，在卡片层过滤。
-   * @param query 列表筛选
-   * @param scope 租户范围
-   * @returns 当前页卡片、命中总数与各状态计数（计数不含 status，含其余筛选）
+   * 列表筛选：默认按产品聚合分页；`flat` 时返回扁平 SKU。
+   * 库存类条件在卡片层过滤；产品视图下任一变体命中即保留该产品。
    */
   async search(query: ItemListQuery = {}, scope?: TenantScope): Promise<ItemListResult> {
     const companyId = requireCompanyId(scope);
@@ -71,7 +89,7 @@ export class ItemsService {
     const categoryOp = query.categoryOp === "isNot" ? "isNot" : "is";
     const stock = query.stock === "ok" || query.stock === "low" || query.stock === "zero" ? query.stock : undefined;
     const status = query.status === "active" || query.status === "discontinued" ? query.status : undefined;
-    const sort = query.sort?.trim() || "sku";
+    const sort = query.sort?.trim() || (query.flat ? "sku" : "name");
     const dir = query.dir === "desc" ? "desc" : "asc";
     const paginate = query.page != null || query.pageSize != null;
     const pageSize = paginate ? Math.min(200, Math.max(1, Math.floor(query.pageSize ?? 50))) : Number.MAX_SAFE_INTEGER;
@@ -85,6 +103,8 @@ export class ItemsService {
               OR: [
                 { sku: { contains: q } },
                 { name: { contains: q } },
+                { product: { code: { contains: q } } },
+                { product: { name: { contains: q } } },
                 { groups: { some: { group: { name: { contains: q } } } } },
                 { metadata: { some: { value: { contains: q } } } },
               ],
@@ -101,29 +121,90 @@ export class ItemsService {
     else if (stock === "ok") cards = cards.filter((row) => row.snapshot != null && !row.belowReorder);
     else if (stock === "zero") cards = cards.filter((row) => row.onHand === 0);
 
+    if (query.flat) {
+      const counts = {
+        all: cards.length,
+        active: cards.filter((row) => row.status === "active").length,
+        discontinued: cards.filter((row) => row.status === "discontinued").length,
+      };
+      let filtered = status ? cards.filter((row) => row.status === status) : cards;
+      filtered = sortCards(filtered, sort, dir);
+      const total = filtered.length;
+      const start = (page - 1) * pageSize;
+      return { products: [], items: filtered.slice(start, start + pageSize), total, counts };
+    }
+
+    const byProduct = new Map<string, ProductListRow>();
+    const orphanKey = (skuId: string) => `orphan:${skuId}`;
+    for (const card of cards) {
+      const key = card.product?.id ?? orphanKey(card.id);
+      let row = byProduct.get(key);
+      if (!row) {
+        row = {
+          id: card.product?.id ?? card.id,
+          code: card.product?.code ?? card.sku,
+          name: card.product?.name ?? card.name,
+          status: (card.product?.status as ItemStatus) ?? card.status,
+          category: card.category,
+          images: card.images.slice(0, 1),
+          onHand: 0,
+          available: 0,
+          inTransit: 0,
+          belowReorderCount: 0,
+          variantCount: 0,
+          skus: [],
+        };
+        byProduct.set(key, row);
+      }
+      row.skus.push(card);
+      row.variantCount += 1;
+      row.onHand += card.onHand;
+      row.available += card.available;
+      row.inTransit += card.inTransit;
+      if (card.belowReorder) row.belowReorderCount += 1;
+      if (!row.category && card.category) row.category = card.category;
+      if (!row.images.length && card.images.length) row.images = card.images.slice(0, 1);
+      if (card.status === "active") row.status = ItemStatus.active;
+    }
+
+    let products = [...byProduct.values()].map((row) => ({
+      ...row,
+      skus: sortCards(row.skus, "sku", "asc"),
+    }));
+
     const counts = {
-      all: cards.length,
-      active: cards.filter((row) => row.status === "active").length,
-      discontinued: cards.filter((row) => row.status === "discontinued").length,
+      all: products.length,
+      active: products.filter((row) => row.status === "active").length,
+      discontinued: products.filter((row) => row.status === "discontinued").length,
     };
 
-    if (status) cards = cards.filter((row) => row.status === status);
+    if (status) products = products.filter((row) => row.status === status);
 
     const factor = dir === "asc" ? 1 : -1;
-    cards = [...cards].sort((a, b) => {
-      if (sort === "sku") return a.sku.localeCompare(b.sku, undefined, { sensitivity: "base" }) * factor;
-      const av = sortMetric(a, sort);
-      const bv = sortMetric(b, sort);
-      if (av == null && bv == null) return a.sku.localeCompare(b.sku);
+    products = [...products].sort((a, b) => {
+      if (sort === "sku" || sort === "code" || sort === "name") {
+        const av = sort === "sku" || sort === "code" ? a.code : a.name;
+        const bv = sort === "sku" || sort === "code" ? b.code : b.name;
+        return av.localeCompare(bv, undefined, { sensitivity: "base" }) * factor;
+      }
+      const av = productSortMetric(a, sort);
+      const bv = productSortMetric(b, sort);
+      if (av == null && bv == null) return a.code.localeCompare(b.code);
       if (av == null) return 1;
       if (bv == null) return -1;
-      if (av === bv) return a.sku.localeCompare(b.sku);
+      if (av === bv) return a.code.localeCompare(b.code);
       return av < bv ? -factor : factor;
     });
 
-    const total = cards.length;
+    const total = products.length;
     const start = (page - 1) * pageSize;
-    return { items: cards.slice(start, start + pageSize), total, counts };
+    const pageProducts = products.slice(start, start + pageSize);
+    return {
+      products: pageProducts,
+      items: pageProducts.flatMap((row) => row.skus),
+      total,
+      counts,
+    };
   }
 
   /**
@@ -173,8 +254,21 @@ export class ItemsService {
     const openPurchaseQty = openPurchase.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.receivedQty)), 0);
     const openSalesQty = openSales.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.shippedQty)), 0);
 
+    const siblings =
+      item.productId != null
+        ? (
+            await this.prisma.item.findMany({
+              where: { productId: item.productId, companyId: item.companyId, id: { not: id } },
+              include: itemInclude,
+              orderBy: { sku: "asc" },
+              take: 50,
+            })
+          ).map((row) => this.card(row, item.companyId))
+        : [];
+
     return {
       ...this.card(item, item.companyId),
+      variants: siblings,
       openPurchaseQty,
       openSalesQty,
       locationBalances: locationBalances.map((row) => ({
@@ -271,6 +365,9 @@ export class ItemsService {
       unitCost: number;
       uom?: string;
       categoryGroupId?: string;
+      productId?: string;
+      productCode?: string;
+      productName?: string;
     },
     scope?: TenantScope,
   ) {
@@ -282,6 +379,7 @@ export class ItemsService {
     if (exists) throw new BadRequestException("SKU 已存在");
     const categoryId = input.categoryGroupId?.trim() || "";
     if (categoryId) await this.requireSeasonalGroup(categoryId, companyId);
+    const productId = await this.resolveProductId(companyId, input);
     const forecastConfig = await this.prisma.itemGroup.findFirst({
       where: { companyId, type: "forecast_config" },
       orderBy: { code: "asc" },
@@ -291,6 +389,7 @@ export class ItemsService {
     const item = await this.prisma.item.create({
       data: {
         companyId,
+        productId,
         sku,
         name: input.name.trim(),
         abcClass: input.abcClass,
@@ -316,6 +415,32 @@ export class ItemsService {
       include: itemInclude,
     });
     return this.card(item, companyId);
+  }
+
+  /**
+   * 解析所属产品：已有 productId，或按 productCode 创建/复用产品。
+   */
+  private async resolveProductId(
+    companyId: string,
+    input: { productId?: string; productCode?: string; productName?: string; sku: string; name: string },
+  ) {
+    const existingId = input.productId?.trim();
+    if (existingId) {
+      const product = await this.prisma.product.findUnique({ where: { id: existingId } });
+      if (!product) throw new NotFoundException("产品不存在");
+      if (product.companyId !== companyId) throw new BadRequestException("产品不属于当前公司");
+      return product.id;
+    }
+    const code = (input.productCode?.trim() || input.sku.trim()).slice(0, 64);
+    const name = (input.productName?.trim() || input.name.trim()).slice(0, 200);
+    const found = await this.prisma.product.findUnique({
+      where: { companyId_code: { companyId, code } },
+    });
+    if (found) return found.id;
+    const created = await this.prisma.product.create({
+      data: { companyId, code, name, status: ItemStatus.active },
+    });
+    return created.id;
   }
 
   /**
@@ -521,23 +646,53 @@ export class ItemsService {
    * @returns 物料卡片
    */
   card(item: ItemRecord, companyId?: string) {
-    const balance = (companyId
+    const scopedBalances = companyId
       ? item.balances.filter((row) => row.warehouse.companyId === companyId)
-      : item.balances)[0];
+      : item.balances;
+    const balance = scopedBalances[0];
     const snapshot = item.snapshots[0];
     const onHand = num(balance?.onHand);
     const allocated = num(balance?.allocated);
     const inTransit = num(balance?.inTransit);
     const reorderPoint = snapshot ? num(snapshot.reorderPoint) : null;
     const eoq = snapshot ? num(snapshot.eoq) : null;
+    const leadTimeDemand = snapshot ? num(snapshot.leadTimeDemand) : null;
     const gapRaw = reorderPoint != null ? replenishmentGap(reorderPoint, onHand, inTransit, allocated) : null;
     const gap = gapRaw != null ? Math.max(0, gapRaw) : null;
     const suggestedQty =
       gap != null && eoq != null ? (gap > 0 ? Math.ceil(Math.max(gap, eoq)) : 0) : null;
+    const meta = Object.fromEntries(
+      (item.metadata ?? []).map((row) => [row.field.code, row.value] as const),
+    );
+    const warehouseBalances = scopedBalances.map((row) => {
+      const whOnHand = num(row.onHand);
+      const whAllocated = num(row.allocated);
+      const whInTransit = num(row.inTransit);
+      const whGapRaw =
+        reorderPoint != null ? replenishmentGap(reorderPoint, whOnHand, whInTransit, whAllocated) : null;
+      const whGap = whGapRaw != null ? Math.max(0, whGapRaw) : null;
+      return {
+        warehouseId: row.warehouseId,
+        warehouseCode: row.warehouse.code,
+        onHand: whOnHand,
+        allocated: whAllocated,
+        inTransit: whInTransit,
+        available: whOnHand - whAllocated,
+        gap: whGap,
+        suggestedQty:
+          whGap != null && eoq != null ? (whGap > 0 ? Math.ceil(Math.max(whGap, eoq)) : 0) : null,
+      };
+    });
     return {
       id: item.id,
       sku: item.sku,
       name: item.name,
+      productId: item.productId,
+      product: item.product
+        ? { id: item.product.id, code: item.product.code, name: item.product.name, status: item.product.status }
+        : null,
+      color: meta.color ?? null,
+      size: meta.size ?? null,
       abcClass: item.abcClass,
       unitCost: num(item.unitCost),
       listPrice: num(item.listPrice),
@@ -549,6 +704,8 @@ export class ItemsService {
       available: onHand - allocated,
       gap,
       suggestedQty,
+      leadTimeDemand,
+      warehouseBalances,
       images: item.images.map((image) => ({ id: image.id, url: image.url })),
       groups: item.groups.map((row) => ({
         id: row.group.id,
@@ -648,4 +805,27 @@ function sortMetric(
   if (key === "gap") return row.gap;
   if (key === "suggestedQty") return row.suggestedQty;
   return null;
+}
+
+function productSortMetric(row: ProductListRow, key: string): number | null {
+  if (key === "onHand") return row.onHand;
+  if (key === "available") return row.available;
+  if (key === "inTransit") return row.inTransit;
+  if (key === "variantCount") return row.variantCount;
+  if (key === "belowReorderCount" || key === "gap") return row.belowReorderCount;
+  return null;
+}
+
+function sortCards(cards: ItemCard[], sort: string, dir: "asc" | "desc") {
+  const factor = dir === "asc" ? 1 : -1;
+  return [...cards].sort((a, b) => {
+    if (sort === "sku") return a.sku.localeCompare(b.sku, undefined, { sensitivity: "base" }) * factor;
+    const av = sortMetric(a, sort);
+    const bv = sortMetric(b, sort);
+    if (av == null && bv == null) return a.sku.localeCompare(b.sku);
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    if (av === bv) return a.sku.localeCompare(b.sku);
+    return av < bv ? -factor : factor;
+  });
 }

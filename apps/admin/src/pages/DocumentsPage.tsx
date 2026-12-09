@@ -53,8 +53,8 @@ export function DocumentsPage() {
   ];
   const queryClient = useQueryClient();
   const itemsQuery = useQuery({
-    queryKey: queryKeys.items.list(""),
-    queryFn: async () => (await listItems()).items,
+    queryKey: queryKeys.items.list({ flat: true }),
+    queryFn: async () => (await listItems({ flat: true })).items,
   });
   const documentsQuery = useQuery({ queryKey: queryKeys.documents, queryFn: listDocuments });
   const warehousesQuery = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });

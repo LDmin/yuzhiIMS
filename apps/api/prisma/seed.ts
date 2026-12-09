@@ -18,6 +18,8 @@ const slow = [8, 6, 11, 7, 9, 5, 12, 8, 7, 10];
 type CatalogEntry = {
   sku: string;
   name: string;
+  productCode: string;
+  productName: string;
   abc: AbcClass;
   cost: number;
   group: "TOP" | "PANTS" | "HAT" | "SCARF";
@@ -30,21 +32,21 @@ type CatalogEntry = {
 };
 
 const coreCatalog: CatalogEntry[] = [
-  { sku: "TEE-White", name: "木棉社 重磅纯棉短袖 云白", abc: "A", cost: 42, group: "TOP", color: "白色", size: "M", onHand: 860, demand: basic },
-  { sku: "TEE-Black", name: "木棉社 重磅纯棉短袖 墨黑", abc: "A", cost: 42, group: "TOP", color: "黑色", size: "M", onHand: 120, demand: basic.map((v) => Math.round(v * 0.72)) },
-  { sku: "SHIRT-Blue", name: "北岛 牛津纺长袖衬衫 静海蓝", abc: "B", cost: 96, group: "TOP", color: "蓝色", size: "L", onHand: 180, demand: mid },
-  { sku: "KNIT-Gray", name: "北岛 精纺圆领毛衣 雾灰", abc: "B", cost: 138, group: "TOP", color: "灰色", size: "M", onHand: 95, demand: mid.slice(0, 8) },
-  { sku: "JACKET-Khaki", name: "木棉社 工装夹克 沙卡其", abc: "A", cost: 268, group: "TOP", color: "卡其", size: "L", onHand: 48, demand: mid.slice(0, 10) },
-  { sku: "JEAN-Blue", name: "木棉社 直筒牛仔裤 原蓝", abc: "A", cost: 168, group: "PANTS", color: "蓝色", size: "32", onHand: 260, demand: basic.slice(0, 12) },
-  { sku: "JEAN-Black", name: "木棉社 修身牛仔裤 夜黑", abc: "B", cost: 178, group: "PANTS", color: "黑色", size: "31", onHand: 64, demand: basic.slice(0, 10).map((v) => Math.round(v * 0.45)) },
-  { sku: "CHINO-Khaki", name: "北岛 斜纹休闲裤 卡其", abc: "B", cost: 148, group: "PANTS", color: "卡其", size: "32", onHand: 140, demand: mid.slice(0, 10) },
-  { sku: "SWEAT-Gray", name: "木棉社 加绒运动卫裤 浅灰", abc: "C", cost: 108, group: "PANTS", color: "灰色", size: "M", onHand: 210, demand: mid.slice(1, 9), oneTimeAt: 4 },
-  { sku: "CAP-Black", name: "北岛 刺绣棒球帽 黑色", abc: "B", cost: 52, group: "HAT", color: "黑色", size: "均码", onHand: 90, demand: mid.slice(0, 8) },
-  { sku: "CAP-Beige", name: "北岛 刺绣棒球帽 米杏", abc: "C", cost: 52, group: "HAT", color: "米色", size: "均码", onHand: 110, demand: slow },
-  { sku: "BEANIE-Navy", name: "木棉社 罗纹针织冷帽 藏青", abc: "C", cost: 45, group: "HAT", color: "藏青", size: "均码", onHand: 36, demand: slow, stockoutAt: 4 },
-  { sku: "SCARF-Camel", name: "北岛 山羊绒围巾 驼色", abc: "A", cost: 218, group: "SCARF", color: "驼色", size: "均码", onHand: 42, demand: mid.slice(0, 8) },
-  { sku: "SCARF-Gray", name: "北岛 美利奴羊毛围巾 烟灰", abc: "B", cost: 98, group: "SCARF", color: "灰色", size: "均码", onHand: 88, demand: slow },
-  { sku: "SCARF-Red", name: "木棉社 苏格兰格纹围巾 酒红", abc: "C", cost: 76, group: "SCARF", color: "红色", size: "均码", onHand: 55, demand: slow.slice(0, 8) },
+  { sku: "TEE-White", name: "木棉社 重磅纯棉短袖 云白", productCode: "TEE", productName: "木棉社 重磅纯棉短袖", abc: "A", cost: 42, group: "TOP", color: "白色", size: "M", onHand: 860, demand: basic },
+  { sku: "TEE-Black", name: "木棉社 重磅纯棉短袖 墨黑", productCode: "TEE", productName: "木棉社 重磅纯棉短袖", abc: "A", cost: 42, group: "TOP", color: "黑色", size: "M", onHand: 120, demand: basic.map((v) => Math.round(v * 0.72)) },
+  { sku: "SHIRT-Blue", name: "北岛 牛津纺长袖衬衫 静海蓝", productCode: "SHIRT", productName: "北岛 牛津纺长袖衬衫", abc: "B", cost: 96, group: "TOP", color: "蓝色", size: "L", onHand: 180, demand: mid },
+  { sku: "KNIT-Gray", name: "北岛 精纺圆领毛衣 雾灰", productCode: "KNIT", productName: "北岛 精纺圆领毛衣", abc: "B", cost: 138, group: "TOP", color: "灰色", size: "M", onHand: 95, demand: mid.slice(0, 8) },
+  { sku: "JACKET-Khaki", name: "木棉社 工装夹克 沙卡其", productCode: "JKT", productName: "木棉社 工装夹克", abc: "A", cost: 268, group: "TOP", color: "卡其", size: "L", onHand: 48, demand: mid.slice(0, 10) },
+  { sku: "JEAN-Blue", name: "木棉社 直筒牛仔裤 原蓝", productCode: "JEAN", productName: "木棉社 直筒牛仔裤", abc: "A", cost: 168, group: "PANTS", color: "蓝色", size: "32", onHand: 260, demand: basic.slice(0, 12) },
+  { sku: "JEAN-Black", name: "木棉社 修身牛仔裤 夜黑", productCode: "JEAN", productName: "木棉社 直筒牛仔裤", abc: "B", cost: 178, group: "PANTS", color: "黑色", size: "31", onHand: 64, demand: basic.slice(0, 10).map((v) => Math.round(v * 0.45)) },
+  { sku: "CHINO-Khaki", name: "北岛 斜纹休闲裤 卡其", productCode: "CHINO", productName: "北岛 斜纹休闲裤", abc: "B", cost: 148, group: "PANTS", color: "卡其", size: "32", onHand: 140, demand: mid.slice(0, 10) },
+  { sku: "SWEAT-Gray", name: "木棉社 加绒运动卫裤 浅灰", productCode: "SWEAT", productName: "木棉社 加绒运动卫裤", abc: "C", cost: 108, group: "PANTS", color: "灰色", size: "M", onHand: 210, demand: mid.slice(1, 9), oneTimeAt: 4 },
+  { sku: "CAP-Black", name: "北岛 刺绣棒球帽 黑色", productCode: "CAP", productName: "北岛 刺绣棒球帽", abc: "B", cost: 52, group: "HAT", color: "黑色", size: "均码", onHand: 90, demand: mid.slice(0, 8) },
+  { sku: "CAP-Beige", name: "北岛 刺绣棒球帽 米杏", productCode: "CAP", productName: "北岛 刺绣棒球帽", abc: "C", cost: 52, group: "HAT", color: "米色", size: "均码", onHand: 110, demand: slow },
+  { sku: "BEANIE-Navy", name: "木棉社 罗纹针织冷帽 藏青", productCode: "BEANIE", productName: "木棉社 罗纹针织冷帽", abc: "C", cost: 45, group: "HAT", color: "藏青", size: "均码", onHand: 36, demand: slow, stockoutAt: 4 },
+  { sku: "SCARF-Camel", name: "北岛 山羊绒围巾 驼色", productCode: "CASH", productName: "北岛 山羊绒围巾", abc: "A", cost: 218, group: "SCARF", color: "驼色", size: "均码", onHand: 42, demand: mid.slice(0, 8) },
+  { sku: "SCARF-Gray", name: "北岛 美利奴羊毛围巾 烟灰", productCode: "SCARF", productName: "北岛 美利奴羊毛围巾", abc: "B", cost: 98, group: "SCARF", color: "灰色", size: "均码", onHand: 88, demand: slow },
+  { sku: "SCARF-Red", name: "木棉社 苏格兰格纹围巾 酒红", productCode: "Plaid", productName: "木棉社 苏格兰格纹围巾", abc: "C", cost: 76, group: "SCARF", color: "红色", size: "均码", onHand: 55, demand: slow.slice(0, 8) },
 ];
 
 /**
@@ -331,6 +333,8 @@ function buildCatalog(target = 160): CatalogEntry[] {
         out.push({
           sku,
           name: `${family.brand} ${family.title} ${color.label}`,
+          productCode: family.code,
+          productName: `${family.brand} ${family.title}`,
           abc: family.abc,
           cost: family.cost + (seq % 5) * 2,
           group: family.group,
@@ -352,6 +356,8 @@ function buildCatalog(target = 160): CatalogEntry[] {
       out.push({
         sku: `${sku}-X`,
         name: `木棉社 演示短袖 ${n}`,
+        productCode: "DEMO",
+        productName: "木棉社 演示短袖",
         abc: "C",
         cost: 40,
         group: "TOP",
@@ -366,6 +372,8 @@ function buildCatalog(target = 160): CatalogEntry[] {
     out.push({
       sku,
       name: `木棉社 演示短袖 ${n}`,
+      productCode: "DEMO",
+      productName: "木棉社 演示短袖",
       abc: n % 3 === 0 ? "A" : n % 3 === 1 ? "B" : "C",
       cost: 40 + (n % 20),
       group: "TOP",
@@ -494,6 +502,7 @@ async function main() {
   await prisma.metadataValue.deleteMany();
   await prisma.itemImage.deleteMany();
   await prisma.item.deleteMany();
+  await prisma.product.deleteMany();
   await prisma.itemGroup.deleteMany();
   await prisma.customer.deleteMany();
   await prisma.supplier.deleteMany();
@@ -988,6 +997,20 @@ async function main() {
     });
   }
 
+  const productByCode = new Map<string, string>();
+  for (const entry of catalog) {
+    if (productByCode.has(entry.productCode)) continue;
+    const product = await prisma.product.create({
+      data: {
+        companyId,
+        code: entry.productCode,
+        name: entry.productName,
+        status: "active",
+      },
+    });
+    productByCode.set(entry.productCode, product.id);
+  }
+
   const itemBySku = new Map<string, { id: string; cost: number; onHand: number }>();
 
   for (const entry of catalog) {
@@ -995,9 +1018,12 @@ async function main() {
     const history = weeks("2026-06-01", entry.demand);
     const primarySupplier = entry.group === "HAT" || entry.group === "SCARF" ? supplierNb : supplierSu;
     const brand = entry.name.startsWith("北岛") ? "北岛" : "木棉社";
+    const productId = productByCode.get(entry.productCode);
+    if (!productId) throw new Error(`缺少产品 ${entry.productCode}`);
     const item = await prisma.item.create({
       data: {
         companyId,
+        productId,
         sku: entry.sku,
         name: entry.name,
         abcClass: entry.abc,
@@ -1680,6 +1706,7 @@ async function main() {
     JSON.stringify(
       {
         warehouses: [whMain.code, whJd.code, whHz.code],
+        products: productByCode.size,
         items: catalog.length,
         suppliers: 3,
         customers: 4,

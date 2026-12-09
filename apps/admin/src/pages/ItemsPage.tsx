@@ -38,14 +38,14 @@ import {
   listWarehouses,
 } from "../services/erp";
 import { listGroups } from "../services/groups";
-import { createItem, listItems, type ItemListRow } from "../services/items";
+import { createItem, listItems, type ItemListRow, type ProductListRow } from "../services/items";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
 type ProductView = "all" | "active" | "discontinued";
 type CategoryOperator = "is" | "isNot";
 type StockFilter = "ok" | "low" | "zero" | "";
-type SortKey = "sku" | "onHand" | "available" | "inTransit" | "reorderPoint" | "gap" | "suggestedQty";
+type SortKey = "name" | "sku" | "onHand" | "available" | "inTransit" | "reorderPoint" | "gap" | "suggestedQty";
 type SortDir = "asc" | "desc";
 type ItemSort = `${SortKey} ${SortDir}`;
 type QuickOrderKind = "purchase" | "sales";
@@ -53,7 +53,7 @@ type QuickOrderKind = "purchase" | "sales";
 const UNCATEGORIZED = "none";
 const PAGE_SIZE = 50;
 const VIEW_TABS: ProductView[] = ["all", "active", "discontinued"];
-const SORT_KEYS: SortKey[] = ["sku", "onHand", "available", "inTransit", "reorderPoint", "gap", "suggestedQty"];
+const SORT_KEYS: SortKey[] = ["name", "sku", "onHand", "available", "inTransit", "reorderPoint", "gap", "suggestedQty"];
 
 /**
  * 产品列表：IndexFilters 标签 / 搜索 / 筛选 / 排序，保留分页与快捷下单。
@@ -69,7 +69,6 @@ export function ItemsPage() {
   const canSales = admin || Boolean(user?.canSales);
   const canPlan = canPurchase;
   const canSeeAvailable = admin || Boolean(user?.canSales) || Boolean(user?.canOutbound) || Boolean(user?.canQuery);
-  const canSeeCost = admin || Boolean(user?.canPurchase) || Boolean(user?.canFinance);
   const showActions = canPurchase || canSales;
   const queryClient = useQueryClient();
   const skipUrlWrite = useRef(true);
@@ -81,16 +80,19 @@ export function ItemsPage() {
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [categoryOperator, setCategoryOperator] = useState<CategoryOperator>("is");
   const [stockFilter, setStockFilter] = useState<StockFilter>("");
-  const [sortSelected, setSortSelected] = useState<ItemSort[]>(["sku asc"]);
+  const [sortSelected, setSortSelected] = useState<ItemSort[]>(["name asc"]);
   const [page, setPage] = useState(1);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
 
   const [open, setOpen] = useState(false);
   const [sku, setSku] = useState("");
   const [name, setName] = useState("");
+  const [productCode, setProductCode] = useState("");
+  const [productName, setProductName] = useState("");
   const [abcClass, setAbcClass] = useState("B");
   const [unitCost, setUnitCost] = useState("10");
   const [categoryGroupId, setCategoryGroupId] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const [quickKind, setQuickKind] = useState<QuickOrderKind | null>(null);
   const [quickItems, setQuickItems] = useState<ItemListRow[]>([]);
@@ -124,7 +126,7 @@ export function ItemsPage() {
   }, [query]);
 
   const view = VIEW_TABS[selectedTab] ?? "all";
-  const [sortKey, sortDir] = (sortSelected[0] ?? "sku asc").split(" ") as [SortKey, SortDir];
+  const [sortKey, sortDir] = (sortSelected[0] ?? "name asc").split(" ") as [SortKey, SortDir];
 
   const prevFilterKey = useRef("");
   useEffect(() => {
@@ -205,7 +207,7 @@ export function ItemsPage() {
     enabled: canPurchase || canSales,
   });
   useLoadError(itemsQuery.error, itemsQuery.errorUpdatedAt, t("common.loadFailed"));
-  const pageRows = itemsQuery.data?.items ?? [];
+  const pageProducts = itemsQuery.data?.products ?? [];
   const total = itemsQuery.data?.total ?? 0;
   const counts = itemsQuery.data?.counts ?? { all: 0, active: 0, discontinued: 0 };
   const categories = groupsQuery.data ?? [];
@@ -243,14 +245,14 @@ export function ItemsPage() {
   });
 
   const visibleSortKeys = useMemo(() => {
-    const keys: SortKey[] = ["sku", "onHand"];
+    const keys: SortKey[] = ["name", "sku", "onHand"];
     if (canSeeAvailable) keys.push("available");
-    if (canPlan) keys.push("inTransit", "reorderPoint", "gap", "suggestedQty");
+    if (canPlan) keys.push("inTransit");
     return keys;
   }, [canPlan, canSeeAvailable]);
 
   useEffect(() => {
-    if (!visibleSortKeys.includes(sortKey)) setSortSelected(["sku asc"]);
+    if (!visibleSortKeys.includes(sortKey)) setSortSelected(["name asc"]);
   }, [sortKey, visibleSortKeys]);
 
   useEffect(() => {
@@ -270,13 +272,14 @@ export function ItemsPage() {
   const currentPage = Math.min(page, pageCount);
 
   const { selectedResources, allResourcesSelected, handleSelectionChange, clearSelection } =
-    useIndexResourceState(pageRows as unknown as Array<{ [key: string]: unknown }>, {
+    useIndexResourceState(pageProducts as unknown as Array<{ [key: string]: unknown }>, {
       resourceIDResolver: (resource) => String(resource.id),
     });
 
   const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(() => {
     const labels: Record<SortKey, string> = {
-      sku: t("common.col.sku"),
+      name: t("common.col.name"),
+      sku: t("admin.items.col.productCode"),
       onHand: t("common.col.onHand"),
       available: t("common.col.available"),
       inTransit: t("common.col.inTransit"),
@@ -375,19 +378,28 @@ export function ItemsPage() {
     });
   }
 
+  function goPurchase(items: ItemListRow[]) {
+    if (!items.length) return;
+    const params = new URLSearchParams();
+    const skus = [...new Set(items.map((row) => row.sku).filter(Boolean))];
+    if (skus.length === 1) params.set("sku", skus[0]!);
+    else if (skus.length > 1) params.set("skus", skus.join(","));
+    const supplier = items.find((row) => row.supplier?.code)?.supplier?.code;
+    if (supplier) params.set("supplier", supplier);
+    navigate(`/purchase-orders/new?${params.toString()}`);
+  }
+
   function openQuickOrder(kind: QuickOrderKind, items: ItemListRow[]) {
     if (!items.length) return;
+    if (kind === "purchase") {
+      goPurchase(items);
+      return;
+    }
     const qtyMap: Record<string, string> = {};
     const priceMap: Record<string, string> = {};
     for (const item of items) {
-      const suggested =
-        kind === "purchase"
-          ? item.suggestedQty && item.suggestedQty > 0
-            ? item.suggestedQty
-            : Math.max(1, item.snapshot?.eoq ?? 1)
-          : 1;
-      qtyMap[item.id] = String(suggested);
-      const price = kind === "purchase" ? item.supplier?.price || item.unitCost : item.unitCost;
+      qtyMap[item.id] = "1";
+      const price = item.unitCost;
       priceMap[item.id] = price ? String(price) : "";
     }
     setQuickItems(items);
@@ -395,12 +407,7 @@ export function ItemsPage() {
     setQuickQty(qtyMap);
     setQuickPrice(priceMap);
     setQuickNote("");
-    if (kind === "purchase") {
-      const preferred = items.find((row) => row.supplier?.code)?.supplier?.code ?? "";
-      setQuickPartner(preferred || supplierOptions[0]?.value || "");
-    } else {
-      setQuickPartner(customerOptions[0]?.value || "");
-    }
+    setQuickPartner(customerOptions[0]?.value || "");
     setQuickWarehouse(warehouseOptions[0]?.value || "");
   }
 
@@ -457,11 +464,15 @@ export function ItemsPage() {
         abcClass,
         unitCost: Number(unitCost),
         ...(categoryGroupId ? { categoryGroupId } : {}),
+        ...(productCode.trim() ? { productCode: productCode.trim() } : {}),
+        ...(productName.trim() ? { productName: productName.trim() } : {}),
       });
       toast.success(t("admin.items.createSuccess"));
       setOpen(false);
       setSku("");
       setName("");
+      setProductCode("");
+      setProductName("");
       setAbcClass("B");
       setUnitCost("10");
       setCategoryGroupId("");
@@ -479,18 +490,14 @@ export function ItemsPage() {
     ...(canPlan
       ? [
           { title: t("common.col.inTransit"), alignment: "end" as const },
-          { title: t("common.col.reorderPoint"), alignment: "end" as const },
-          { title: t("common.col.gap"), alignment: "end" as const },
-          { title: t("common.col.suggestedQty"), alignment: "end" as const },
           { title: t("admin.items.col.stockEnough") },
         ]
       : []),
-    ...(canSeeCost ? [{ title: t("admin.items.unitCost"), alignment: "end" as const }] : []),
     { title: t("common.col.status") },
     ...(showActions ? [{ title: t("common.actions") }] : []),
   ] as unknown as IndexTableProps["headings"];
 
-  function renderMetricCells(row: ItemListRow): ReactNode[] {
+  function renderProductMetrics(row: ProductListRow): ReactNode[] {
     const cells: ReactNode[] = [
       <IndexTable.Cell key="onHand">
         <Text as="span" alignment="end" numeric tone={row.onHand <= 0 ? "critical" : undefined}>
@@ -514,19 +521,40 @@ export function ItemsPage() {
             {qty(row.inTransit, 0)}
           </Text>
         </IndexTable.Cell>,
-        <IndexTable.Cell key="rop">
+        <IndexTable.Cell key="enough">
+          {row.belowReorderCount > 0 ? (
+            <Badge tone="warning">{t("admin.items.variantsLow", { n: row.belowReorderCount })}</Badge>
+          ) : (
+            <Badge tone="success">{t("admin.item.status.ok")}</Badge>
+          )}
+        </IndexTable.Cell>,
+      );
+    }
+    return cells;
+  }
+
+  function renderSkuMetrics(row: ItemListRow): ReactNode[] {
+    const cells: ReactNode[] = [
+      <IndexTable.Cell key="onHand">
+        <Text as="span" alignment="end" numeric tone={row.onHand <= 0 ? "critical" : undefined}>
+          {qty(row.onHand, 0)}
+        </Text>
+      </IndexTable.Cell>,
+    ];
+    if (canSeeAvailable) {
+      cells.push(
+        <IndexTable.Cell key="available">
+          <Text as="span" alignment="end" numeric tone={row.available <= 0 ? "critical" : undefined}>
+            {qty(row.available, 0)}
+          </Text>
+        </IndexTable.Cell>,
+      );
+    }
+    if (canPlan) {
+      cells.push(
+        <IndexTable.Cell key="inTransit">
           <Text as="span" alignment="end" numeric>
-            {qty(row.snapshot?.reorderPoint, 0)}
-          </Text>
-        </IndexTable.Cell>,
-        <IndexTable.Cell key="gap">
-          <Text as="span" alignment="end" numeric tone={row.gap != null && row.gap > 0 ? "critical" : undefined}>
-            {qty(row.gap, 0)}
-          </Text>
-        </IndexTable.Cell>,
-        <IndexTable.Cell key="suggested">
-          <Text as="span" alignment="end" numeric tone={row.suggestedQty != null && row.suggestedQty > 0 ? "caution" : undefined}>
-            {qty(row.suggestedQty, 0)}
+            {qty(row.inTransit, 0)}
           </Text>
         </IndexTable.Cell>,
         <IndexTable.Cell key="enough">
@@ -542,67 +570,138 @@ export function ItemsPage() {
         </IndexTable.Cell>,
       );
     }
-    if (canSeeCost) {
-      cells.push(
-        <IndexTable.Cell key="cost">
-          <Text as="span" alignment="end" numeric>
-            {qty(row.unitCost)}
-          </Text>
-        </IndexTable.Cell>,
-      );
-    }
     return cells;
   }
 
-  const rowMarkup = pageRows.map((row, index) => (
-    <IndexTable.Row
-      id={row.id}
-      key={row.id}
-      position={index}
-      selected={selectedResources.includes(row.id)}
-      onClick={() => navigate(`/items/${row.id}`)}
-    >
-      <IndexTable.Cell>
-        <ProductCell row={row} />
-      </IndexTable.Cell>
-      <IndexTable.Cell>
-        <Text as="span">{row.category?.name ?? t("admin.items.categoryNone")}</Text>
-      </IndexTable.Cell>
-      {renderMetricCells(row)}
-      <IndexTable.Cell>
-        {row.status === "active" ? (
-          <Badge tone="success">{t("admin.items.status.listed")}</Badge>
-        ) : (
-          <Badge>{t("admin.items.status.unlisted")}</Badge>
-        )}
-      </IndexTable.Cell>
-      {showActions ? (
+  let rowPosition = 0;
+  const rowMarkup = pageProducts.flatMap((product) => {
+    const isOpen = Boolean(expanded[product.id]);
+    const productRow = (
+      <IndexTable.Row
+        id={product.id}
+        key={product.id}
+        position={rowPosition++}
+        selected={selectedResources.includes(product.id)}
+        onClick={() => {
+          const first = product.skus[0];
+          if (first) navigate(`/items/${first.id}`);
+        }}
+      >
         <IndexTable.Cell>
-          <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-            <InlineStack gap="200" wrap={false}>
-              {canPurchase ? (
-                <Button size="slim" onClick={() => openQuickOrder("purchase", [row])}>
-                  {t("admin.items.action.purchase")}
-                </Button>
-              ) : null}
-              {canSales ? (
-                <Button size="slim" onClick={() => openQuickOrder("sales", [row])}>
-                  {t("admin.items.action.sales")}
-                </Button>
-              ) : null}
-            </InlineStack>
+          <InlineStack gap="200" blockAlign="center" wrap={false}>
+            <div
+              onClick={(event) => {
+                event.stopPropagation();
+                setExpanded((current) => ({ ...current, [product.id]: !current[product.id] }));
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              <Button size="slim" variant="plain">
+                {`${isOpen ? "▾" : "▸"} ${product.variantCount}`}
+              </Button>
+            </div>
+            <ProductCell
+              name={product.name}
+              code={product.code}
+              thumb={product.images[0]?.url}
+            />
+          </InlineStack>
+        </IndexTable.Cell>
+        <IndexTable.Cell>
+          <Text as="span">{product.category?.name ?? t("admin.items.categoryNone")}</Text>
+        </IndexTable.Cell>
+        {renderProductMetrics(product)}
+        <IndexTable.Cell>
+          {product.status === "active" ? (
+            <Badge tone="success">{t("admin.items.status.listed")}</Badge>
+          ) : (
+            <Badge>{t("admin.items.status.unlisted")}</Badge>
+          )}
+        </IndexTable.Cell>
+        {showActions ? (
+          <IndexTable.Cell>
+            <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+              <InlineStack gap="200" wrap={false}>
+                {canPurchase ? (
+                  <Button size="slim" onClick={() => openQuickOrder("purchase", product.skus)}>
+                    {t("admin.items.action.purchase")}
+                  </Button>
+                ) : null}
+                {canSales ? (
+                  <Button size="slim" onClick={() => openQuickOrder("sales", product.skus)}>
+                    {t("admin.items.action.sales")}
+                  </Button>
+                ) : null}
+              </InlineStack>
+            </div>
+          </IndexTable.Cell>
+        ) : null}
+      </IndexTable.Row>
+    );
+
+    if (!isOpen) return [productRow];
+
+    const skuRows = product.skus.map((skuRow) => (
+      <IndexTable.Row
+        id={`${product.id}:${skuRow.id}`}
+        key={`${product.id}:${skuRow.id}`}
+        position={rowPosition++}
+        onClick={() => navigate(`/items/${skuRow.id}`)}
+      >
+        <IndexTable.Cell>
+          <div style={{ paddingLeft: 28 }}>
+            <Text as="span" variant="bodyMd" fontWeight="semibold">
+              {skuRow.sku}
+            </Text>
+            <Text as="p" tone="subdued" variant="bodySm">
+              {[skuRow.color, skuRow.size].filter(Boolean).join(" · ") || skuRow.name}
+            </Text>
           </div>
         </IndexTable.Cell>
-      ) : null}
-    </IndexTable.Row>
-  ));
+        <IndexTable.Cell>
+          <Text as="span" tone="subdued">
+            {[skuRow.color, skuRow.size].filter(Boolean).join(" / ") || "—"}
+          </Text>
+        </IndexTable.Cell>
+        {renderSkuMetrics(skuRow)}
+        <IndexTable.Cell>
+          {skuRow.status === "active" ? (
+            <Badge tone="success">{t("admin.items.status.listed")}</Badge>
+          ) : (
+            <Badge>{t("admin.items.status.unlisted")}</Badge>
+          )}
+        </IndexTable.Cell>
+        {showActions ? (
+          <IndexTable.Cell>
+            <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+              <InlineStack gap="200" wrap={false}>
+                {canPurchase ? (
+                  <Button size="slim" onClick={() => openQuickOrder("purchase", [skuRow])}>
+                    {t("admin.items.action.purchase")}
+                  </Button>
+                ) : null}
+                {canSales ? (
+                  <Button size="slim" onClick={() => openQuickOrder("sales", [skuRow])}>
+                    {t("admin.items.action.sales")}
+                  </Button>
+                ) : null}
+              </InlineStack>
+            </div>
+          </IndexTable.Cell>
+        ) : null}
+      </IndexTable.Row>
+    ));
+
+    return [productRow, ...skuRows];
+  });
 
   const bulkActions = [
     {
       content: t("admin.items.bulk.open"),
       onAction: () => {
-        const first = selectedResources[0];
-        if (first) navigate(`/items/${first}`);
+        const product = pageProducts.find((row) => row.id === selectedResources[0]);
+        const first = product?.skus[0];
+        if (first) navigate(`/items/${first.id}`);
       },
     },
     ...(canPurchase
@@ -610,7 +709,9 @@ export function ItemsPage() {
           {
             content: t("admin.items.bulk.purchase"),
             onAction: () => {
-              const selected = pageRows.filter((row) => selectedResources.includes(row.id));
+              const selected = pageProducts
+                .filter((row) => selectedResources.includes(row.id))
+                .flatMap((row) => row.skus);
               openQuickOrder("purchase", selected);
             },
           },
@@ -621,7 +722,9 @@ export function ItemsPage() {
           {
             content: t("admin.items.bulk.sales"),
             onAction: () => {
-              const selected = pageRows.filter((row) => selectedResources.includes(row.id));
+              const selected = pageProducts
+                .filter((row) => selectedResources.includes(row.id))
+                .flatMap((row) => row.skus);
               openQuickOrder("sales", selected);
             },
           },
@@ -725,6 +828,19 @@ export function ItemsPage() {
       >
         <Modal.Section>
           <FormLayout>
+            <TextField
+              label={t("admin.items.col.productCode")}
+              value={productCode}
+              onChange={setProductCode}
+              autoComplete="off"
+              helpText={t("admin.items.productCodeHelp")}
+            />
+            <TextField
+              label={t("admin.items.productName")}
+              value={productName}
+              onChange={setProductName}
+              autoComplete="off"
+            />
             <TextField label={t("common.col.sku")} value={sku} onChange={setSku} autoComplete="off" />
             <TextField label={t("common.col.name")} value={name} onChange={setName} autoComplete="off" />
             <Select
@@ -812,14 +928,18 @@ export function ItemsPage() {
   );
 }
 
-function ProductCell(props: { row: ItemListRow }) {
-  const thumb = props.row.images[0]?.url;
+function ProductCell(props: { name: string; code: string; thumb?: string }) {
   return (
     <InlineStack gap="300" blockAlign="center" wrap={false}>
-      <Thumbnail source={thumb || ImageIcon} alt={props.row.name} size="small" />
-      <Text as="span" variant="bodyMd" fontWeight="semibold">
-        {props.row.name}
-      </Text>
+      <Thumbnail source={props.thumb || ImageIcon} alt={props.name} size="small" />
+      <div>
+        <Text as="span" variant="bodyMd" fontWeight="semibold">
+          {props.name}
+        </Text>
+        <Text as="p" tone="subdued" variant="bodySm">
+          {props.code}
+        </Text>
+      </div>
     </InlineStack>
   );
 }
@@ -836,7 +956,7 @@ function parseStock(value: string | null): StockFilter {
 
 function parseSort(value: string | null): SortKey {
   if (value && SORT_KEYS.includes(value as SortKey)) return value as SortKey;
-  return "sku";
+  return "name";
 }
 
 function parseDir(value: string | null): SortDir {
@@ -877,7 +997,7 @@ function buildItemsSearchParams(input: {
   if (input.category.length) params.set("category", input.category.join(","));
   if (input.category.length && input.categoryOp !== "is") params.set("categoryOp", input.categoryOp);
   if (input.stock) params.set("stock", input.stock);
-  if (!(input.sort === "sku" && input.dir === "asc")) {
+  if (!(input.sort === "name" && input.dir === "asc")) {
     params.set("sort", input.sort);
     params.set("dir", input.dir);
   }

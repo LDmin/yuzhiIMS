@@ -3,17 +3,13 @@ import {
   Button,
   Card,
   EmptySearchResult,
-  FormLayout,
   IndexFilters,
   IndexFiltersMode,
   IndexTable,
   InlineStack,
-  Modal,
   Page,
   Pagination,
-  Select,
   Text as PolarisText,
-  TextField,
   useSetIndexFiltersMode,
   type IndexFiltersProps,
   type TabProps,
@@ -22,6 +18,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { currentUser } from "../api";
+import { OrderLinesPreview } from "../components/OrderLinesPreview";
 import { useI18n } from "../i18n";
 import { orderStatusLabel } from "../orderStatus";
 import { useLoadError } from "../query";
@@ -29,16 +26,12 @@ import {
   cancelPurchaseOrder,
   closePurchaseOrder,
   confirmPurchaseOrder,
-  createPurchaseOrder,
   listPurchaseOrders,
-  listSuppliers,
-  listWarehouses,
   unconfirmPurchaseOrder,
 } from "../services/erp";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
-type DraftLine = { sku: string; qty: string; price: string };
 type PoSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
 type PoStatusTab = "all" | "draft" | "confirmed" | "partial" | "received" | "closed" | "cancelled";
 
@@ -46,7 +39,7 @@ const PAGE_SIZE = 50;
 const STATUS_TABS: PoStatusTab[] = ["all", "draft", "confirmed", "partial", "received", "closed", "cancelled"];
 
 /**
- * 采购订单：多行新建、确认；收货进入独立详情页。
+ * 采购订单列表：确认/收货；新建进入独立页面。
  */
 export function PurchaseOrdersPage() {
   const navigate = useNavigate();
@@ -58,9 +51,7 @@ export function PurchaseOrdersPage() {
   const canApprove = Boolean(user?.canManageOrg) || Boolean(user?.canApprovePurchase ?? user?.canApprove);
   const canReceive = canPurchase || canApprove || Boolean(user?.canInbound);
   const query = useQuery({ queryKey: queryKeys.purchaseOrders, queryFn: listPurchaseOrders });
-  const suppliers = useQuery({ queryKey: queryKeys.suppliers, queryFn: listSuppliers });
-  const warehouses = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });
-  useLoadError(query.error ?? suppliers.error ?? warehouses.error, query.errorUpdatedAt, t("common.loadFailed"));
+  useLoadError(query.error, query.errorUpdatedAt, t("common.loadFailed"));
   const rows = query.data ?? [];
 
   const [search, setSearch] = useState("");
@@ -69,31 +60,15 @@ export function PurchaseOrdersPage() {
   const [page, setPage] = useState(1);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
 
-  const [open, setOpen] = useState(false);
-  const [supplierCode, setSupplierCode] = useState("");
-  const [warehouseCode, setWarehouseCode] = useState("");
-  const [note, setNote] = useState("");
-  const [lines, setLines] = useState<DraftLine[]>([{ sku: "", qty: "1", price: "" }]);
-
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders });
     void queryClient.invalidateQueries({ queryKey: queryKeys.documents });
     void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
   };
-  const createMutation = useMutation({ mutationFn: createPurchaseOrder, onSuccess: refresh });
   const confirmMutation = useMutation({ mutationFn: confirmPurchaseOrder, onSuccess: refresh });
   const cancelMutation = useMutation({ mutationFn: cancelPurchaseOrder, onSuccess: refresh });
   const unconfirmMutation = useMutation({ mutationFn: unconfirmPurchaseOrder, onSuccess: refresh });
   const closeMutation = useMutation({ mutationFn: closePurchaseOrder, onSuccess: refresh });
-
-  const supplierOptions = useMemo(
-    () => (suppliers.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
-    [suppliers.data],
-  );
-  const warehouseOptions = useMemo(
-    () => (warehouses.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
-    [warehouses.data],
-  );
 
   const tabs: TabProps[] = useMemo(
     () =>
@@ -149,39 +124,6 @@ export function PurchaseOrdersPage() {
     [t],
   );
 
-  function resetForm() {
-    setSupplierCode(supplierOptions[0]?.value ?? "");
-    setWarehouseCode(warehouseOptions[0]?.value ?? "WH-MAIN");
-    setNote("");
-    setLines([{ sku: "", qty: "1", price: "" }]);
-  }
-
-  async function save() {
-    const parsed = lines
-      .map((line) => ({
-        sku: line.sku.trim(),
-        qty: Number(line.qty),
-        price: line.price.trim() ? Number(line.price) : undefined,
-      }))
-      .filter((line) => line.sku && line.qty > 0);
-    if (!supplierCode || !parsed.length) {
-      toast.error(t("admin.orders.validation.lines"));
-      return;
-    }
-    try {
-      await createMutation.mutateAsync({
-        supplierCode,
-        warehouseCode: warehouseCode || undefined,
-        note: note.trim() || undefined,
-        lines: parsed,
-      });
-      setOpen(false);
-      resetForm();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    }
-  }
-
   return (
     <Page
       fullWidth
@@ -190,10 +132,7 @@ export function PurchaseOrdersPage() {
         canPurchase
           ? {
               content: t("admin.orders.add"),
-              onAction: () => {
-                resetForm();
-                setOpen(true);
-              },
+              onAction: () => navigate("/purchase-orders/new"),
             }
           : undefined
       }
@@ -251,9 +190,12 @@ export function PurchaseOrdersPage() {
               <IndexTable.Cell>{row.supplier.name}</IndexTable.Cell>
               <IndexTable.Cell>{orderStatusLabel(t, row.status)}</IndexTable.Cell>
               <IndexTable.Cell>
-                <PolarisText as="span" variant="bodySm">
-                  {row.lines.map((line) => `${line.sku} ${line.receivedQty ?? 0}/${line.qty}`).join("；")}
-                </PolarisText>
+                <OrderLinesPreview
+                  lines={row.lines.map((line) => ({
+                    id: line.id,
+                    text: `${line.sku} ${line.receivedQty ?? 0}/${line.qty}`,
+                  }))}
+                />
               </IndexTable.Cell>
               <IndexTable.Cell>
                 <InlineStack gap="200">
@@ -301,43 +243,6 @@ export function PurchaseOrdersPage() {
           </Box>
         ) : null}
       </Card>
-
-      <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title={t("admin.orders.add")}
-        primaryAction={{ content: t("common.save"), onAction: () => void save(), loading: createMutation.isPending }}
-        secondaryActions={[{ content: t("common.cancel"), onAction: () => setOpen(false) }]}
-      >
-        <Modal.Section>
-          <FormLayout>
-            <Select label={t("admin.orders.supplierCode")} options={supplierOptions} value={supplierCode} onChange={setSupplierCode} />
-            <Select label={t("admin.orders.warehouse")} options={warehouseOptions} value={warehouseCode} onChange={setWarehouseCode} />
-            <TextField label={t("admin.orders.note")} value={note} onChange={setNote} autoComplete="off" />
-            {lines.map((line, index) => (
-              <InlineStack key={index} gap="200" blockAlign="end" wrap={false}>
-                <div style={{ flex: 2 }}>
-                  <TextField label={t("common.col.sku")} value={line.sku} onChange={(value) => setLines((prev) => prev.map((row, i) => (i === index ? { ...row, sku: value } : row)))} autoComplete="off" />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <TextField label={t("admin.orders.qty")} value={line.qty} onChange={(value) => setLines((prev) => prev.map((row, i) => (i === index ? { ...row, qty: value } : row)))} autoComplete="off" />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <TextField label={t("admin.orders.price")} value={line.price} onChange={(value) => setLines((prev) => prev.map((row, i) => (i === index ? { ...row, price: value } : row)))} autoComplete="off" />
-                </div>
-                <Button
-                  tone="critical"
-                  disabled={lines.length <= 1}
-                  onClick={() => setLines((prev) => prev.filter((_, i) => i !== index))}
-                >
-                  {t("common.delete")}
-                </Button>
-              </InlineStack>
-            ))}
-            <Button onClick={() => setLines((prev) => [...prev, { sku: "", qty: "1", price: "" }])}>{t("admin.orders.addLine")}</Button>
-          </FormLayout>
-        </Modal.Section>
-      </Modal>
     </Page>
   );
 }

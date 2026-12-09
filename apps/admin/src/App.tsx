@@ -32,10 +32,12 @@ import { ItemsPage } from "./pages/ItemsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OrgDepartmentsPage } from "./pages/OrgDepartmentsPage";
 import { OrgMembersPage } from "./pages/OrgMembersPage";
+import { PurchaseOrderCreatePage } from "./pages/PurchaseOrderCreatePage";
 import { PurchaseOrdersPage } from "./pages/PurchaseOrdersPage";
 import { PurchaseReceivePage } from "./pages/PurchaseReceivePage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ReturnsPage } from "./pages/ReturnsPage";
+import { SalesOrderCreatePage } from "./pages/SalesOrderCreatePage";
 import { SalesOrdersPage } from "./pages/SalesOrdersPage";
 import { SsoPage } from "./pages/SsoPage";
 import { StocktakePage } from "./pages/StocktakePage";
@@ -462,6 +464,14 @@ const router = createBrowserRouter([
         ),
       },
       {
+        path: "purchase-orders/new",
+        element: (
+          <RequirePerm anyOf={["canPurchase"]}>
+            <PurchaseOrderCreatePage />
+          </RequirePerm>
+        ),
+      },
+      {
         path: "purchase-orders/:id/receive",
         element: (
           <RequirePerm anyOf={["canPurchase", "canInbound"]}>
@@ -474,6 +484,14 @@ const router = createBrowserRouter([
         element: (
           <RequirePerm anyOf={["canSales", "canOutbound", "canApproveSales"]}>
             <SalesOrdersPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "sales-orders/new",
+        element: (
+          <RequirePerm anyOf={["canSales"]}>
+            <SalesOrderCreatePage />
           </RequirePerm>
         ),
       },
