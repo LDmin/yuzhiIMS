@@ -3,7 +3,7 @@ import { EvalCase } from "./cases";
 
 const TOOLS = new Set<string>(ADMIN_TOOL_NAMES);
 const CHANNELS = new Set(["admin", "portal"]);
-const ROLES = new Set(["admin", "viewer", "super_admin"]);
+const ROLES = new Set(["viewer", "super_admin"]);
 const FIELDS = new Set(["id", "channel", "role", "message", "acceptTools", "forbidTools", "forbidWrites", "skus", "args", "notFirst", "replyIncludes"]);
 const MAX_CASES = 20;
 

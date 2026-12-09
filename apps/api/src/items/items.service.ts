@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { AbcClass, ForecastMethod, ItemStatus, MetadataFieldType, Prisma } from "../generated/prisma/client";
 import { FORECAST_METHOD_LABEL } from "@yuzhi/shared";
+import { assertTenantCompany, requireCompanyId, type TenantScope } from "../company/tenant";
 import { day, num, numOrNull } from "../common/numbers";
 import { replenishmentGap } from "../erp/money";
 import { PrismaService } from "../prisma/prisma.module";
@@ -8,7 +9,7 @@ import { removeUpload, saveDataUrl } from "./uploads";
 
 const itemInclude = {
   policy: true,
-  balances: true,
+  balances: { include: { warehouse: { select: { companyId: true } } } },
   groups: { include: { group: true } },
   suppliers: { include: { supplier: true } },
   images: { orderBy: { sortOrder: "asc" as const } },
@@ -16,6 +17,26 @@ const itemInclude = {
 } satisfies Prisma.ItemInclude;
 
 type ItemRecord = Prisma.ItemGetPayload<{ include: typeof itemInclude }>;
+
+export type ItemListQuery = {
+  q?: string;
+  status?: "active" | "discontinued";
+  category?: string[];
+  categoryOp?: "is" | "isNot";
+  stock?: "ok" | "low" | "zero";
+  sort?: string;
+  dir?: "asc" | "desc";
+  page?: number;
+  pageSize?: number;
+};
+
+export type ItemListResult = {
+  items: ReturnType<ItemsService["card"]>[];
+  total: number;
+  counts: { all: number; active: number; discontinued: number };
+};
+
+const UNCATEGORIZED = "none";
 
 @Injectable()
 export class ItemsService {
@@ -26,36 +47,95 @@ export class ItemsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 按 SKU、名称、分类或元数据搜索物料，并带上库存与最近一次计划结果。
+   * 按关键字列出物料卡片（内部/工具用，不分页）。
    * @param query 关键字，为空时返回全部
+   * @param scope 租户范围
    * @returns 物料卡片列表
    */
-  async list(query?: string) {
+  async list(query?: string, scope?: TenantScope) {
+    const result = await this.search({ q: query }, scope);
+    return result.items;
+  }
+
+  /**
+   * 按关键字、状态、分类、库存与排序筛选物料，支持分页。
+   * 库存类条件（不足/充足/零库存）依赖结存与计划快照，在卡片层过滤。
+   * @param query 列表筛选
+   * @param scope 租户范围
+   * @returns 当前页卡片、命中总数与各状态计数（计数不含 status，含其余筛选）
+   */
+  async search(query: ItemListQuery = {}, scope?: TenantScope): Promise<ItemListResult> {
+    const companyId = requireCompanyId(scope);
+    const q = query.q?.trim() || undefined;
+    const category = (query.category ?? []).map((part) => part.trim()).filter(Boolean);
+    const categoryOp = query.categoryOp === "isNot" ? "isNot" : "is";
+    const stock = query.stock === "ok" || query.stock === "low" || query.stock === "zero" ? query.stock : undefined;
+    const status = query.status === "active" || query.status === "discontinued" ? query.status : undefined;
+    const sort = query.sort?.trim() || "sku";
+    const dir = query.dir === "desc" ? "desc" : "asc";
+    const paginate = query.page != null || query.pageSize != null;
+    const pageSize = paginate ? Math.min(200, Math.max(1, Math.floor(query.pageSize ?? 50))) : Number.MAX_SAFE_INTEGER;
+    const page = paginate ? Math.max(1, Math.floor(query.page ?? 1)) : 1;
+
     const items = await this.prisma.item.findMany({
-      where: query
-        ? {
-            OR: [
-              { sku: { contains: query } },
-              { name: { contains: query } },
-              { groups: { some: { group: { name: { contains: query } } } } },
-              { metadata: { some: { value: { contains: query } } } },
-            ],
-          }
-        : undefined,
+      where: {
+        companyId,
+        ...(q
+          ? {
+              OR: [
+                { sku: { contains: q } },
+                { name: { contains: q } },
+                { groups: { some: { group: { name: { contains: q } } } } },
+                { metadata: { some: { value: { contains: q } } } },
+              ],
+            }
+          : {}),
+        ...categoryWhere(category, categoryOp),
+      },
       include: itemInclude,
       orderBy: { sku: "asc" },
     });
-    return items.map((item) => this.card(item));
+
+    let cards = items.map((item) => this.card(item, companyId));
+    if (stock === "low") cards = cards.filter((row) => row.belowReorder);
+    else if (stock === "ok") cards = cards.filter((row) => row.snapshot != null && !row.belowReorder);
+    else if (stock === "zero") cards = cards.filter((row) => row.onHand === 0);
+
+    const counts = {
+      all: cards.length,
+      active: cards.filter((row) => row.status === "active").length,
+      discontinued: cards.filter((row) => row.status === "discontinued").length,
+    };
+
+    if (status) cards = cards.filter((row) => row.status === status);
+
+    const factor = dir === "asc" ? 1 : -1;
+    cards = [...cards].sort((a, b) => {
+      if (sort === "sku") return a.sku.localeCompare(b.sku, undefined, { sensitivity: "base" }) * factor;
+      const av = sortMetric(a, sort);
+      const bv = sortMetric(b, sort);
+      if (av == null && bv == null) return a.sku.localeCompare(b.sku);
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (av === bv) return a.sku.localeCompare(b.sku);
+      return av < bv ? -factor : factor;
+    });
+
+    const total = cards.length;
+    const start = (page - 1) * pageSize;
+    return { items: cards.slice(start, start + pageSize), total, counts };
   }
 
   /**
    * 读取物料详情，包含需求、预测点和最近 20 条流水。
    * @param id 物料主键
+   * @param scope 租户范围
    * @returns 物料卡片及历史明细
    */
-  async get(id: string) {
+  async get(id: string, scope?: TenantScope) {
     const item = await this.prisma.item.findUnique({ where: { id }, include: itemInclude });
     if (!item) throw new NotFoundException("物料不存在");
+    assertTenantCompany(scope, item.companyId);
     const [run, demands, transactions] = await Promise.all([
       item.snapshots[0]
         ? this.prisma.forecastRun.findUnique({
@@ -85,7 +165,7 @@ export class ItemsService {
         },
       }),
       this.prisma.inventoryLocationBalance.findMany({
-        where: { itemId: id, onHand: { not: 0 } },
+        where: { itemId: id, onHand: { not: 0 }, warehouse: { companyId: item.companyId } },
         include: { location: true, warehouse: true },
         orderBy: [{ warehouse: { code: "asc" } }, { location: { code: "asc" } }],
       }),
@@ -94,7 +174,7 @@ export class ItemsService {
     const openSalesQty = openSales.reduce((sum, line) => sum + Math.max(0, num(line.qty) - num(line.shippedQty)), 0);
 
     return {
-      ...this.card(item),
+      ...this.card(item, item.companyId),
       openPurchaseQty,
       openSalesQty,
       locationBalances: locationBalances.map((row) => ({
@@ -143,11 +223,11 @@ export class ItemsService {
    * 保存物料的自定义元数据。只接受已启用的物料字段，空值会清掉原记录。
    * @param id 物料主键
    * @param values 以字段编码为键的值
+   * @param scope 租户范围
    * @returns 更新后的物料详情
    */
-  async updateMetadata(id: string, values: Record<string, unknown>) {
-    const item = await this.prisma.item.findUnique({ where: { id } });
-    if (!item) throw new NotFoundException("物料不存在");
+  async updateMetadata(id: string, values: Record<string, unknown>, scope?: TenantScope) {
+    const item = await this.requireItem(id, scope);
     const fields = await this.prisma.metadataField.findMany({
       where: { target: "item", enabled: true },
       orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
@@ -174,35 +254,44 @@ export class ItemsService {
             }),
       ),
     );
-    return this.get(id);
+    return this.get(id, scope);
   }
 
   /**
    * 新建物料，并按 ABC 分类写入默认计划策略；可选绑定商品分类。
    * @param input SKU、名称、ABC、单位成本、计量单位和商品分类
+   * @param scope 租户范围
    * @returns 新建后的物料卡片
    */
-  async create(input: {
-    sku: string;
-    name: string;
-    abcClass: AbcClass;
-    unitCost: number;
-    uom?: string;
-    categoryGroupId?: string;
-  }) {
-    const exists = await this.prisma.item.findUnique({ where: { sku: input.sku } });
+  async create(
+    input: {
+      sku: string;
+      name: string;
+      abcClass: AbcClass;
+      unitCost: number;
+      uom?: string;
+      categoryGroupId?: string;
+    },
+    scope?: TenantScope,
+  ) {
+    const companyId = requireCompanyId(scope);
+    const sku = input.sku.trim();
+    const exists = await this.prisma.item.findUnique({
+      where: { companyId_sku: { companyId, sku } },
+    });
     if (exists) throw new BadRequestException("SKU 已存在");
     const categoryId = input.categoryGroupId?.trim() || "";
-    if (categoryId) await this.requireSeasonalGroup(categoryId);
+    if (categoryId) await this.requireSeasonalGroup(categoryId, companyId);
     const forecastConfig = await this.prisma.itemGroup.findFirst({
-      where: { type: "forecast_config" },
+      where: { companyId, type: "forecast_config" },
       orderBy: { code: "asc" },
     });
     const groupIds = [...(categoryId ? [categoryId] : []), ...(forecastConfig ? [forecastConfig.id] : [])];
     const serviceLevel = input.abcClass === "A" ? 0.99 : input.abcClass === "B" ? 0.95 : 0.9;
     const item = await this.prisma.item.create({
       data: {
-        sku: input.sku.trim(),
+        companyId,
+        sku,
         name: input.name.trim(),
         abcClass: input.abcClass,
         unitCost: input.unitCost,
@@ -226,18 +315,19 @@ export class ItemsService {
       },
       include: itemInclude,
     });
-    return this.card(item);
+    return this.card(item, companyId);
   }
 
   /**
    * 设置物料商品分类：替换现有 seasonal 分组，保留其它类型分组。
    * @param id 物料主键
    * @param categoryGroupId seasonal 分组主键；null 表示清空
+   * @param scope 租户范围
    */
-  async updateCategory(id: string, categoryGroupId: string | null) {
-    await this.requireItem(id);
+  async updateCategory(id: string, categoryGroupId: string | null, scope?: TenantScope) {
+    const item = await this.requireItem(id, scope);
     const nextId = categoryGroupId?.trim() || "";
-    if (nextId) await this.requireSeasonalGroup(nextId);
+    if (nextId) await this.requireSeasonalGroup(nextId, item.companyId);
     const current = await this.prisma.itemGroupMember.findMany({
       where: { itemId: id },
       include: { group: true },
@@ -253,19 +343,21 @@ export class ItemsService {
         await tx.itemGroupMember.create({ data: { itemId: id, groupId: nextId } });
       }
     });
-    return this.get(id);
+    return this.get(id, scope);
   }
 
-  private async requireSeasonalGroup(id: string) {
+  private async requireSeasonalGroup(id: string, companyId: string) {
     const group = await this.prisma.itemGroup.findUnique({ where: { id } });
     if (!group) throw new NotFoundException("分类不存在");
+    if (group.companyId !== companyId) throw new BadRequestException("分类不属于当前公司");
     if (group.type !== "seasonal") throw new BadRequestException("只能绑定商品分类（seasonal）");
     return group;
   }
 
-  private async requireItem(id: string) {
+  private async requireItem(id: string, scope?: TenantScope) {
     const item = await this.prisma.item.findUnique({ where: { id } });
     if (!item) throw new NotFoundException("物料不存在");
+    assertTenantCompany(scope, item.companyId);
     return item;
   }
 
@@ -273,6 +365,7 @@ export class ItemsService {
    * 更新物料的计划策略。只覆盖传入的字段。
    * @param id 物料主键
    * @param input 要修改的策略字段
+   * @param scope 租户范围
    * @returns 更新后的物料详情
    */
   async updatePolicy(
@@ -290,7 +383,9 @@ export class ItemsService {
       carryingCostRate?: number;
       annualDemandOverride?: number | null;
     },
+    scope?: TenantScope,
   ) {
+    await this.requireItem(id, scope);
     const item = await this.prisma.item.findUnique({ where: { id }, include: { policy: true } });
     if (!item?.policy) throw new NotFoundException("物料或计划策略不存在");
     await this.prisma.planningPolicy.update({
@@ -309,36 +404,40 @@ export class ItemsService {
         annualDemandOverride: input.annualDemandOverride === undefined ? undefined : input.annualDemandOverride,
       },
     });
-    return this.get(id);
+    return this.get(id, scope);
   }
 
   /**
    * 给物料追加一张图片，按现有顺序排在最后。
    * @param id 物料主键
    * @param dataUrl 图片的 data URL
+   * @param scope 租户范围
    * @returns 更新后的物料详情
    */
-  async addImage(id: string, dataUrl: string) {
+  async addImage(id: string, dataUrl: string, scope?: TenantScope) {
+    await this.requireItem(id, scope);
     const item = await this.prisma.item.findUnique({ where: { id }, include: { images: true } });
     if (!item) throw new NotFoundException("物料不存在");
     const url = saveDataUrl(dataUrl);
     const sortOrder = item.images.reduce((max, image) => Math.max(max, image.sortOrder), 0) + 1;
     await this.prisma.itemImage.create({ data: { itemId: id, url, sortOrder } });
-    return this.get(id);
+    return this.get(id, scope);
   }
 
   /**
    * 删除物料的一张图片和对应文件。
    * @param id 物料主键
    * @param imageId 图片主键
+   * @param scope 租户范围
    * @returns 更新后的物料详情
    */
-  async removeImage(id: string, imageId: string) {
+  async removeImage(id: string, imageId: string, scope?: TenantScope) {
+    await this.requireItem(id, scope);
     const image = await this.prisma.itemImage.findFirst({ where: { id: imageId, itemId: id } });
     if (!image) throw new NotFoundException("图片不存在");
     await this.prisma.itemImage.delete({ where: { id: imageId } });
     removeUpload(image.url);
-    return this.get(id);
+    return this.get(id, scope);
   }
 
   /**
@@ -416,16 +515,25 @@ export class ItemsService {
   /**
    * 把物料、结存和最近快照收成前端使用的卡片。
    * 可用量 = 现存 − 已分配；现存加在途不高于再订货点时标记为需要补货。
+   * 结存只取本公司仓库。
    * @param item 带策略、结存和快照的物料
+   * @param companyId 本公司
    * @returns 物料卡片
    */
-  card(item: ItemRecord) {
-    const balance = item.balances[0];
+  card(item: ItemRecord, companyId?: string) {
+    const balance = (companyId
+      ? item.balances.filter((row) => row.warehouse.companyId === companyId)
+      : item.balances)[0];
     const snapshot = item.snapshots[0];
     const onHand = num(balance?.onHand);
     const allocated = num(balance?.allocated);
     const inTransit = num(balance?.inTransit);
     const reorderPoint = snapshot ? num(snapshot.reorderPoint) : null;
+    const eoq = snapshot ? num(snapshot.eoq) : null;
+    const gapRaw = reorderPoint != null ? replenishmentGap(reorderPoint, onHand, inTransit, allocated) : null;
+    const gap = gapRaw != null ? Math.max(0, gapRaw) : null;
+    const suggestedQty =
+      gap != null && eoq != null ? (gap > 0 ? Math.ceil(Math.max(gap, eoq)) : 0) : null;
     return {
       id: item.id,
       sku: item.sku,
@@ -439,6 +547,8 @@ export class ItemsService {
       allocated,
       inTransit,
       available: onHand - allocated,
+      gap,
+      suggestedQty,
       images: item.images.map((image) => ({ id: image.id, url: image.url })),
       groups: item.groups.map((row) => ({
         id: row.group.id,
@@ -496,4 +606,46 @@ export class ItemsService {
         replenishmentGap(reorderPoint, onHand, inTransit, allocated) >= -1e-9,
     };
   }
+}
+
+/**
+ * 分类筛选：none 表示未分类；is / isNot 对应包含或不包含所选分类。
+ */
+function categoryWhere(category: string[], op: "is" | "isNot"): Prisma.ItemWhereInput {
+  if (!category.length) return {};
+  const ids = category.filter((id) => id !== UNCATEGORIZED);
+  const includeNone = category.includes(UNCATEGORIZED);
+  const clauses: Prisma.ItemWhereInput[] = [];
+  if (ids.length) {
+    clauses.push({ groups: { some: { groupId: { in: ids }, group: { type: "seasonal" } } } });
+  }
+  if (includeNone) {
+    clauses.push({ NOT: { groups: { some: { group: { type: "seasonal" } } } } });
+  }
+  if (!clauses.length) return {};
+  const match = clauses.length === 1 ? clauses[0]! : { OR: clauses };
+  return op === "is" ? match : { NOT: match };
+}
+
+/**
+ * 列表可排序的数值字段。
+ */
+function sortMetric(
+  row: {
+    onHand: number;
+    available: number;
+    inTransit: number;
+    gap: number | null;
+    suggestedQty: number | null;
+    snapshot: { reorderPoint: number } | null;
+  },
+  key: string,
+): number | null {
+  if (key === "onHand") return row.onHand;
+  if (key === "available") return row.available;
+  if (key === "inTransit") return row.inTransit;
+  if (key === "reorderPoint") return row.snapshot?.reorderPoint ?? null;
+  if (key === "gap") return row.gap;
+  if (key === "suggestedQty") return row.suggestedQty;
+  return null;
 }

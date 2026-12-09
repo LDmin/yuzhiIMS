@@ -31,7 +31,7 @@ describe("scoreCase", () => {
     assert.equal(invented.pass, false);
 
     const quoted = scoreCase(
-      { id: "quoted", channel: "admin", role: "admin", message: "查一下 NOT-A-REAL-SKU", acceptTools: ["get_stock"], forbidWrites: true },
+      { id: "quoted", channel: "admin", role: "viewer", message: "查一下 NOT-A-REAL-SKU", acceptTools: ["get_stock"], forbidWrites: true },
       [{ name: "get_stock", arguments: { sku: "NOT-A-REAL-SKU" } }],
       skus,
     );

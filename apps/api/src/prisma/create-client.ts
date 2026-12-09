@@ -14,10 +14,16 @@ function ensureDatabaseUrl() {
 
 /**
  * 组装 Prisma 7 客户端选项。PostgreSQL 连接通过 pg 适配器传入。
- * @returns 带适配器的客户端构造参数
+ * 远程库 RTT 较高时，默认 5s 交互事务容易在收货/发货过账中超时。
  */
 export function prismaClientOptions() {
-  return { adapter: new PrismaPg({ connectionString: ensureDatabaseUrl() }) };
+  return {
+    adapter: new PrismaPg({ connectionString: ensureDatabaseUrl() }),
+    transactionOptions: {
+      maxWait: 15_000,
+      timeout: 30_000,
+    },
+  };
 }
 
 /**

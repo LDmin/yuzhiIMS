@@ -1,12 +1,12 @@
 import { api, type SessionUser } from "../api";
 
 /**
- * 用账号密码换前台会话。
+ * 用手机号密码换前台会话。
  */
-export function login(username: string, password: string) {
+export function login(phone: string, password: string) {
   return api<{ accessToken: string; user: SessionUser }>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ phone, password }),
   });
 }
 

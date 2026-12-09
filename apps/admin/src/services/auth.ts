@@ -1,19 +1,19 @@
 import { api, type SessionUser } from "../api";
 
 /**
- * 用账号密码换后台会话。
+ * 用手机号密码换业务后台会话。
  */
-export function login(username: string, password: string) {
+export function login(phone: string, password: string) {
   return api<{ accessToken: string; user: SessionUser }>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ phone, password }),
   });
 }
 
 /**
- * 注册账号。返回令牌后还需要再注册公司。
+ * 用手机号注册。注册后创建公司即成为公司管理员。
  */
-export function register(input: { username: string; password: string; displayName: string }) {
+export function register(input: { phone: string; password: string; displayName: string }) {
   return api<{ accessToken: string; user: SessionUser }>("/api/auth/register", {
     method: "POST",
     body: JSON.stringify(input),
@@ -32,4 +32,14 @@ export function fetchMe() {
  */
 export function openPortal() {
   return api<{ portalUrl: string }>("/api/auth/sso/portal", { method: "POST" });
+}
+
+/**
+ * 兑换平台控制台签发的一次性票据，建立业务后台会话。
+ */
+export function exchangeTicket(ticket: string) {
+  return api<{ accessToken: string; user: SessionUser }>("/api/auth/sso/exchange", {
+    method: "POST",
+    body: JSON.stringify({ ticket }),
+  });
 }

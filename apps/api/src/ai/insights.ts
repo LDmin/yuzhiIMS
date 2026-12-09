@@ -7,9 +7,10 @@ const dayMs = 24 * 60 * 60 * 1000;
  * @param prisma 数据库客户端
  * @returns 例外清单，不修改库存或计划
  */
-export async function listExceptions(prisma: PrismaService) {
+export async function listExceptions(prisma: PrismaService, companyId: string) {
   const since = new Date(Date.now() - 30 * dayMs);
   const items = await prisma.item.findMany({
+    where: { companyId },
     orderBy: { sku: "asc" },
     include: {
       demands: { orderBy: { periodStart: "asc" } },
@@ -49,9 +50,10 @@ export async function listExceptions(prisma: PrismaService) {
  * @param prisma 数据库客户端
  * @returns 分类后的问题清单，不修改物料
  */
-export async function auditMasterData(prisma: PrismaService) {
+export async function auditMasterData(prisma: PrismaService, companyId: string) {
   const staleBefore = new Date(Date.now() - 30 * dayMs);
   const items = await prisma.item.findMany({
+    where: { companyId },
     orderBy: { sku: "asc" },
     include: {
       suppliers: { select: { id: true } },

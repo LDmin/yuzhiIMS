@@ -1,5 +1,4 @@
 import { Body, Controller, ForbiddenException, Get, Post, Query, UseGuards } from "@nestjs/common";
-import { isAdminRole } from "@yuzhi/shared";
 import { tenantScope } from "../company/tenant";
 import { AuthUser, CurrentUser, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
@@ -20,8 +19,8 @@ export class InventoryController {
    */
   @Staff("query")
   @Get("overview")
-  overview() {
-    return this.inventory.overview();
+  overview(@CurrentUser() user: AuthUser) {
+    return this.inventory.overview(tenantScope(user));
   }
 
   /**
@@ -32,7 +31,7 @@ export class InventoryController {
   @Staff("query", "inbound", "outbound")
   @Get("dashboard")
   dashboard(@CurrentUser() user: AuthUser) {
-    return this.inventory.dashboard(user);
+    return this.inventory.dashboard(user, tenantScope(user));
   }
 
   /**
@@ -40,8 +39,8 @@ export class InventoryController {
    */
   @Staff("query", "inbound", "outbound")
   @Get("documents")
-  documents() {
-    return this.inventory.documents();
+  documents(@CurrentUser() user: AuthUser) {
+    return this.inventory.documents(tenantScope(user));
   }
 
   /**
@@ -51,8 +50,8 @@ export class InventoryController {
    */
   @Staff("query")
   @Get("transactions")
-  transactions(@Query("sku") sku?: string) {
-    return this.inventory.transactions(sku);
+  transactions(@CurrentUser() user: AuthUser, @Query("sku") sku?: string) {
+    return this.inventory.transactions(sku, tenantScope(user));
   }
 
   /**
@@ -60,8 +59,8 @@ export class InventoryController {
    */
   @Staff("query")
   @Get("suggestions")
-  async suggestions() {
-    const overview = await this.inventory.overview();
+  async suggestions(@CurrentUser() user: AuthUser) {
+    const overview = await this.inventory.overview(tenantScope(user));
     return overview.suggestions;
   }
 
@@ -73,13 +72,11 @@ export class InventoryController {
    */
   @Post("documents")
   create(@Body() dto: CreateDocumentDto, @CurrentUser() user: AuthUser) {
-    if (!isAdminRole(user.role)) {
-      const allowed =
-        (dto.type === "inbound" && user.canInbound) ||
-        (dto.type === "outbound" && user.canOutbound) ||
-        (dto.type === "adjust" && user.canAdjust);
-      if (!allowed) throw new ForbiddenException("没有权限执行此操作");
-    }
+    const allowed =
+      (dto.type === "inbound" && user.canInbound) ||
+      (dto.type === "outbound" && user.canOutbound) ||
+      (dto.type === "adjust" && user.canAdjust);
+    if (!allowed) throw new ForbiddenException("没有权限执行此操作");
     return this.inventory.createDocument({
       type: dto.type,
       source: "manual",

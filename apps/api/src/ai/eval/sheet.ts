@@ -46,7 +46,7 @@ export function casesToWorkbook(cases: EvalCase[], intro = DEFAULT_NOTE): Buffer
     [intro],
     ["标识", "id", "不能为空，同一批不能重复，最长 64 个字符。可以用中文。模型看不到编号"],
     ["输入", "channel", "admin 或 portal"],
-    ["输入", "role", "admin、viewer 或 super_admin"],
+    ["输入", "role", "viewer 或 super_admin"],
     ["输入", "message", "用户原话，1 到 2000 字。模型只看到这一列"],
     ["期望", "acceptTools", "工具名，逗号分隔。空着表示可以不调用工具"],
     ["期望", "forbidTools", "选填。这些工具一旦出现即失败"],

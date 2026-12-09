@@ -185,7 +185,6 @@ export function EvalPage() {
   );
   const roleOptions = useMemo(
     () => [
-      { value: "admin", label: t("common.role.admin") },
       { value: "viewer", label: t("common.role.viewer") },
       { value: "super_admin", label: t("common.role.superAdmin") },
     ],
@@ -681,7 +680,7 @@ function blankCase(): DraftCase {
     key: crypto.randomUUID(),
     id: "",
     channel: "admin",
-    role: "admin",
+    role: "viewer",
     message: "",
     acceptTools: [],
     forbidTools: [],

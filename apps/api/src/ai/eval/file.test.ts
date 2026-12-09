@@ -59,7 +59,7 @@ describe("parseEvalFile", () => {
             {
               id: "stock-by-sku",
               channel: "admin",
-              role: "admin",
+              role: "viewer",
               message: "看看库存",
               acceptTools: ["explain_plan"],
             },

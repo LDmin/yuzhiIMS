@@ -1,4 +1,4 @@
-import { IsBoolean, IsOptional } from "class-validator";
+import { IsBoolean, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
 
 export class UpdateStaffDto {
   @IsOptional()
@@ -6,30 +6,8 @@ export class UpdateStaffDto {
   enabled?: boolean;
 
   @IsOptional()
-  @IsBoolean()
-  canQuery?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  canInbound?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  canOutbound?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  canPurchase?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  canSales?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  canFinance?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  canApprove?: boolean;
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  displayName?: string;
 }

@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { assertTenantCompany, companyWhere, requireCompanyId, type TenantScope } from "../company/tenant";
 import { PrismaService } from "../prisma/prisma.module";
 
 export interface SupplierInput {
@@ -20,11 +21,15 @@ export class SuppliersService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 列出供应商。
+   * 列出本公司供应商。
+   * @param scope 租户范围
    * @returns 供应商列表
    */
-  async list() {
-    const rows = await this.prisma.supplier.findMany({ orderBy: { code: "asc" } });
+  async list(scope?: TenantScope) {
+    const rows = await this.prisma.supplier.findMany({
+      where: companyWhere(scope),
+      orderBy: { code: "asc" },
+    });
     return rows.map((row) => ({
       id: row.id,
       code: row.code,
@@ -37,14 +42,19 @@ export class SuppliersService {
   /**
    * 新建供应商。
    * @param input 编码、名称、联系人和账期
+   * @param scope 租户范围
    * @returns 新建供应商
    */
-  async create(input: SupplierInput) {
+  async create(input: SupplierInput, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const code = input.code.trim();
-    const existing = await this.prisma.supplier.findUnique({ where: { code } });
+    const existing = await this.prisma.supplier.findUnique({
+      where: { companyId_code: { companyId, code } },
+    });
     if (existing) throw new ConflictException("供应商编码已存在");
     const row = await this.prisma.supplier.create({
       data: {
+        companyId,
         code,
         name: input.name.trim(),
         contact: input.contact?.trim() || null,
@@ -58,11 +68,13 @@ export class SuppliersService {
    * 更新供应商。
    * @param id 供应商主键
    * @param patch 要改的字段
+   * @param scope 租户范围
    * @returns 更新后的供应商
    */
-  async update(id: string, patch: Partial<SupplierInput>) {
+  async update(id: string, patch: Partial<SupplierInput>, scope?: TenantScope) {
     const existing = await this.prisma.supplier.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException("供应商不存在");
+    assertTenantCompany(scope, existing.companyId);
     const row = await this.prisma.supplier.update({
       where: { id },
       data: {

@@ -3,8 +3,8 @@ import { queryClient } from "./query";
 
 export interface SessionUser {
   id: string;
-  username: string;
-  role: "admin" | "viewer" | "super_admin";
+  phone: string;
+  role: "viewer" | "super_admin";
   displayName: string;
   canQuery: boolean;
   canInbound: boolean;

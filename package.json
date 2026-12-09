@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build:packages": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build",
-    "build:frontend": "pnpm --filter @yuzhi/shared build && pnpm --parallel --filter @yuzhi/admin --filter @yuzhi/web build",
+    "build:frontend": "pnpm --filter @yuzhi/shared build && pnpm --parallel --filter @yuzhi/admin --filter @yuzhi/super-admin --filter @yuzhi/web build",
     "deploy:frontend": "bash scripts/deploy-frontend.sh",
     "deploy:api": "bash scripts/deploy-api.sh",
     "deploy:all": "pnpm deploy:frontend && pnpm deploy:api",
@@ -16,6 +16,7 @@
     "dev": "pnpm build:packages && pnpm --filter @yuzhi/api exec prisma generate && pnpm --parallel --filter \"./apps/*\" --config.enable-pre-post-scripts=false run dev",
     "dev:api": "pnpm --filter @yuzhi/api dev",
     "dev:admin": "pnpm --filter @yuzhi/admin dev",
+    "dev:super-admin": "pnpm --filter @yuzhi/super-admin dev",
     "dev:web": "pnpm --filter @yuzhi/web dev",
     "db:up": "pnpm db:setup",
     "db:setup": "pnpm build:packages && pnpm --filter @yuzhi/api db:setup"

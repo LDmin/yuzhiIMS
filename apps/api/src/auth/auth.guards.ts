@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { AuthGuard } from "@nestjs/passport";
-import { isAdminRole } from "@yuzhi/shared";
+import { isSuperAdmin } from "@yuzhi/shared";
 import { AuthUser, IS_PUBLIC, ROLES_KEY, STAFF_KEY, StaffPermission } from "./auth.decorators";
 
 @Injectable()
@@ -38,10 +38,8 @@ export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   /**
-   * 角色不匹配时返回 403。超级管理员同时满足管理员要求。
-   * 查询员还要满足接口声明的查询、入库或出库权限之一。
-   * @param context 当前请求上下文
-   * @returns 是否允许继续
+   * 角色不匹配时返回 403。成员还需满足接口声明的业务权限之一。
+   * 公司所有者/管理员通过成员权限位放行，不再有系统管理员角色。
    */
   canActivate(context: ExecutionContext): boolean {
     const roles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
@@ -51,8 +49,7 @@ export class RolesGuard implements CanActivate {
     const user = context.switchToHttp().getRequest().user as AuthUser | undefined;
     if (roles?.length) {
       const allowed = Boolean(user?.role && roles.includes(user.role));
-      const superAdminActsAsAdmin = user?.role === "super_admin" && roles.includes("admin");
-      if (!allowed && !superAdminActsAsAdmin) {
+      if (!allowed) {
         throw new ForbiddenException("没有权限执行此操作");
       }
     }
@@ -62,7 +59,10 @@ export class RolesGuard implements CanActivate {
     ]);
     if (!perms?.length) return true;
     const staff = context.switchToHttp().getRequest().user as AuthUser | undefined;
-    if (staff && isAdminRole(staff.role)) return true;
+    // 超级管理员只管租户，不绕过业务权限；业务接口靠公司成员权限位放行。
+    if (staff && isSuperAdmin(staff.role)) {
+      throw new ForbiddenException("没有权限执行此操作");
+    }
     const granted = Boolean(
       staff &&
         perms.some(

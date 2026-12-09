@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { Roles, Staff } from "../auth/auth.decorators";
+import { AuthUser, CurrentUser, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { tenantScope } from "../company/tenant";
 import { AddItemImageDto } from "./dto/add-item-image.dto";
 import { CreateItemDto } from "./dto/create-item.dto";
 import { UpdateItemCategoryDto } from "./dto/update-item-category.dto";
@@ -18,14 +19,44 @@ export class ItemsController {
   constructor(private readonly items: ItemsService) {}
 
   /**
-   * 搜索物料。
-   * @param q SKU 或名称关键字
-   * @returns 物料卡片列表
+   * 搜索物料。支持状态、分类、库存、排序与分页；未传 page/pageSize 时返回全部命中项。
+   * @returns `{ items, total, counts }`
    */
   @Staff("query", "inbound", "outbound")
   @Get()
-  list(@Query("q") q?: string) {
-    return this.items.list(q);
+  list(
+    @CurrentUser() user: AuthUser,
+    @Query("q") q?: string,
+    @Query("status") status?: string,
+    @Query("category") category?: string,
+    @Query("categoryOp") categoryOp?: string,
+    @Query("stock") stock?: string,
+    @Query("sort") sort?: string,
+    @Query("dir") dir?: string,
+    @Query("page") page?: string,
+    @Query("pageSize") pageSize?: string,
+  ) {
+    const parsedPage = page != null && page !== "" ? Number(page) : undefined;
+    const parsedSize = pageSize != null && pageSize !== "" ? Number(pageSize) : undefined;
+    return this.items.search(
+      {
+        q,
+        status: status === "active" || status === "discontinued" ? status : undefined,
+        category: category
+          ? category
+              .split(",")
+              .map((part) => part.trim())
+              .filter(Boolean)
+          : undefined,
+        categoryOp: categoryOp === "isNot" ? "isNot" : "is",
+        stock: stock === "ok" || stock === "low" || stock === "zero" ? stock : undefined,
+        sort,
+        dir: dir === "desc" ? "desc" : "asc",
+        page: Number.isFinite(parsedPage) ? parsedPage : undefined,
+        pageSize: Number.isFinite(parsedSize) ? parsedSize : undefined,
+      },
+      tenantScope(user),
+    );
   }
 
   /**
@@ -35,8 +66,8 @@ export class ItemsController {
    */
   @Staff("query", "inbound", "outbound")
   @Get(":id")
-  get(@Param("id") id: string) {
-    return this.items.get(id);
+  get(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.items.get(id, tenantScope(user));
   }
 
   /**
@@ -44,10 +75,10 @@ export class ItemsController {
    * @param dto 物料基本资料
    * @returns 新建后的物料卡片
    */
-  @Roles("admin")
+  @Staff("org")
   @Post()
-  create(@Body() dto: CreateItemDto) {
-    return this.items.create(dto);
+  create(@Body() dto: CreateItemDto, @CurrentUser() user: AuthUser) {
+    return this.items.create(dto, tenantScope(user));
   }
 
   /**
@@ -56,10 +87,10 @@ export class ItemsController {
    * @param dto 要修改的策略字段
    * @returns 更新后的物料详情
    */
-  @Roles("admin")
+  @Staff("org")
   @Patch(":id/policy")
-  updatePolicy(@Param("id") id: string, @Body() dto: UpdatePolicyDto) {
-    return this.items.updatePolicy(id, dto);
+  updatePolicy(@Param("id") id: string, @Body() dto: UpdatePolicyDto, @CurrentUser() user: AuthUser) {
+    return this.items.updatePolicy(id, dto, tenantScope(user));
   }
 
   /**
@@ -68,10 +99,10 @@ export class ItemsController {
    * @param dto 以字段编码为键的值
    * @returns 更新后的物料详情
    */
-  @Roles("admin")
+  @Staff("org")
   @Patch(":id/metadata")
-  updateMetadata(@Param("id") id: string, @Body() dto: UpdateItemMetadataDto) {
-    return this.items.updateMetadata(id, dto.values);
+  updateMetadata(@Param("id") id: string, @Body() dto: UpdateItemMetadataDto, @CurrentUser() user: AuthUser) {
+    return this.items.updateMetadata(id, dto.values, tenantScope(user));
   }
 
   /**
@@ -80,10 +111,10 @@ export class ItemsController {
    * @param dto 分类分组主键，可清空
    * @returns 更新后的物料详情
    */
-  @Roles("admin")
+  @Staff("org")
   @Patch(":id/category")
-  updateCategory(@Param("id") id: string, @Body() dto: UpdateItemCategoryDto) {
-    return this.items.updateCategory(id, dto.categoryGroupId ?? null);
+  updateCategory(@Param("id") id: string, @Body() dto: UpdateItemCategoryDto, @CurrentUser() user: AuthUser) {
+    return this.items.updateCategory(id, dto.categoryGroupId ?? null, tenantScope(user));
   }
 
   /**
@@ -92,10 +123,10 @@ export class ItemsController {
    * @param dto 图片 data URL
    * @returns 更新后的物料详情
    */
-  @Roles("admin")
+  @Staff("org")
   @Post(":id/images")
-  addImage(@Param("id") id: string, @Body() dto: AddItemImageDto) {
-    return this.items.addImage(id, dto.dataUrl);
+  addImage(@Param("id") id: string, @Body() dto: AddItemImageDto, @CurrentUser() user: AuthUser) {
+    return this.items.addImage(id, dto.dataUrl, tenantScope(user));
   }
 
   /**
@@ -104,9 +135,9 @@ export class ItemsController {
    * @param imageId 图片主键
    * @returns 更新后的物料详情
    */
-  @Roles("admin")
+  @Staff("org")
   @Delete(":id/images/:imageId")
-  removeImage(@Param("id") id: string, @Param("imageId") imageId: string) {
-    return this.items.removeImage(id, imageId);
+  removeImage(@Param("id") id: string, @Param("imageId") imageId: string, @CurrentUser() user: AuthUser) {
+    return this.items.removeImage(id, imageId, tenantScope(user));
   }
 }

@@ -25,7 +25,6 @@ import {
   UndoIcon,
   ViewIcon,
 } from "@shopify/polaris-icons";
-import { isAdminRole } from "@yuzhi/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -138,7 +137,7 @@ export function WarehouseLayoutPage() {
   const user = currentUser();
   /** 管理员或仓管（入库/出库权限）可编辑地图。 */
   const canEditLayout = Boolean(
-    user && (isAdminRole(user.role) || user.canInbound || user.canOutbound),
+    user && (Boolean(user.canManageOrg) || user.canInbound || user.canOutbound),
   );
   const query = useQuery({
     queryKey: queryKeys.warehouseLayout(id),

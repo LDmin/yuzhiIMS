@@ -1,144 +1,88 @@
-import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import * as bcrypt from "bcryptjs";
+import { isValidPhone, normalizePhone } from "@yuzhi/shared";
 import { CREDENTIALS_PROVIDER } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.module";
 
-export interface StaffInput {
-  username: string;
+export interface PlatformUserInput {
+  phone: string;
   password: string;
   displayName: string;
-  canQuery?: boolean;
-  canInbound?: boolean;
-  canOutbound?: boolean;
-  canPurchase?: boolean;
-  canSales?: boolean;
-  canFinance?: boolean;
-  canApprove?: boolean;
 }
 
-export interface StaffPatch {
+export interface PlatformUserPatch {
   enabled?: boolean;
-  canQuery?: boolean;
-  canInbound?: boolean;
-  canOutbound?: boolean;
-  canPurchase?: boolean;
-  canSales?: boolean;
-  canFinance?: boolean;
-  canApprove?: boolean;
+  displayName?: string;
 }
 
 /**
- * 管理前台查询员，以及他们的查询、入库和出库开关。
+ * 超级管理员维护平台账号（仅 super_admin）。
  */
 @Injectable()
 export class UsersService {
-  /**
-   * 注入数据库客户端。
-   * @param prisma 数据库客户端
-   */
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 列出全部查询员。
-   * @returns 不含密码的查询员列表
+   * 列出平台超级管理员。
    */
   async list() {
     const users = await this.prisma.user.findMany({
-      where: { role: "viewer" },
+      where: { role: "super_admin" },
       orderBy: { createdAt: "asc" },
     });
-    return users.map(presentStaff);
+    return users.map(presentPlatformUser);
   }
 
   /**
-   * 新建一个查询员，并写入本地 credentials 账号。
-   * @param input 账号、密码、姓名和三项权限
-   * @returns 新建后的查询员
+   * 新建超级管理员账号（手机号）。
    */
-  async create(input: StaffInput) {
-    const username = input.username.trim();
-    const existing = await this.prisma.user.findUnique({ where: { username } });
-    if (existing) throw new ConflictException("账号已存在");
+  async create(input: PlatformUserInput) {
+    const phone = normalizePhone(input.phone);
+    if (!isValidPhone(phone)) throw new BadRequestException("请填写正确的手机号");
+    if (input.password.length < 6 || !input.displayName.trim()) throw new BadRequestException("请填写至少 6 位密码和姓名");
+    const existing = await this.prisma.user.findUnique({ where: { phone } });
+    if (existing) throw new ConflictException("该手机号已注册");
     const user = await this.prisma.user.create({
       data: {
-        username,
+        phone,
         displayName: input.displayName.trim(),
-        role: "viewer",
+        role: "super_admin",
         enabled: true,
-        canQuery: input.canQuery ?? true,
-        canInbound: input.canInbound ?? false,
-        canOutbound: input.canOutbound ?? false,
-        canPurchase: input.canPurchase ?? false,
-        canSales: input.canSales ?? false,
-        canFinance: input.canFinance ?? false,
-        canApprove: input.canApprove ?? false,
+        canQuery: true,
         accounts: {
           create: {
             provider: CREDENTIALS_PROVIDER,
-            providerAccountId: username,
+            providerAccountId: phone,
             passwordHash: await bcrypt.hash(input.password, 10),
           },
         },
       },
     });
-    return presentStaff(user);
+    return presentPlatformUser(user);
   }
 
   /**
-   * 修改查询员的启用状态或三项权限。
-   * @param id 用户主键
-   * @param patch 要改的开关
-   * @returns 更新后的查询员
+   * 修改超级管理员启停或姓名。
    */
-  async update(id: string, patch: StaffPatch) {
+  async update(id: string, patch: PlatformUserPatch) {
     const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user || user.role !== "viewer") throw new NotFoundException("查询员不存在");
+    if (!user || user.role !== "super_admin") throw new NotFoundException("账号不存在");
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
         enabled: patch.enabled,
-        canQuery: patch.canQuery,
-        canInbound: patch.canInbound,
-        canOutbound: patch.canOutbound,
-        canPurchase: patch.canPurchase,
-        canSales: patch.canSales,
-        canFinance: patch.canFinance,
-        canApprove: patch.canApprove,
+        displayName: patch.displayName?.trim() || undefined,
       },
     });
-    return presentStaff(updated);
+    return presentPlatformUser(updated);
   }
 }
 
-/**
- * 去掉密码后返回查询员资料。
- * @param user 数据库中的查询员
- * @returns 页面上使用的资料
- */
-function presentStaff(user: {
-  id: string;
-  username: string;
-  displayName: string;
-  enabled: boolean;
-  canQuery: boolean;
-  canInbound: boolean;
-  canOutbound: boolean;
-  canPurchase: boolean;
-  canSales: boolean;
-  canFinance: boolean;
-  canApprove: boolean;
-}) {
+function presentPlatformUser(user: { id: string; phone: string; displayName: string; enabled: boolean }) {
   return {
     id: user.id,
-    username: user.username,
+    phone: user.phone,
     displayName: user.displayName,
     enabled: user.enabled,
-    canQuery: user.canQuery,
-    canInbound: user.canInbound,
-    canOutbound: user.canOutbound,
-    canPurchase: user.canPurchase,
-    canSales: user.canSales,
-    canFinance: user.canFinance,
-    canApprove: user.canApprove,
   };
 }

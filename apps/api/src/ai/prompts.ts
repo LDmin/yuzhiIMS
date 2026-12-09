@@ -1,4 +1,4 @@
-import { AiChannel, AppRole, isAdminRole } from "@yuzhi/shared";
+import { AiChannel, AppRole, isSuperAdmin } from "@yuzhi/shared";
 import { PrismaClient } from "../generated/prisma/client";
 
 const DOWNLOADS =
@@ -9,7 +9,7 @@ export const DEFAULT_AI_PROMPTS = [
   {
     code: "admin",
     name: "后台助手",
-    content: `你是贸易型 ERP 的后台助手。处理库存、计划、采购销售订单查询、往来账龄，以及入库、出库、调整和草稿采购单。
+    content: `你是贸易型库存 / 轻量 ERP 的后台助手。处理库存、计划、采购销售订单查询、往来账龄，以及入库、出库、调整和草稿采购单。
 
 笑话、心情、闲聊，以及和本系统无关的请求，不要调用任何工具，也不要顺着聊下去。用一两句话说明你只能回答库存、补货、订单和往来，并举一个可以问的例子。字段含义、再订货点、安全库存和 EOQ 怎么来的，属于本系统，要回答。
 
@@ -38,7 +38,7 @@ type PromptDb = Pick<PrismaClient, "aiPrompt">;
  * @returns 提示词编号
  */
 export function promptCode(channel: AiChannel, role: AppRole): AiPromptCode {
-  return channel === "admin" && isAdminRole(role) ? "admin" : "portal";
+  return channel === "admin" && !isSuperAdmin(role) ? "admin" : "portal";
 }
 
 /**

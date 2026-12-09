@@ -72,26 +72,46 @@ export const PORTAL_TOOL_NAMES = [
 ] as const;
 
 export type AiChannel = "admin" | "portal";
-export type AppRole = "admin" | "viewer" | "super_admin";
+/** 平台角色：普通用户（含公司成员）与超级管理员。无系统管理员。 */
+export type AppRole = "viewer" | "super_admin";
 
 /**
- * 判断角色能否进入后台并执行出入库。超级管理员包含管理员权限。
- * @param role 当前用户角色
- * @returns 管理员或超级管理员时为 true
+ * 是否平台超级管理员（只管租户，不办业务）。
  */
-export function isAdminRole(role: AppRole): boolean {
-  return role === "admin" || role === "super_admin";
+export function isSuperAdmin(role: AppRole): boolean {
+  return role === "super_admin";
 }
 
 /**
- * 按入口和角色返回允许调用的 AI 工具名。
- * 只有后台入口且角色为管理员或超级管理员时才能出入库；其余情况只返回查询工具。
- * @param channel 对话入口，admin 为后台，portal 为前台
+ * @deprecated 已无系统管理员角色；请改用公司成员 canManageOrg / isSuperAdmin。
+ */
+export function isAdminRole(role: AppRole): boolean {
+  return isSuperAdmin(role);
+}
+
+/**
+ * 规范化中国大陆手机号（去空格、去 +86）。
+ */
+export function normalizePhone(raw: string): string {
+  return raw.trim().replace(/\s+/g, "").replace(/^\+86/, "");
+}
+
+/**
+ * 是否合法的 11 位手机号。
+ */
+export function isValidPhone(phone: string): boolean {
+  return /^1\d{10}$/.test(normalizePhone(phone));
+}
+
+/**
+ * 按入口返回允许调用的 AI 工具名。
+ * 业务后台入口可用完整工具；前台仅查询。超级管理员不走业务后台。
+ * @param channel 对话入口，admin 为业务后台，portal 为前台
  * @param role 当前用户角色
  * @returns 允许的工具名列表
  */
 export function toolsFor(channel: AiChannel, role: AppRole): readonly string[] {
-  if (channel === "admin" && isAdminRole(role)) return ADMIN_TOOL_NAMES;
+  if (channel === "admin" && !isSuperAdmin(role)) return ADMIN_TOOL_NAMES;
   return PORTAL_TOOL_NAMES;
 }
 

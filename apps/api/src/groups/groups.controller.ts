@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { GroupType } from "../generated/prisma/client";
-import { Roles, Staff } from "../auth/auth.decorators";
+import { AuthUser, CurrentUser, Staff } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
+import { tenantScope } from "../company/tenant";
 import { CreateGroupDto, UpdateGroupDto } from "./dto/group.dto";
 import { GroupsService } from "./groups.service";
 
@@ -15,34 +16,34 @@ export class GroupsController {
    */
   @Staff("query", "inbound", "outbound")
   @Get()
-  list(@Query("type") type?: GroupType) {
-    return this.groups.list(type);
+  list(@CurrentUser() user: AuthUser, @Query("type") type?: GroupType) {
+    return this.groups.list(type, tenantScope(user));
   }
 
   /**
    * 新建分类。仅管理员可调用。
    */
-  @Roles("admin")
+  @Staff("org")
   @Post()
-  create(@Body() dto: CreateGroupDto) {
-    return this.groups.create(dto);
+  create(@Body() dto: CreateGroupDto, @CurrentUser() user: AuthUser) {
+    return this.groups.create(dto, tenantScope(user));
   }
 
   /**
    * 更新分类。仅管理员可调用。
    */
-  @Roles("admin")
+  @Staff("org")
   @Patch(":id")
-  update(@Param("id") id: string, @Body() dto: UpdateGroupDto) {
-    return this.groups.update(id, dto);
+  update(@Param("id") id: string, @Body() dto: UpdateGroupDto, @CurrentUser() user: AuthUser) {
+    return this.groups.update(id, dto, tenantScope(user));
   }
 
   /**
    * 删除分类。仅管理员可调用。
    */
-  @Roles("admin")
+  @Staff("org")
   @Delete(":id")
-  remove(@Param("id") id: string) {
-    return this.groups.remove(id);
+  remove(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.groups.remove(id, tenantScope(user));
   }
 }

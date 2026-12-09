@@ -1,7 +1,7 @@
 export const queryKeys = {
   items: {
     all: ["items"] as const,
-    list: (q = "") => ["items", "list", q] as const,
+    list: (q: string | Record<string, unknown> = "") => ["items", "list", q] as const,
     detail: (id: string) => ["items", "detail", id] as const,
   },
   groups: (type: string) => ["groups", type] as const,

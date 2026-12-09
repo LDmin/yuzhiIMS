@@ -12,24 +12,24 @@ import { login } from "../services/auth";
 export function LoginPage() {
   const navigate = useNavigate();
   const { t } = useI18n();
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin123");
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const loginMutation = useMutation({
-    mutationFn: (input: { username: string; password: string }) => login(input.username, input.password),
+    mutationFn: (input: { phone: string; password: string }) => login(input.phone, input.password),
   });
 
   const onSubmit = useCallback(async () => {
     setError("");
     try {
-      const result = await loginMutation.mutateAsync({ username, password });
+      const result = await loginMutation.mutateAsync({ phone, password });
       if (!canEnterAdmin(result.user)) throw new Error(t("admin.login.needStockPermission"));
       setSession(result.accessToken, result.user);
       navigate(adminHome(result.user));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.loginFailed"));
     }
-  }, [username, password, navigate, t, loginMutation]);
+  }, [phone, password, navigate, t, loginMutation]);
 
   return (
     <div
@@ -105,10 +105,10 @@ export function LoginPage() {
                     </Banner>
                   ) : null}
                   <TextField
-                    label={t("common.username")}
-                    value={username}
-                    onChange={setUsername}
-                    autoComplete="username"
+                    label={t("common.phone")}
+                    value={phone}
+                    onChange={setPhone}
+                    autoComplete="tel"
                   />
                   <TextField
                     label={t("common.password")}
@@ -125,32 +125,6 @@ export function LoginPage() {
               <Text as="p">
                 <Link to="/register">{t("admin.login.goRegister")}</Link>
               </Text>
-              <BlockStack gap="150">
-                <Text as="h2" variant="headingSm">
-                  {t("common.demoAccounts")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.admin")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.superAdmin")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.purchaser")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.sales")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.warehouse")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.finance")}
-                </Text>
-                <Text as="p" tone="subdued">
-                  {t("admin.login.demo.queryOnly")}
-                </Text>
-              </BlockStack>
             </BlockStack>
           </Card>
         </div>

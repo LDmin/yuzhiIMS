@@ -1,26 +1,28 @@
-import { ConflictException, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { PassportStrategy } from "@nestjs/passport";
 import * as bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { ExtractJwt, Strategy } from "passport-jwt";
-import { AppRole, isAdminRole } from "@yuzhi/shared";
+import { AppRole, isSuperAdmin, isValidPhone, normalizePhone } from "@yuzhi/shared";
 import { companyGate } from "../company/tenant";
 import { PrismaService } from "../prisma/prisma.module";
 import { AuthUser } from "./auth.decorators";
 
-/** 本地用户名密码登录在 accounts 表中的 provider。 */
+/** 本地手机号密码登录在 accounts 表中的 provider。 */
 export const CREDENTIALS_PROVIDER = "credentials";
 
-/** 后台跳前台 SSO 的固定用途，不签发其它方向。 */
+/** 业务后台跳前台 SSO。 */
 export const SSO_PURPOSE_PORTAL = "portal";
+/** 平台控制台模拟登录业务后台。 */
+export const SSO_PURPOSE_ADMIN = "admin";
 
 const SSO_TTL_MS = 60_000;
 
 type UserRecord = {
   id: string;
-  username: string;
+  phone: string;
   displayName: string;
   role: AppRole;
   enabled: boolean;
@@ -33,11 +35,6 @@ type UserRecord = {
   canApprove: boolean;
 };
 
-/**
- * 把数据库用户收成接口返回的资料。管理员始终拥有查询、出入库、采购、销售和财务权限。
- * @param user 数据库中的用户
- * @returns 不含密码的用户资料
- */
 type MembershipRecord = {
   kind: "owner" | "admin" | "member";
   canQuery: boolean;
@@ -57,49 +54,45 @@ type MembershipRecord = {
 };
 
 /**
- * 把数据库用户收成接口返回的资料。平台管理员拥有全部权限；公司成员以成员权限为准。
- * @param user 数据库中的用户
- * @param membership 公司成员资料；没有公司时为空
- * @returns 不含密码的用户资料
+ * 把数据库用户收成接口返回的资料。超级管理员不办业务；公司所有者/管理员拥有对应权限。
  */
 export function presentUser(user: UserRecord, membership?: MembershipRecord | null): AuthUser {
-  const admin = isAdminRole(user.role);
-  const owner = membership?.kind === "owner";
-  const allow = (flag: boolean) => admin || owner || flag;
+  const platform = isSuperAdmin(user.role);
+  // 超级管理员只管租户，不办进销存；业务权限只来自公司成员身份。
+  const companyAdmin = !platform && (membership?.kind === "owner" || membership?.kind === "admin");
+  const allow = (flag: boolean) => companyAdmin || flag;
   const approvePurchase = allow(Boolean(membership?.canApprovePurchase));
   const approveSales = allow(Boolean(membership?.canApproveSales));
   return {
     id: user.id,
-    username: user.username,
+    phone: user.phone,
     role: user.role,
     displayName: user.displayName,
     enabled: user.enabled,
-    canQuery: allow(membership ? membership.canQuery : user.canQuery),
-    canInbound: allow(membership ? membership.canInbound : user.canInbound),
-    canOutbound: allow(membership ? membership.canOutbound : user.canOutbound),
-    canPurchase: allow(membership ? membership.canPurchase : user.canPurchase),
-    canSales: allow(membership ? membership.canSales : user.canSales),
-    canFinance: allow(membership ? membership.canFinance : user.canFinance),
-    canApprove: admin || owner || approvePurchase || approveSales || (!membership && user.canApprove),
-    canAdjust: allow(Boolean(membership?.canAdjust)),
-    canApprovePurchase: approvePurchase,
-    canApproveSales: approveSales,
-    canStocktake: allow(Boolean(membership?.canStocktake)),
-    canTransfer: allow(Boolean(membership?.canTransfer)),
-    canManageOrg: admin || owner || membership?.kind === "admin" || Boolean(membership?.canManageOrg),
+    canQuery: platform ? false : allow(membership ? membership.canQuery : user.canQuery),
+    canInbound: platform ? false : allow(membership ? membership.canInbound : user.canInbound),
+    canOutbound: platform ? false : allow(membership ? membership.canOutbound : user.canOutbound),
+    canPurchase: platform ? false : allow(membership ? membership.canPurchase : user.canPurchase),
+    canSales: platform ? false : allow(membership ? membership.canSales : user.canSales),
+    canFinance: platform ? false : allow(membership ? membership.canFinance : user.canFinance),
+    canApprove: platform ? false : companyAdmin || approvePurchase || approveSales || (!membership && user.canApprove),
+    canAdjust: platform ? false : allow(Boolean(membership?.canAdjust)),
+    canApprovePurchase: platform ? false : approvePurchase,
+    canApproveSales: platform ? false : approveSales,
+    canStocktake: platform ? false : allow(Boolean(membership?.canStocktake)),
+    canTransfer: platform ? false : allow(Boolean(membership?.canTransfer)),
+    canManageOrg: platform ? false : companyAdmin || Boolean(membership?.canManageOrg),
     companyId: membership?.company.id ?? null,
     companyName: membership?.company.name ?? null,
     companyExpiresAt: membership?.company.expiresAt.toISOString() ?? null,
     companyGrace: membership ? companyGate(membership.company).grace : false,
-    needsCompany: !admin && !membership,
+    needsCompany: !platform && !membership,
     warehouseIds: membership?.warehouses.map((row) => row.warehouseId) ?? [],
   };
 }
 
 /**
  * 读取用户和公司成员。超过宽限的公司会自动停用并拒绝登录。
- * @param prisma 数据库客户端
- * @param userId 用户主键
  */
 export async function loadAuthUser(prisma: PrismaService, userId: string): Promise<AuthUser> {
   const user = await prisma.user.findUnique({
@@ -108,7 +101,7 @@ export async function loadAuthUser(prisma: PrismaService, userId: string): Promi
   });
   if (!user || !user.enabled) throw new UnauthorizedException("账号已停用");
   const membership = user.membership;
-  if (membership && !isAdminRole(user.role)) {
+  if (membership && !isSuperAdmin(user.role)) {
     const gate = companyGate(membership.company);
     if (gate.pastGrace && membership.company.enabled) {
       await prisma.company.update({ where: { id: membership.company.id }, data: { enabled: false } });
@@ -120,20 +113,14 @@ export async function loadAuthUser(prisma: PrismaService, userId: string): Promi
 }
 
 /**
- * 能否从后台发起前台 SSO：管理员，或具备入库/出库权限的成员。
+ * 能否从业务后台发起前台 SSO。
  */
 function canIssuePortalSso(user: AuthUser) {
-  return isAdminRole(user.role) || user.canInbound || user.canOutbound;
+  return !isSuperAdmin(user.role) && (user.canInbound || user.canOutbound || user.canQuery);
 }
 
 @Injectable()
 export class AuthService {
-  /**
-   * 注入数据库、令牌和环境配置。
-   * @param prisma 数据库客户端
-   * @param jwt JWT 签发服务
-   * @param config 环境配置
-   */
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
@@ -141,45 +128,40 @@ export class AuthService {
   ) {}
 
   /**
-   * 校验账号密码并签发 7 天有效的访问令牌。
-   * @param username 登录名
-   * @param password 明文密码
-   * @returns 访问令牌和用户信息
+   * 用手机号和密码登录。
    */
-  async login(username: string, password: string) {
+  async login(phoneRaw: string, password: string) {
+    const phone = normalizePhone(phoneRaw);
+    if (!isValidPhone(phone)) throw new UnauthorizedException("手机号或密码不正确");
     const account = await this.prisma.account.findUnique({
       where: {
         provider_providerAccountId: {
           provider: CREDENTIALS_PROVIDER,
-          providerAccountId: username,
+          providerAccountId: phone,
         },
       },
       include: { user: true },
     });
     if (!account?.passwordHash || !(await bcrypt.compare(password, account.passwordHash))) {
-      throw new UnauthorizedException("账号或密码不正确");
+      throw new UnauthorizedException("手机号或密码不正确");
     }
-    const user = account.user;
-    if (!user.enabled) throw new UnauthorizedException("账号已停用");
-    return this.issueAccess(user.id);
+    if (!account.user.enabled) throw new UnauthorizedException("账号已停用");
+    return this.issueAccess(account.user.id);
   }
 
   /**
-   * 注册一个尚未加入公司的账号。
-   * @param input 账号、密码和姓名
-   * @returns 访问令牌和用户信息
+   * 用手机号注册；注册后需再创建公司，创建者即为公司管理员。
    */
-  async register(input: { username: string; password: string; displayName: string }) {
-    const username = input.username.trim();
+  async register(input: { phone: string; password: string; displayName: string }) {
+    const phone = normalizePhone(input.phone);
     const displayName = input.displayName.trim();
-    if (username.length < 2 || input.password.length < 6 || !displayName) {
-      throw new ForbiddenException("请填写账号、至少 6 位密码和姓名");
-    }
-    const existing = await this.prisma.user.findUnique({ where: { username } });
-    if (existing) throw new ConflictException("账号已存在");
+    if (!isValidPhone(phone)) throw new BadRequestException("请填写正确的手机号");
+    if (input.password.length < 6 || !displayName) throw new BadRequestException("请填写至少 6 位密码和姓名");
+    const existing = await this.prisma.user.findUnique({ where: { phone } });
+    if (existing) throw new ConflictException("该手机号已注册");
     const user = await this.prisma.user.create({
       data: {
-        username,
+        phone,
         displayName,
         role: "viewer",
         enabled: true,
@@ -187,7 +169,7 @@ export class AuthService {
         accounts: {
           create: {
             provider: CREDENTIALS_PROVIDER,
-            providerAccountId: username,
+            providerAccountId: phone,
             passwordHash: await bcrypt.hash(input.password, 10),
           },
         },
@@ -196,11 +178,6 @@ export class AuthService {
     return this.issueAccess(user.id);
   }
 
-  /**
-   * 后台已登录用户申请跳前台的一次性票据。前台不能反向申请。
-   * @param user 当前后台用户
-   * @returns 票据和前台兑换地址
-   */
   async issuePortalSso(user: AuthUser) {
     if (!canIssuePortalSso(user)) {
       throw new ForbiddenException("当前账号不能从后台进入前台");
@@ -220,9 +197,32 @@ export class AuthService {
   }
 
   /**
-   * 前台用一次性票据换取访问令牌。票据必须是 portal，且未使用、未过期。
-   * @param ticket 后台签发的票据
-   * @returns 访问令牌和用户信息
+   * 超级管理员签发一次性票据，以目标业务人员身份打开业务后台。
+   */
+  async issueAdminSso(_actor: AuthUser, targetUserId: string) {
+    const userId = targetUserId.trim();
+    if (!userId) throw new BadRequestException("请指定要登录的人员");
+    const target = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!target) throw new BadRequestException("用户不存在");
+    if (!target.enabled) throw new BadRequestException("账号已停用");
+    if (isSuperAdmin(target.role)) throw new ForbiddenException("不能模拟超级管理员登录业务后台");
+
+    const code = randomBytes(24).toString("hex");
+    await this.prisma.ssoTicket.create({
+      data: {
+        code,
+        userId: target.id,
+        purpose: SSO_PURPOSE_ADMIN,
+        expiresAt: new Date(Date.now() + SSO_TTL_MS),
+      },
+    });
+    const adminUrl = new URL("/sso", this.adminOrigin());
+    adminUrl.searchParams.set("ticket", code);
+    return { ticket: code, adminUrl: adminUrl.toString() };
+  }
+
+  /**
+   * 兑换一次性 SSO 票据（前台 portal 或业务后台 admin）。
    */
   async exchangePortalSso(ticket: string) {
     const code = ticket.trim();
@@ -233,7 +233,8 @@ export class AuthService {
         where: { code },
         include: { user: true },
       });
-      if (!row || row.purpose !== SSO_PURPOSE_PORTAL || row.usedAt || row.expiresAt.getTime() <= Date.now()) {
+      const purposeOk = row?.purpose === SSO_PURPOSE_PORTAL || row?.purpose === SSO_PURPOSE_ADMIN;
+      if (!row || !purposeOk || row.usedAt || row.expiresAt.getTime() <= Date.now()) {
         throw new UnauthorizedException("单点登录票据无效或已过期");
       }
       if (!row.user.enabled) throw new UnauthorizedException("账号已停用");
@@ -247,36 +248,32 @@ export class AuthService {
     return this.issueAccess(result.id);
   }
 
-  /**
-   * 按用户签发访问令牌，并带上公司权限。
-   * @param userId 用户主键
-   */
   private async issueAccess(userId: string) {
     const user = await loadAuthUser(this.prisma, userId);
-    const payload = { sub: user.id, username: user.username, role: user.role, displayName: user.displayName };
+    const payload = { sub: user.id, phone: user.phone, role: user.role, displayName: user.displayName };
     return {
       accessToken: await this.jwt.signAsync(payload),
       user,
     };
   }
 
-  /**
-   * 前台站点根地址。优先 WEB_ORIGIN，否则按 WEB_PORT 拼本地地址。
-   */
   private portalOrigin() {
     const configured = this.config.get<string>("WEB_ORIGIN")?.trim();
     if (configured) return configured.replace(/\/$/, "");
     const port = this.config.get<string>("WEB_PORT")?.trim() || "5174";
     return `http://127.0.0.1:${port}`;
   }
+
+  private adminOrigin() {
+    const configured = this.config.get<string>("ADMIN_ORIGIN")?.trim();
+    if (configured) return configured.replace(/\/$/, "");
+    const port = this.config.get<string>("ADMIN_PORT")?.trim() || "5173";
+    return `http://127.0.0.1:${port}`;
+  }
 }
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  /**
-   * 从环境变量读取 JWT 密钥，并从 Authorization 头提取令牌。
-   * @param config 环境配置
-   */
   constructor(
     config: ConfigService,
     private readonly prisma: PrismaService,
@@ -288,11 +285,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  /**
-   * 按令牌重新读取用户。停用后旧令牌立即失效。
-   * @param payload JWT 载荷
-   * @returns 当前用户
-   */
   async validate(payload: { sub: string }): Promise<AuthUser> {
     return loadAuthUser(this.prisma, payload.sub);
   }

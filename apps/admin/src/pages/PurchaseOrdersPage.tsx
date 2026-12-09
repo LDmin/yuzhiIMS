@@ -1,56 +1,79 @@
-import { isAdminRole } from "@yuzhi/shared";
-import { Button, Card, FormLayout, IndexTable, InlineStack, Modal, Page, Select, Text, TextField } from "@shopify/polaris";
+import {
+  Box,
+  Button,
+  Card,
+  EmptySearchResult,
+  FormLayout,
+  IndexFilters,
+  IndexFiltersMode,
+  IndexTable,
+  InlineStack,
+  Modal,
+  Page,
+  Pagination,
+  Select,
+  Text as PolarisText,
+  TextField,
+  useSetIndexFiltersMode,
+  type IndexFiltersProps,
+  type TabProps,
+} from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { currentUser } from "../api";
 import { useI18n } from "../i18n";
+import { orderStatusLabel } from "../orderStatus";
 import { useLoadError } from "../query";
 import {
   cancelPurchaseOrder,
+  closePurchaseOrder,
   confirmPurchaseOrder,
   createPurchaseOrder,
   listPurchaseOrders,
   listSuppliers,
-  listWarehouseLocations,
   listWarehouses,
-  receivePurchaseOrder,
-  type PurchaseOrderRow,
+  unconfirmPurchaseOrder,
 } from "../services/erp";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
 type DraftLine = { sku: string; qty: string; price: string };
-type PartialQty = Record<string, string>;
-type PartialLoc = Record<string, string>;
+type PoSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
+type PoStatusTab = "all" | "draft" | "confirmed" | "partial" | "received" | "closed" | "cancelled";
+
+const PAGE_SIZE = 50;
+const STATUS_TABS: PoStatusTab[] = ["all", "draft", "confirmed", "partial", "received", "closed", "cancelled"];
 
 /**
- * 采购订单：多行新建、确认、部分收货。
+ * 采购订单：多行新建、确认；收货进入独立详情页。
  */
 export function PurchaseOrdersPage() {
+  const navigate = useNavigate();
   const { t } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const user = currentUser();
-  const canPurchase = isAdminRole(user?.role ?? "viewer") || Boolean(user?.canPurchase);
-  const canApprove = isAdminRole(user?.role ?? "viewer") || Boolean(user?.canApprovePurchase ?? user?.canApprove);
+  const canPurchase = Boolean(user?.canManageOrg) || Boolean(user?.canPurchase);
+  const canApprove = Boolean(user?.canManageOrg) || Boolean(user?.canApprovePurchase ?? user?.canApprove);
+  const canReceive = canPurchase || canApprove || Boolean(user?.canInbound);
   const query = useQuery({ queryKey: queryKeys.purchaseOrders, queryFn: listPurchaseOrders });
   const suppliers = useQuery({ queryKey: queryKeys.suppliers, queryFn: listSuppliers });
   const warehouses = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });
   useLoadError(query.error ?? suppliers.error ?? warehouses.error, query.errorUpdatedAt, t("common.loadFailed"));
   const rows = query.data ?? [];
+
+  const [search, setSearch] = useState("");
+  const [selectedTab, setSelectedTab] = useState(0);
+  const [sortSelected, setSortSelected] = useState<PoSort[]>(["createdAt desc"]);
+  const [page, setPage] = useState(1);
+  const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
+
   const [open, setOpen] = useState(false);
-  const [receiveOrder, setReceiveOrder] = useState<PurchaseOrderRow | null>(null);
-  const [partialQty, setPartialQty] = useState<PartialQty>({});
-  const [partialLoc, setPartialLoc] = useState<PartialLoc>({});
   const [supplierCode, setSupplierCode] = useState("");
   const [warehouseCode, setWarehouseCode] = useState("");
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([{ sku: "", qty: "1", price: "" }]);
-  const receiveLocations = useQuery({
-    queryKey: queryKeys.warehouseLocations(receiveOrder?.warehouse.id ?? ""),
-    queryFn: () => listWarehouseLocations(receiveOrder!.warehouse.id),
-    enabled: Boolean(receiveOrder?.warehouse.id),
-  });
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders });
@@ -60,20 +83,8 @@ export function PurchaseOrdersPage() {
   const createMutation = useMutation({ mutationFn: createPurchaseOrder, onSuccess: refresh });
   const confirmMutation = useMutation({ mutationFn: confirmPurchaseOrder, onSuccess: refresh });
   const cancelMutation = useMutation({ mutationFn: cancelPurchaseOrder, onSuccess: refresh });
-  const receiveMutation = useMutation({
-    mutationFn: ({
-      id,
-      lines,
-    }: {
-      id: string;
-      lines?: Array<{ lineId: string; qty: number; locationId?: string }>;
-    }) => receivePurchaseOrder(id, lines),
-    onSuccess: refresh,
-  });
-  const locationOptions = useMemo(
-    () => (receiveLocations.data ?? []).map((row) => ({ label: row.code, value: row.id })),
-    [receiveLocations.data],
-  );
+  const unconfirmMutation = useMutation({ mutationFn: unconfirmPurchaseOrder, onSuccess: refresh });
+  const closeMutation = useMutation({ mutationFn: closePurchaseOrder, onSuccess: refresh });
 
   const supplierOptions = useMemo(
     () => (suppliers.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
@@ -82,6 +93,60 @@ export function PurchaseOrdersPage() {
   const warehouseOptions = useMemo(
     () => (warehouses.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
     [warehouses.data],
+  );
+
+  const tabs: TabProps[] = useMemo(
+    () =>
+      STATUS_TABS.map((status) => ({
+        id: status,
+        content: status === "all" ? t("admin.list.tab.all") : orderStatusLabel(t, status),
+        badge: String(status === "all" ? rows.length : rows.filter((row) => row.status === status).length),
+      })),
+    [rows, t],
+  );
+
+  const filteredRows = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    const status = STATUS_TABS[selectedTab] ?? "all";
+    let next = status === "all" ? rows : rows.filter((row) => row.status === status);
+    if (keyword) {
+      next = next.filter((row) => {
+        const lineText = row.lines.map((line) => `${line.sku}`).join(" ");
+        return `${row.docNo} ${row.supplier.name} ${row.supplier.code} ${row.note ?? ""} ${lineText}`
+          .toLowerCase()
+          .includes(keyword);
+      });
+    }
+    const [sort] = sortSelected;
+    const [field, direction] = (sort ?? "createdAt desc").split(" ") as ["createdAt" | "docNo", "asc" | "desc"];
+    const factor = direction === "desc" ? -1 : 1;
+    return [...next].sort((left, right) => {
+      if (field === "createdAt") {
+        return (new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()) * factor;
+      }
+      return left.docNo.localeCompare(right.docNo, undefined, { sensitivity: "base" }) * factor;
+    });
+  }, [rows, search, selectedTab, sortSelected]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, selectedTab, sortSelected]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredRows.slice(start, start + PAGE_SIZE);
+  }, [filteredRows, currentPage]);
+
+  const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
+    () => [
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
+    ],
+    [t],
   );
 
   function resetForm() {
@@ -117,26 +182,6 @@ export function PurchaseOrdersPage() {
     }
   }
 
-  async function submitReceive() {
-    if (!receiveOrder) return;
-    const defaultLoc = locationOptions[0]?.value;
-    const partial = receiveOrder.lines
-      .map((line) => ({
-        lineId: line.id,
-        qty: Number(partialQty[line.id] ?? "0"),
-        locationId: partialLoc[line.id] || defaultLoc,
-      }))
-      .filter((line) => line.qty > 0);
-    try {
-      await receiveMutation.mutateAsync({ id: receiveOrder.id, lines: partial.length ? partial : undefined });
-      setReceiveOrder(null);
-      setPartialQty({});
-      setPartialLoc({});
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    }
-  }
-
   return (
     <Page
       fullWidth
@@ -154,8 +199,35 @@ export function PurchaseOrdersPage() {
       }
     >
       <Card padding="0">
+        <IndexFilters
+          queryValue={search}
+          queryPlaceholder={t("admin.orders.searchPlaceholder")}
+          onQueryChange={setSearch}
+          onQueryClear={() => setSearch("")}
+          cancelAction={{
+            onAction: () => {
+              setSearch("");
+              setMode(IndexFiltersMode.Default);
+            },
+            disabled: false,
+            loading: false,
+          }}
+          tabs={tabs}
+          selected={selectedTab}
+          onSelect={setSelectedTab}
+          canCreateNewView={false}
+          filters={[]}
+          appliedFilters={[]}
+          onClearAll={() => setSearch("")}
+          mode={mode}
+          setMode={setMode}
+          sortOptions={sortOptions}
+          sortSelected={sortSelected}
+          onSort={(value) => setSortSelected(value as PoSort[])}
+          loading={query.isFetching}
+        />
         <IndexTable
-          itemCount={rows.length}
+          itemCount={filteredRows.length}
           selectable={false}
           headings={[
             { title: t("admin.orders.col.docNo") },
@@ -165,16 +237,23 @@ export function PurchaseOrdersPage() {
             { title: t("common.actions") },
           ]}
           loading={query.isLoading}
+          emptyState={
+            <EmptySearchResult title={t("admin.list.empty.title")} description={t("admin.list.empty.body")} withIllustration />
+          }
         >
-          {rows.map((row, index) => (
+          {pageRows.map((row, index) => (
             <IndexTable.Row id={row.id} key={row.id} position={index}>
-              <IndexTable.Cell>{row.docNo}</IndexTable.Cell>
-              <IndexTable.Cell>{row.supplier.name}</IndexTable.Cell>
-              <IndexTable.Cell>{row.status}</IndexTable.Cell>
               <IndexTable.Cell>
-                <Text as="span" variant="bodySm">
+                <PolarisText as="span" variant="bodyMd" fontWeight="semibold">
+                  {row.docNo}
+                </PolarisText>
+              </IndexTable.Cell>
+              <IndexTable.Cell>{row.supplier.name}</IndexTable.Cell>
+              <IndexTable.Cell>{orderStatusLabel(t, row.status)}</IndexTable.Cell>
+              <IndexTable.Cell>
+                <PolarisText as="span" variant="bodySm">
                   {row.lines.map((line) => `${line.sku} ${line.receivedQty ?? 0}/${line.qty}`).join("；")}
-                </Text>
+                </PolarisText>
               </IndexTable.Cell>
               <IndexTable.Cell>
                 <InlineStack gap="200">
@@ -188,16 +267,19 @@ export function PurchaseOrdersPage() {
                       {t("admin.orders.cancel")}
                     </Button>
                   ) : null}
-                  {row.status === "confirmed" || row.status === "partial" ? (
-                    <Button
-                      size="slim"
-                      onClick={() => {
-                        setReceiveOrder(row);
-                        setPartialQty(Object.fromEntries(row.lines.map((line) => [line.id, String(line.openQty)])));
-                        setPartialLoc({});
-                      }}
-                    >
+                  {canReceive && (row.status === "confirmed" || row.status === "partial") ? (
+                    <Button size="slim" onClick={() => navigate(`/purchase-orders/${row.id}/receive`)}>
                       {t("admin.orders.receive")}
+                    </Button>
+                  ) : null}
+                  {canApprove && row.status === "confirmed" && row.lines.every((line) => (line.receivedQty ?? 0) === 0) ? (
+                    <Button size="slim" onClick={() => void unconfirmMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                      {t("admin.orders.unconfirm")}
+                    </Button>
+                  ) : null}
+                  {canApprove && (row.status === "confirmed" || row.status === "partial") ? (
+                    <Button size="slim" tone="critical" onClick={() => void closeMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                      {t("admin.orders.close")}
                     </Button>
                   ) : null}
                 </InlineStack>
@@ -205,6 +287,19 @@ export function PurchaseOrdersPage() {
             </IndexTable.Row>
           ))}
         </IndexTable>
+        {filteredRows.length > PAGE_SIZE ? (
+          <Box padding="300">
+            <InlineStack align="center">
+              <Pagination
+                hasPrevious={currentPage > 1}
+                onPrevious={() => setPage((value) => Math.max(1, value - 1))}
+                hasNext={currentPage < pageCount}
+                onNext={() => setPage((value) => Math.min(pageCount, value + 1))}
+                label={`${currentPage} / ${pageCount}`}
+              />
+            </InlineStack>
+          </Box>
+        ) : null}
       </Card>
 
       <Modal
@@ -240,39 +335,6 @@ export function PurchaseOrdersPage() {
               </InlineStack>
             ))}
             <Button onClick={() => setLines((prev) => [...prev, { sku: "", qty: "1", price: "" }])}>{t("admin.orders.addLine")}</Button>
-          </FormLayout>
-        </Modal.Section>
-      </Modal>
-
-      <Modal
-        open={Boolean(receiveOrder)}
-        onClose={() => setReceiveOrder(null)}
-        title={t("admin.orders.receivePartial")}
-        primaryAction={{ content: t("admin.orders.receive"), onAction: () => void submitReceive(), loading: receiveMutation.isPending }}
-        secondaryActions={[{ content: t("common.cancel"), onAction: () => setReceiveOrder(null) }]}
-      >
-        <Modal.Section>
-          <FormLayout>
-            {(receiveOrder?.lines ?? []).map((line) => (
-              <InlineStack key={line.id} gap="200" blockAlign="end">
-                <div style={{ flex: 1 }}>
-                  <TextField
-                    label={`${line.sku} ${line.name}（未收 ${line.openQty}）`}
-                    value={partialQty[line.id] ?? "0"}
-                    onChange={(value) => setPartialQty((prev) => ({ ...prev, [line.id]: value }))}
-                    autoComplete="off"
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <Select
-                    label={t("admin.warehouses.location")}
-                    options={locationOptions}
-                    value={partialLoc[line.id] || locationOptions[0]?.value || ""}
-                    onChange={(value) => setPartialLoc((prev) => ({ ...prev, [line.id]: value }))}
-                  />
-                </div>
-              </InlineStack>
-            ))}
           </FormLayout>
         </Modal.Section>
       </Modal>

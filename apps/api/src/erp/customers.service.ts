@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { assertTenantCompany, companyWhere, requireCompanyId, type TenantScope } from "../company/tenant";
 import { PrismaService } from "../prisma/prisma.module";
 
 export interface CustomerInput {
@@ -20,11 +21,15 @@ export class CustomersService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 列出客户。
+   * 列出本公司客户。
+   * @param scope 租户范围
    * @returns 客户列表
    */
-  async list() {
-    const rows = await this.prisma.customer.findMany({ orderBy: { code: "asc" } });
+  async list(scope?: TenantScope) {
+    const rows = await this.prisma.customer.findMany({
+      where: companyWhere(scope),
+      orderBy: { code: "asc" },
+    });
     return rows.map((row) => ({
       id: row.id,
       code: row.code,
@@ -37,14 +42,19 @@ export class CustomersService {
   /**
    * 新建客户。
    * @param input 编码、名称、联系人和账期
+   * @param scope 租户范围
    * @returns 新建客户
    */
-  async create(input: CustomerInput) {
+  async create(input: CustomerInput, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const code = input.code.trim();
-    const existing = await this.prisma.customer.findUnique({ where: { code } });
+    const existing = await this.prisma.customer.findUnique({
+      where: { companyId_code: { companyId, code } },
+    });
     if (existing) throw new ConflictException("客户编码已存在");
     const row = await this.prisma.customer.create({
       data: {
+        companyId,
         code,
         name: input.name.trim(),
         contact: input.contact?.trim() || null,
@@ -58,11 +68,13 @@ export class CustomersService {
    * 更新客户。
    * @param id 客户主键
    * @param patch 要改的字段
+   * @param scope 租户范围
    * @returns 更新后的客户
    */
-  async update(id: string, patch: Partial<CustomerInput>) {
+  async update(id: string, patch: Partial<CustomerInput>, scope?: TenantScope) {
     const existing = await this.prisma.customer.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException("客户不存在");
+    assertTenantCompany(scope, existing.companyId);
     const row = await this.prisma.customer.update({
       where: { id },
       data: {

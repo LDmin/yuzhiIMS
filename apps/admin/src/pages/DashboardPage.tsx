@@ -1,4 +1,4 @@
-import { isAdminRole, type MessageVars } from "@yuzhi/shared";
+import { type MessageVars } from "@yuzhi/shared";
 import {
   Badge,
   Banner,
@@ -13,7 +13,7 @@ import {
   Text,
 } from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import * as echarts from "echarts";
 import { currentUser, qty } from "../api";
@@ -66,7 +66,8 @@ export function DashboardPage() {
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const seen = useRef<Set<string> | null>(null);
   const freshTimer = useRef<number | null>(null);
-  const admin = isAdminRole(user?.role ?? "viewer");
+  const admin = Boolean(user?.canManageOrg);
+  const canSeeStockValue = admin || Boolean(user?.canFinance);
   const recalc = useMutation({
     mutationFn: runAllPlanning,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.dashboard }),
@@ -135,65 +136,178 @@ export function DashboardPage() {
     scope.adjust ? t("common.docType.adjust") : null,
   ].filter((item): item is string => Boolean(item));
 
-  const stats: Array<{ title: string; value: string; tone?: "critical" }> = [];
+  const showStockValue = Boolean(data.scope.showStockValue ?? canSeeStockValue);
+  const stats: Array<{ key: string; title: string; value: string; to: string; tone?: "critical" }> = [];
   if (stock) {
-    stats.push(
-      { title: t("admin.dashboard.stat.skuCount"), value: String(stock.skuCount) },
-      { title: t("admin.dashboard.stat.onHandValue"), value: money(stock.onHandValue) },
-      {
-        title: t("common.status.belowReorder"),
-        value: String(stock.belowReorder),
-        tone: stock.belowReorder > 0 ? "critical" : undefined,
-      },
-      { title: t("admin.dashboard.stat.inTransitValue"), value: money(stock.inTransitValue) },
-      { title: t("admin.dashboard.stat.zeroStock"), value: String(stock.zeroStock) },
-    );
+    stats.push({ key: "skuCount", title: t("admin.dashboard.stat.skuCount"), value: String(stock.skuCount), to: "/items" });
+    if (showStockValue && stock.onHandValue != null) {
+      stats.push({
+        key: "onHandValue",
+        title: t("admin.dashboard.stat.onHandValue"),
+        value: money(stock.onHandValue),
+        to: "/items",
+      });
+    }
+    stats.push({
+      key: "belowReorder",
+      title: t("common.status.belowReorder"),
+      value: String(stock.belowReorder),
+      to: "/items?stock=low",
+      tone: stock.belowReorder > 0 ? "critical" : undefined,
+    });
+    if (showStockValue && stock.inTransitValue != null) {
+      stats.push({
+        key: "inTransitValue",
+        title: t("admin.dashboard.stat.inTransitValue"),
+        value: money(stock.inTransitValue),
+        to: "/items",
+      });
+    }
+    stats.push({
+      key: "zeroStock",
+      title: t("admin.dashboard.stat.zeroStock"),
+      value: String(stock.zeroStock),
+      to: "/items?stock=zero",
+    });
   }
   if (scope.inbound) {
     stats.push({
+      key: "todayInbound",
       title: t("admin.dashboard.stat.todayInbound"),
       value: `${qty(movement.todayInbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.todayInboundDocs })}`,
+      to: "/documents?type=inbound",
     });
   }
   if (scope.outbound) {
     stats.push({
+      key: "todayOutbound",
       title: t("admin.dashboard.stat.todayOutbound"),
       value: `${qty(movement.todayOutbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.todayOutboundDocs })}`,
+      to: "/documents?type=outbound",
     });
   }
   if (scope.adjust) {
     stats.push({
+      key: "todayAdjust",
       title: t("admin.dashboard.stat.todayAdjust"),
       value: `${movement.todayAdjustDocs} ${t("admin.dashboard.stat.docsUnit")}`,
+      to: "/documents?type=adjust",
     });
   }
   if (scope.inbound) {
     stats.push({
+      key: "periodInbound",
       title: t("admin.dashboard.stat.periodInbound"),
       value: `${qty(movement.periodInbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.periodInboundDocs })}`,
+      to: "/documents?type=inbound",
     });
   }
   if (scope.outbound) {
     stats.push({
+      key: "periodOutbound",
       title: t("admin.dashboard.stat.periodOutbound"),
       value: `${qty(movement.periodOutbound)} ${t("admin.dashboard.stat.docsSuffix", { n: movement.periodOutboundDocs })}`,
+      to: "/documents?type=outbound",
     });
   }
   if (data.ai) {
     stats.push({
+      key: "ai",
       title: t("admin.dashboard.stat.aiConversations"),
       value: `${data.ai.conversations} ${t("admin.dashboard.stat.aiDocsSuffix", { n: data.ai.documents })}`,
+      to: "/ai",
     });
   }
   if (data.people) {
     stats.push({
+      key: "people",
       title: t("admin.dashboard.stat.enabledPeople"),
       value: `${data.people.enabled} ${t("admin.dashboard.stat.peopleSuffix", { n: data.people.total })}`,
+      to: "/org/members",
+    });
+  }
+
+  const chartCards: Array<{ key: string; node: ReactNode }> = [];
+  if (showMovement) {
+    chartCards.push({
+      key: "movement",
+      node: (
+        <Card>
+          <BlockStack gap="300">
+            <Text as="h2" variant="headingSm">
+              {t("admin.dashboard.chart.movement")}
+            </Text>
+            <TrendChart points={movement.trend} series={trendSeries} t={t} />
+          </BlockStack>
+        </Card>
+      ),
+    });
+  }
+  if (stock) {
+    chartCards.push(
+      {
+        key: "health",
+        node: (
+          <Card>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingSm">
+                {t("admin.dashboard.chart.health")}
+              </Text>
+              <Donut
+                rows={stock.health.map((row) => ({
+                  name: t(`admin.dashboard.health.${row.key}`),
+                  value: row.count,
+                  color: healthColor[row.key] ?? "#8aa399",
+                  text: t("admin.dashboard.chart.countUnit", { n: row.count }),
+                }))}
+                emptyText={t("admin.dashboard.empty.items")}
+              />
+            </BlockStack>
+          </Card>
+        ),
+      },
+    );
+    if (showStockValue && stock.top.length) {
+      chartCards.push({
+        key: "topValue",
+        node: (
+          <Card>
+            <BlockStack gap="300">
+              <Text as="h2" variant="headingSm">
+                {t("admin.dashboard.chart.topValue")}
+              </Text>
+              <RankBars
+                rows={stock.top.map((item) => ({ label: item.sku, hint: item.name, value: item.value, text: money(item.value) }))}
+                emptyText={t("admin.dashboard.empty.value")}
+              />
+            </BlockStack>
+          </Card>
+        ),
+      });
+    }
+    chartCards.push({
+      key: "demand",
+      node: (
+        <Card>
+          <BlockStack gap="300">
+            <Text as="h2" variant="headingSm">
+              {t("admin.dashboard.chart.demand")}
+            </Text>
+            <TrendChart
+              points={stock.demand}
+              series={[{ key: "demand", name: t("admin.dashboard.series.demand"), color: "#1f6b4a" }]}
+              emptyText={t("admin.dashboard.empty.demand")}
+              t={t}
+            />
+          </BlockStack>
+        </Card>
+      ),
     });
   }
 
   return (
     <Page
+      fullWidth
       title={hello(user?.displayName ?? t("admin.dashboard.fallbackName"), t)}
       subtitle={`${scope.superAdmin ? t("common.role.superAdmin") : scope.admin ? t("common.role.admin") : t("common.role.member")} · ${
         grants.join(locale === "en" ? ", " : "、") || t("admin.dashboard.noPermission")
@@ -215,81 +329,44 @@ export function DashboardPage() {
       secondaryActions={[{ content: t("common.refresh"), loading: refreshing, onAction: () => void refresh() }]}
     >
       <BlockStack gap="400">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map((stat) => (
-            <Card key={stat.title}>
-              <BlockStack gap="100">
-                <Text as="p" tone="subdued" variant="bodySm">
-                  {stat.title}
-                </Text>
-                <Text as="p" variant="headingLg" tone={stat.tone}>
-                  {stat.value}
-                </Text>
-              </BlockStack>
-            </Card>
-          ))}
-        </div>
+        {stats.length ? (
+          <div className="dashboard-stats">
+            {stats.map((stat) => (
+              <button
+                key={stat.key}
+                type="button"
+                className="dashboard-stat-card"
+                onClick={() => navigate(stat.to)}
+              >
+                <Card>
+                  <BlockStack gap="100">
+                    <Text as="p" tone="subdued" variant="bodySm">
+                      {stat.title}
+                    </Text>
+                    <Text as="p" variant="headingLg" tone={stat.tone}>
+                      {stat.value}
+                    </Text>
+                  </BlockStack>
+                </Card>
+              </button>
+            ))}
+          </div>
+        ) : null}
 
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {showMovement ? (
-            <Card>
-              <BlockStack gap="300">
-                <Text as="h2" variant="headingSm">
-                  {t("admin.dashboard.chart.movement")}
-                </Text>
-                <TrendChart points={movement.trend} series={trendSeries} t={t} />
-              </BlockStack>
-            </Card>
-          ) : null}
-          {stock ? (
-            <Card>
-              <BlockStack gap="300">
-                <Text as="h2" variant="headingSm">
-                  {t("admin.dashboard.chart.health")}
-                </Text>
-                <Donut
-                  rows={stock.health.map((row) => ({
-                    name: t(`admin.dashboard.health.${row.key}`),
-                    value: row.count,
-                    color: healthColor[row.key] ?? "#8aa399",
-                    text: t("admin.dashboard.chart.countUnit", { n: row.count }),
-                  }))}
-                  emptyText={t("admin.dashboard.empty.items")}
-                />
-              </BlockStack>
-            </Card>
-          ) : null}
-          {stock ? (
-            <Card>
-              <BlockStack gap="300">
-                <Text as="h2" variant="headingSm">
-                  {t("admin.dashboard.chart.topValue")}
-                </Text>
-                <RankBars
-                  rows={stock.top.map((item) => ({ label: item.sku, hint: item.name, value: item.value, text: money(item.value) }))}
-                  emptyText={t("admin.dashboard.empty.value")}
-                />
-              </BlockStack>
-            </Card>
-          ) : null}
-          {stock ? (
-            <Card>
-              <BlockStack gap="300">
-                <Text as="h2" variant="headingSm">
-                  {t("admin.dashboard.chart.demand")}
-                </Text>
-                <TrendChart
-                  points={stock.demand}
-                  series={[{ key: "demand", name: t("admin.dashboard.series.demand"), color: "#1f6b4a" }]}
-                  emptyText={t("admin.dashboard.empty.demand")}
-                  t={t}
-                />
-              </BlockStack>
-            </Card>
-          ) : null}
-        </div>
+        {chartCards.length ? (
+          <div className="dashboard-charts">
+            {chartCards.map((card, index) => {
+              const orphan = chartCards.length % 2 === 1 && index === chartCards.length - 1;
+              return (
+                <div key={card.key} className={orphan ? "dashboard-charts__item dashboard-charts__item--full" : "dashboard-charts__item"}>
+                  {card.node}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
 
-        <div className={stock ? "grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(280px,420px)_minmax(0,1fr)]" : "grid grid-cols-1 items-start gap-3"}>
+        <div className="dashboard-bottom">
           <Card>
             <BlockStack gap="300">
               <InlineStack align="space-between" blockAlign="center">
@@ -310,69 +387,71 @@ export function DashboardPage() {
                   {t("admin.dashboard.suggestions.title")}
                 </Text>
               </div>
-              <IndexTable
-                resourceName={{
-                  singular: t("admin.items.resource.singular"),
-                  plural: t("admin.items.resource.plural"),
-                }}
-                itemCount={stock.suggestions?.length ?? 0}
-                selectable={false}
-                headings={[
-                  { title: t("common.col.sku") },
-                  { title: t("common.col.name") },
-                  { title: t("common.col.abc") },
-                  { title: t("common.col.onHand"), alignment: "end" },
-                  { title: t("common.col.inTransit"), alignment: "end" },
-                  { title: t("common.col.reorderPoint"), alignment: "end" },
-                  { title: t("common.col.gap"), alignment: "end" },
-                  { title: t("common.col.suggestedQty"), alignment: "end" },
-                ]}
-                emptyState={<EmptySearchResult title={t("admin.dashboard.suggestions.empty")} withIllustration />}
-              >
-                {(stock.suggestions ?? []).map((row, index) => (
-                  <IndexTable.Row
-                    id={row.id}
-                    key={row.id}
-                    position={index}
-                    onClick={() => navigate(`/items/${row.id}`)}
-                  >
-                    <IndexTable.Cell>
-                      <Text as="span" fontWeight="semibold">
-                        {row.sku}
-                      </Text>
-                    </IndexTable.Cell>
-                    <IndexTable.Cell>{row.name}</IndexTable.Cell>
-                    <IndexTable.Cell>
-                      <Badge>{row.abcClass}</Badge>
-                    </IndexTable.Cell>
-                    <IndexTable.Cell>
-                      <Text as="span" alignment="end" numeric>
-                        {qty(row.onHand)}
-                      </Text>
-                    </IndexTable.Cell>
-                    <IndexTable.Cell>
-                      <Text as="span" alignment="end" numeric>
-                        {qty(row.inTransit)}
-                      </Text>
-                    </IndexTable.Cell>
-                    <IndexTable.Cell>
-                      <Text as="span" alignment="end" numeric>
-                        {qty(row.reorderPoint)}
-                      </Text>
-                    </IndexTable.Cell>
-                    <IndexTable.Cell>
-                      <Text as="span" alignment="end" numeric>
-                        {qty(row.gap)}
-                      </Text>
-                    </IndexTable.Cell>
-                    <IndexTable.Cell>
-                      <Text as="span" alignment="end" numeric>
-                        {qty(row.eoq)}
-                      </Text>
-                    </IndexTable.Cell>
-                  </IndexTable.Row>
-                ))}
-              </IndexTable>
+              <div className="dashboard-suggestions-scroll">
+                <IndexTable
+                  resourceName={{
+                    singular: t("admin.items.resource.singular"),
+                    plural: t("admin.items.resource.plural"),
+                  }}
+                  itemCount={stock.suggestions?.length ?? 0}
+                  selectable={false}
+                  headings={[
+                    { title: t("common.col.sku") },
+                    { title: t("common.col.name") },
+                    { title: t("common.col.abc") },
+                    { title: t("common.col.onHand"), alignment: "end" },
+                    { title: t("common.col.inTransit"), alignment: "end" },
+                    { title: t("common.col.reorderPoint"), alignment: "end" },
+                    { title: t("common.col.gap"), alignment: "end" },
+                    { title: t("common.col.suggestedQty"), alignment: "end" },
+                  ]}
+                  emptyState={<EmptySearchResult title={t("admin.dashboard.suggestions.empty")} withIllustration />}
+                >
+                  {(stock.suggestions ?? []).map((row, index) => (
+                    <IndexTable.Row
+                      id={row.id}
+                      key={row.id}
+                      position={index}
+                      onClick={() => navigate(`/items/${row.id}`)}
+                    >
+                      <IndexTable.Cell>
+                        <Text as="span" fontWeight="semibold">
+                          {row.sku}
+                        </Text>
+                      </IndexTable.Cell>
+                      <IndexTable.Cell>{row.name}</IndexTable.Cell>
+                      <IndexTable.Cell>
+                        <Badge>{row.abcClass}</Badge>
+                      </IndexTable.Cell>
+                      <IndexTable.Cell>
+                        <Text as="span" alignment="end" numeric>
+                          {qty(row.onHand)}
+                        </Text>
+                      </IndexTable.Cell>
+                      <IndexTable.Cell>
+                        <Text as="span" alignment="end" numeric>
+                          {qty(row.inTransit)}
+                        </Text>
+                      </IndexTable.Cell>
+                      <IndexTable.Cell>
+                        <Text as="span" alignment="end" numeric>
+                          {qty(row.reorderPoint)}
+                        </Text>
+                      </IndexTable.Cell>
+                      <IndexTable.Cell>
+                        <Text as="span" alignment="end" numeric>
+                          {qty(row.gap)}
+                        </Text>
+                      </IndexTable.Cell>
+                      <IndexTable.Cell>
+                        <Text as="span" alignment="end" numeric>
+                          {qty(row.eoq)}
+                        </Text>
+                      </IndexTable.Cell>
+                    </IndexTable.Row>
+                  ))}
+                </IndexTable>
+              </div>
             </Card>
           ) : null}
         </div>

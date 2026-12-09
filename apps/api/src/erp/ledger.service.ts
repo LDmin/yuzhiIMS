@@ -1,10 +1,12 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { AccountCategory, Prisma } from "../generated/prisma/client";
+import { requireCompanyId, type TenantScope } from "../company/tenant";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
 import { shanghaiDay } from "./dates";
 import { money } from "./money";
 import { nextDocNo } from "./numbering";
+import { AuditService } from "./audit.service";
 
 export const CHART = [
   { code: "1002", name: "银行存款", category: "asset" },
@@ -25,6 +27,7 @@ export interface JournalLineInput {
 }
 
 export interface PostJournalInput {
+  companyId: string;
   date: Date;
   sourceType: string;
   sourceId: string;
@@ -33,19 +36,38 @@ export interface PostJournalInput {
 }
 
 /**
+ * 确认目标公司在指定日期所在年月有打开的会计期间。
+ */
+export async function assertOpenFiscalPeriod(
+  tx: Prisma.TransactionClient | PrismaService,
+  companyId: string,
+  date: Date = new Date(),
+) {
+  const day = shanghaiDay(date);
+  const year = Number(day.slice(0, 4));
+  const month = Number(day.slice(5, 7));
+  const period = await tx.fiscalPeriod.findUnique({
+    where: { companyId_year_month: { companyId, year, month } },
+  });
+  if (!period || period.status !== "open") throw new BadRequestException("会计期间未打开");
+  return period;
+}
+
+/**
  * 科目、期间和凭证。业务事件在同一事务里调用过账。
  */
 @Injectable()
 export class LedgerService {
   /**
-   * 注入数据库客户端。
-   * @param prisma 数据库客户端
+   * 注入数据库与审计。
    */
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * 补齐小企业常用科目。
-   * @param tx 当前事务或客户端
    */
   async ensureAccounts(tx: Prisma.TransactionClient | PrismaService = this.prisma) {
     for (const account of CHART) {
@@ -58,55 +80,73 @@ export class LedgerService {
   }
 
   /**
-   * 打开一个会计期间。已关闭的期间不能重新打开。
-   * @param year 年
-   * @param month 月
-   * @returns 期间
+   * 打开本公司一个会计期间。已关闭的期间不能重新打开。
    */
-  async openPeriod(year: number, month: number) {
-    const existing = await this.prisma.fiscalPeriod.findUnique({ where: { year_month: { year, month } } });
+  async openPeriod(year: number, month: number, scope?: TenantScope, actorId?: string) {
+    const companyId = requireCompanyId(scope);
+    const existing = await this.prisma.fiscalPeriod.findUnique({
+      where: { companyId_year_month: { companyId, year, month } },
+    });
     if (existing?.status === "closed") throw new BadRequestException("已关闭的期间不能重新打开");
-    return this.prisma.fiscalPeriod.upsert({
-      where: { year_month: { year, month } },
-      create: { year, month, status: "open" },
+    const row = await this.prisma.fiscalPeriod.upsert({
+      where: { companyId_year_month: { companyId, year, month } },
+      create: { companyId, year, month, status: "open" },
       update: {},
     });
+    await this.audit.write(this.prisma, {
+      companyId,
+      actorId,
+      action: "period.open",
+      entityType: "fiscal_period",
+      entityId: row.id,
+      after: { year, month, status: "open" },
+    });
+    return row;
   }
 
   /**
-   * 关闭一个会计期间。
-   * @param year 年
-   * @param month 月
-   * @returns 期间
+   * 关闭本公司一个会计期间。
    */
-  async closePeriod(year: number, month: number) {
-    const existing = await this.prisma.fiscalPeriod.findUnique({ where: { year_month: { year, month } } });
+  async closePeriod(year: number, month: number, scope?: TenantScope, actorId?: string) {
+    const companyId = requireCompanyId(scope);
+    const existing = await this.prisma.fiscalPeriod.findUnique({
+      where: { companyId_year_month: { companyId, year, month } },
+    });
     if (!existing) throw new BadRequestException("会计期间不存在");
-    return this.prisma.fiscalPeriod.update({ where: { id: existing.id }, data: { status: "closed" } });
+    const row = await this.prisma.fiscalPeriod.update({
+      where: { id: existing.id },
+      data: { status: "closed" },
+    });
+    await this.audit.write(this.prisma, {
+      companyId,
+      actorId,
+      action: "period.close",
+      entityType: "fiscal_period",
+      entityId: row.id,
+      before: { status: "open" },
+      after: { year, month, status: "closed" },
+    });
+    return row;
   }
 
   /**
-   * 列出会计期间。
-   * @returns 期间列表
+   * 列出本公司会计期间。
    */
-  async periods() {
-    const rows = await this.prisma.fiscalPeriod.findMany({ orderBy: [{ year: "desc" }, { month: "desc" }] });
+  async periods(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const rows = await this.prisma.fiscalPeriod.findMany({
+      where: { companyId },
+      orderBy: [{ year: "desc" }, { month: "desc" }],
+    });
     return rows.map((row) => ({ id: row.id, year: row.year, month: row.month, status: row.status }));
   }
 
   /**
    * 写一张借贷平衡的凭证。期间未打开时拒绝。
-   * @param tx 当前事务
-   * @param input 日期、来源和分录
-   * @returns 凭证
    */
   async post(tx: Prisma.TransactionClient, input: PostJournalInput) {
     await this.ensureAccounts(tx);
-    const day = shanghaiDay(input.date);
-    const year = Number(day.slice(0, 4));
-    const month = Number(day.slice(5, 7));
-    const period = await tx.fiscalPeriod.findUnique({ where: { year_month: { year, month } } });
-    if (!period || period.status !== "open") throw new BadRequestException("会计期间未打开");
+    const period = await assertOpenFiscalPeriod(tx, input.companyId, input.date);
     const lines = input.lines
       .map((line) => ({ code: line.code, debit: money(line.debit), credit: money(line.credit) }))
       .filter((line) => line.debit !== 0 || line.credit !== 0);
@@ -139,19 +179,15 @@ export class LedgerService {
 
   /**
    * 按原凭证写一张红字凭证。
-   * @param tx 当前事务
-   * @param sourceType 原业务类型
-   * @param sourceId 原业务主键
-   * @param date 红冲日期
-   * @returns 红字凭证；原来没有凭证时为空
    */
-  async reverse(tx: Prisma.TransactionClient, sourceType: string, sourceId: string, date: Date) {
+  async reverse(tx: Prisma.TransactionClient, companyId: string, sourceType: string, sourceId: string, date: Date) {
     const entry = await tx.journalEntry.findUnique({
       where: { sourceType_sourceId: { sourceType, sourceId } },
       include: { lines: { include: { account: true } } },
     });
     if (!entry) return null;
     return this.post(tx, {
+      companyId,
       date,
       sourceType: `${sourceType}_reverse`,
       sourceId,
@@ -166,7 +202,6 @@ export class LedgerService {
 
   /**
    * 科目余额表。
-   * @returns 各科目借贷合计
    */
   async trialBalance() {
     const accounts = await this.prisma.glAccount.findMany({
@@ -182,7 +217,6 @@ export class LedgerService {
 
   /**
    * 资产负债表。利润作为权益，使资产等于负债加权益。
-   * @returns 资产、负债和利润
    */
   async balanceSheet() {
     const rows = await this.trialBalance();
@@ -215,7 +249,6 @@ export class LedgerService {
 
   /**
    * 利润表。
-   * @returns 收入、费用和利润
    */
   async incomeStatement() {
     const rows = await this.trialBalance();
@@ -232,7 +265,6 @@ export class LedgerService {
 
   /**
    * 最近凭证，只读。
-   * @returns 凭证及分录
    */
   async journals() {
     const rows = await this.prisma.journalEntry.findMany({

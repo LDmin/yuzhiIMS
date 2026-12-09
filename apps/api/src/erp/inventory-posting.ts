@@ -3,6 +3,7 @@ import { DocSourceType, Prisma, StockDocSource, StockDocType } from "../generate
 import { num } from "../common/numbers";
 import { assertLocationQty, balanceQty, lockBalance, lockLocationBalance, resolveLocation } from "./balance";
 import { recordSalesDemand } from "./demand";
+import { assertOpenFiscalPeriod } from "./ledger.service";
 import { movingAverage, unitCostOf } from "./money";
 import { nextDocNo } from "./numbering";
 
@@ -46,14 +47,20 @@ export interface PostDocumentTxInput {
 export async function postStockDocument(tx: Prisma.TransactionClient, input: PostDocumentTxInput) {
   if (!input.lines.length) throw new BadRequestException("至少需要一行明细");
   const prefix = input.type === "inbound" ? "IN" : input.type === "outbound" ? "OUT" : "ADJ";
+  const warehouse = await tx.warehouse.findUnique({ where: { id: input.warehouseId }, select: { companyId: true } });
+  if (!warehouse) throw new NotFoundException("仓库不存在");
+  await assertOpenFiscalPeriod(tx, warehouse.companyId);
   const resolved = [];
   for (const line of input.lines) {
     if (!Number.isFinite(line.qty) || line.qty === 0) throw new BadRequestException("数量必须是非 0 数字");
     if (input.type !== "adjust" && line.qty <= 0) throw new BadRequestException("入库和出库数量必须大于 0");
     const item = line.itemId
       ? await tx.item.findUnique({ where: { id: line.itemId } })
-      : await tx.item.findUnique({ where: { sku: line.sku } });
+      : line.sku
+        ? await tx.item.findUnique({ where: { companyId_sku: { companyId: warehouse.companyId, sku: line.sku } } })
+        : null;
     if (!item) throw new NotFoundException(`物料不存在：${line.sku ?? line.itemId}`);
+    if (item.companyId !== warehouse.companyId) throw new BadRequestException("物料不属于仓库所在公司");
     const location = await resolveLocation(tx, input.warehouseId, {
       locationId: line.locationId,
       locationCode: line.locationCode,

@@ -1,8 +1,10 @@
 import { Injectable } from "@nestjs/common";
+import { requireCompanyId, type TenantScope } from "../company/tenant";
 import { Prisma } from "../generated/prisma/client";
 import { PrismaService } from "../prisma/prisma.module";
 
 export interface AuditWriteInput {
+  companyId?: string | null;
   actorId?: string | null;
   action: string;
   entityType: string;
@@ -18,18 +20,16 @@ export interface AuditWriteInput {
 export class AuditService {
   /**
    * 注入数据库客户端。
-   * @param prisma 数据库客户端
    */
   constructor(private readonly prisma: PrismaService) {}
 
   /**
    * 在当前事务里写一条审计记录。
-   * @param tx 当前事务或客户端
-   * @param input 操作人、动作和前后快照
    */
   async write(tx: Prisma.TransactionClient | PrismaService, input: AuditWriteInput) {
     await tx.auditLog.create({
       data: {
+        companyId: input.companyId ?? null,
         actorId: input.actorId ?? null,
         action: input.action,
         entityType: input.entityType,
@@ -41,13 +41,15 @@ export class AuditService {
   }
 
   /**
-   * 最近的审计记录，可按单据类型过滤。
-   * @param entityType 实体类型，缺省全部
-   * @returns 审计列表
+   * 最近的审计记录，按本公司过滤。
    */
-  async list(entityType?: string) {
+  async list(entityType?: string, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.auditLog.findMany({
-      where: entityType ? { entityType } : undefined,
+      where: {
+        companyId,
+        ...(entityType ? { entityType } : {}),
+      },
       orderBy: { createdAt: "desc" },
       take: 100,
       include: { actor: true },
@@ -60,7 +62,7 @@ export class AuditService {
       before: row.before,
       after: row.after,
       createdAt: row.createdAt.toISOString(),
-      actor: row.actor ? { id: row.actor.id, username: row.actor.username, displayName: row.actor.displayName } : null,
+      actor: row.actor ? { id: row.actor.id, phone: row.actor.phone, displayName: row.actor.displayName } : null,
     }));
   }
 }

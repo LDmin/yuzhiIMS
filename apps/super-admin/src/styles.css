@@ -1,0 +1,261 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    margin: 0;
+  }
+}
+
+@keyframes live-pulse {
+  70% {
+    box-shadow: 0 0 0 8px rgb(0 128 96 / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(0 128 96 / 0);
+  }
+}
+
+@keyframes live-flash {
+  from {
+    background: #eaf4f0;
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.live-dot {
+  animation: live-pulse 1.6s infinite;
+}
+
+.live-row-flash {
+  animation: live-flash 1.2s ease-out;
+}
+
+/* 产品列表：搜索条独立于表格，视图、条件和关键字在同一条圆角框里。 */
+.product-search {
+  margin-bottom: var(--p-space-300);
+}
+
+.product-search__bar {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--p-space-200) 0 var(--p-space-300);
+  border: var(--p-border-width-025) solid var(--p-color-border);
+  border-radius: var(--p-border-radius-200);
+  background: var(--p-color-bg-surface);
+}
+
+.product-search__bar > div:last-child {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.product-search__bar:focus-within {
+  border-color: var(--p-color-border-focus);
+  box-shadow: 0 0 0 1px var(--p-color-border-focus);
+}
+
+.product-search__view {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--p-space-050);
+  margin-right: var(--p-space-200);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--p-color-text);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.product-search__view .Polaris-Icon {
+  width: 16px;
+  height: 16px;
+}
+
+.product-search__field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--p-space-150);
+  min-width: 0;
+  min-height: 32px;
+}
+
+.product-search__input {
+  flex: 1;
+  min-width: 6rem;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--p-color-text);
+  font: inherit;
+  line-height: 1.4;
+}
+
+.product-search__input::placeholder {
+  color: var(--p-color-text-secondary);
+}
+
+.product-search__token {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p-space-100);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--p-color-text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.product-search__token-value {
+  max-width: 16rem;
+  overflow: hidden;
+  padding: 0 var(--p-space-150);
+  border-radius: var(--p-border-radius-150);
+  background: var(--p-color-bg-fill-info-secondary);
+  color: var(--p-color-text-info);
+  text-overflow: ellipsis;
+}
+
+.product-search__clear {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: var(--p-space-100);
+  border: var(--p-border-width-025) solid var(--p-color-border);
+  border-radius: var(--p-border-radius-full);
+  padding: 0;
+  background: transparent;
+  color: var(--p-color-icon-secondary);
+  cursor: pointer;
+}
+
+.product-search__clear .Polaris-Icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* AI 页外壳：Shopify 卡片的圆角、描边和标题。不包到右侧对话内部。 */
+.ai-shell {
+  overflow: hidden;
+  background: var(--p-color-bg-surface);
+  border-radius: var(--p-border-radius-300);
+  box-shadow: var(--p-shadow-100), var(--p-shadow-bevel-100);
+}
+
+.ai-shell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--p-space-100) var(--p-space-400);
+  padding: var(--p-space-400);
+  border-bottom: var(--p-border-width-025) solid var(--p-color-border);
+  font-family: var(--p-font-family-sans);
+}
+
+.ai-shell-head h1 {
+  margin: 0;
+  color: var(--p-color-text);
+  font-size: var(--p-font-size-350);
+  font-weight: var(--p-font-weight-semibold);
+  line-height: var(--p-font-line-height-500);
+}
+
+.ai-shell-head p {
+  margin: 0;
+  color: var(--p-color-text-secondary);
+  font-size: var(--p-font-size-300);
+  font-weight: var(--p-font-weight-regular);
+  line-height: var(--p-font-line-height-400);
+  white-space: nowrap;
+}
+
+/* AI 页左侧会话栏。只覆盖列表和「新对话」，不碰到右侧对话。 */
+.ai-rail .ant-conversations {
+  gap: var(--p-space-100);
+  padding: 0;
+  font-family: var(--p-font-family-sans);
+  background: transparent;
+}
+
+.ai-rail .ant-conversations-creation {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: 1.75rem;
+  margin: 0 0 var(--p-space-200);
+  padding: 0 var(--p-space-300);
+  border: none;
+  border-radius: var(--p-border-radius-200);
+  background: var(--p-color-bg-fill);
+  color: var(--p-color-text);
+  font-size: var(--p-font-size-300);
+  font-weight: var(--p-font-weight-medium);
+  line-height: 1;
+  box-shadow: var(--p-shadow-button);
+}
+
+.ai-rail .ant-conversations-creation-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  font-size: var(--p-font-size-300);
+}
+
+.ai-rail .ant-conversations-creation-icon svg {
+  display: block;
+}
+
+.ai-rail .ant-conversations-creation:not(.ant-conversations-creation-disabled):hover {
+  background: var(--p-color-bg-fill-hover);
+  color: var(--p-color-text);
+}
+
+.ai-rail .ant-conversations-list {
+  gap: var(--p-space-100);
+}
+
+.ai-rail .ant-conversations-item {
+  height: 2rem;
+  min-height: 2rem;
+  gap: var(--p-space-200);
+  padding: 0 var(--p-space-200);
+  border-radius: var(--p-border-radius-200);
+}
+
+.ai-rail .ant-conversations-item:not(.ant-conversations-item-disabled):hover {
+  background: var(--p-color-bg-surface-hover);
+}
+
+.ai-rail .ant-conversations-item-active,
+.ai-rail .ant-conversations-item-active:hover {
+  background: var(--p-color-bg-surface-selected);
+}
+
+.ai-rail .ant-conversations-label {
+  color: var(--p-color-text);
+  font-size: var(--p-font-size-325);
+  font-weight: var(--p-font-weight-regular);
+  line-height: var(--p-font-line-height-500);
+}
+
+.ai-rail .ant-conversations-item-active .ant-conversations-label {
+  font-weight: var(--p-font-weight-medium);
+}
+
+.ai-rail .ant-conversations-menu-icon {
+  color: var(--p-color-icon-secondary);
+}

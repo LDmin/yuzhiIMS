@@ -1,4 +1,4 @@
-import { Banner, BlockStack, Box, Button, Card, Form, FormLayout, Page, Text, TextField } from "@shopify/polaris";
+import { Banner, BlockStack, Button, Card, Form, FormLayout, Page, Text, TextField } from "@shopify/polaris";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -8,28 +8,28 @@ import { login } from "../services/auth";
 import { useInlineToast } from "../toast";
 
 /**
- * 前台登录页。
+ * 前台登录页（手机号）。
  */
 export function LoginPage() {
   const navigate = useNavigate();
   const { t } = useI18n();
   const inline = useInlineToast();
-  const [username, setUsername] = useState("viewer");
-  const [password, setPassword] = useState("viewer123");
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const loginMutation = useMutation({
-    mutationFn: (input: { username: string; password: string }) => login(input.username, input.password),
+    mutationFn: (input: { phone: string; password: string }) => login(input.phone, input.password),
   });
 
   const onSubmit = useCallback(async () => {
     inline.clear();
     try {
-      const result = await loginMutation.mutateAsync({ username, password });
+      const result = await loginMutation.mutateAsync({ phone, password });
       setSession(result.accessToken, result.user);
       navigate("/");
     } catch (error) {
       inline.error(error instanceof Error ? error.message : t("common.loginFailed"));
     }
-  }, [username, password, navigate, t, inline, loginMutation]);
+  }, [phone, password, navigate, t, inline, loginMutation]);
 
   return (
     <div
@@ -61,10 +61,10 @@ export function LoginPage() {
                   </Banner>
                 ) : null}
                 <TextField
-                  label={t("common.username")}
-                  value={username}
-                  onChange={setUsername}
-                  autoComplete="username"
+                  label={t("common.phone")}
+                  value={phone}
+                  onChange={setPhone}
+                  autoComplete="tel"
                 />
                 <TextField
                   label={t("common.password")}
@@ -78,16 +78,6 @@ export function LoginPage() {
                 </Button>
               </FormLayout>
             </Form>
-            <Box paddingBlockStart="200">
-              <Banner tone="info" title={t("common.demoAccounts")}>
-                <BlockStack gap="100">
-                  <Text as="p">{t("web.login.demo.viewer")}</Text>
-                  <Text as="p">{t("web.login.demo.admin")}</Text>
-                  <Text as="p">{t("web.login.demo.superAdmin")}</Text>
-                  <Text as="p">{t("web.login.demo.member")}</Text>
-                </BlockStack>
-              </Banner>
-            </Box>
           </BlockStack>
         </Card>
       </Page>

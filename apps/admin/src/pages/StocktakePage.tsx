@@ -1,6 +1,25 @@
-import { Button, Card, FormLayout, IndexTable, InlineStack, Page, Select, Tabs, Text, TextField } from "@shopify/polaris";
+import {
+  Box,
+  Button,
+  Card,
+  EmptySearchResult,
+  FormLayout,
+  IndexFilters,
+  IndexFiltersMode,
+  IndexTable,
+  InlineStack,
+  Page,
+  Pagination,
+  Select,
+  Tabs,
+  Text,
+  TextField,
+  useSetIndexFiltersMode,
+  type IndexFiltersProps,
+  type TabProps,
+} from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import {
@@ -16,6 +35,19 @@ import {
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
+type StocktakeSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
+type StocktakeStatusTab = "all" | "draft" | "counting" | "posted" | "cancelled";
+
+const PAGE_SIZE = 50;
+const STATUS_TABS: StocktakeStatusTab[] = ["all", "draft", "counting", "posted", "cancelled"];
+
+function stocktakeStatusLabel(t: (key: string) => string, status: string) {
+  if (status === "draft" || status === "counting" || status === "posted" || status === "cancelled") {
+    return t(`admin.stocktake.status.${status}`);
+  }
+  return status;
+}
+
 /**
  * 盘点录入与仓级/库位/流水对账。
  */
@@ -27,6 +59,12 @@ export function StocktakePage() {
   const [warehouseId, setWarehouseId] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, string>>({});
+
+  const [search, setSearch] = useState("");
+  const [selectedStatusTab, setSelectedStatusTab] = useState(0);
+  const [sortSelected, setSortSelected] = useState<StocktakeSort[]>(["createdAt desc"]);
+  const [page, setPage] = useState(1);
+  const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
 
   const warehouses = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });
   const stocktakes = useQuery({ queryKey: queryKeys.stocktakes, queryFn: listStocktakes });
@@ -42,6 +80,57 @@ export function StocktakePage() {
   const warehouseOptions = useMemo(
     () => (warehouses.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.id })),
     [warehouses.data],
+  );
+
+  const statusTabs: TabProps[] = useMemo(
+    () =>
+      STATUS_TABS.map((status) => ({
+        id: status,
+        content: status === "all" ? t("admin.list.tab.all") : stocktakeStatusLabel(t, status),
+        badge: String(status === "all" ? rows.length : rows.filter((row) => row.status === status).length),
+      })),
+    [rows, t],
+  );
+
+  const filteredRows = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    const status = STATUS_TABS[selectedStatusTab] ?? "all";
+    let next = status === "all" ? rows : rows.filter((row) => row.status === status);
+    if (keyword) {
+      next = next.filter((row) =>
+        `${row.docNo} ${row.warehouse.code} ${row.warehouse.name} ${row.note ?? ""}`.toLowerCase().includes(keyword),
+      );
+    }
+    const [sort] = sortSelected;
+    const [field, direction] = (sort ?? "createdAt desc").split(" ") as ["createdAt" | "docNo", "asc" | "desc"];
+    const factor = direction === "desc" ? -1 : 1;
+    return [...next].sort((left, right) => {
+      if (field === "createdAt") {
+        return (new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()) * factor;
+      }
+      return left.docNo.localeCompare(right.docNo, undefined, { sensitivity: "base" }) * factor;
+    });
+  }, [rows, search, selectedStatusTab, sortSelected]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, selectedStatusTab, sortSelected]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredRows.slice(start, start + PAGE_SIZE);
+  }, [filteredRows, currentPage]);
+
+  const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
+    () => [
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
+    ],
+    [t],
   );
 
   const refresh = () => {
@@ -124,8 +213,35 @@ export function StocktakePage() {
           </Card>
           <div style={{ height: 16 }} />
           <Card padding="0">
+            <IndexFilters
+              queryValue={search}
+              queryPlaceholder={t("admin.stocktake.searchPlaceholder")}
+              onQueryChange={setSearch}
+              onQueryClear={() => setSearch("")}
+              cancelAction={{
+                onAction: () => {
+                  setSearch("");
+                  setMode(IndexFiltersMode.Default);
+                },
+                disabled: false,
+                loading: false,
+              }}
+              tabs={statusTabs}
+              selected={selectedStatusTab}
+              onSelect={setSelectedStatusTab}
+              canCreateNewView={false}
+              filters={[]}
+              appliedFilters={[]}
+              onClearAll={() => setSearch("")}
+              mode={mode}
+              setMode={setMode}
+              sortOptions={sortOptions}
+              sortSelected={sortSelected}
+              onSort={(value) => setSortSelected(value as StocktakeSort[])}
+              loading={stocktakes.isFetching}
+            />
             <IndexTable
-              itemCount={rows.length}
+              itemCount={filteredRows.length}
               selectable={false}
               headings={[
                 { title: t("admin.orders.col.docNo") },
@@ -134,12 +250,19 @@ export function StocktakePage() {
                 { title: t("common.actions") },
               ]}
               loading={stocktakes.isLoading}
+              emptyState={
+                <EmptySearchResult title={t("admin.list.empty.title")} description={t("admin.list.empty.body")} withIllustration />
+              }
             >
-              {rows.map((row, index) => (
+              {pageRows.map((row, index) => (
                 <IndexTable.Row id={row.id} key={row.id} position={index} selected={row.id === activeId}>
-                  <IndexTable.Cell>{row.docNo}</IndexTable.Cell>
+                  <IndexTable.Cell>
+                    <Text as="span" variant="bodyMd" fontWeight="semibold">
+                      {row.docNo}
+                    </Text>
+                  </IndexTable.Cell>
                   <IndexTable.Cell>{row.warehouse.code}</IndexTable.Cell>
-                  <IndexTable.Cell>{row.status}</IndexTable.Cell>
+                  <IndexTable.Cell>{stocktakeStatusLabel(t, row.status)}</IndexTable.Cell>
                   <IndexTable.Cell>
                     <Button size="slim" onClick={() => openRow(row)}>
                       {t("common.edit")}
@@ -148,6 +271,19 @@ export function StocktakePage() {
                 </IndexTable.Row>
               ))}
             </IndexTable>
+            {filteredRows.length > PAGE_SIZE ? (
+              <Box padding="300">
+                <InlineStack align="center">
+                  <Pagination
+                    hasPrevious={currentPage > 1}
+                    onPrevious={() => setPage((value) => Math.max(1, value - 1))}
+                    hasNext={currentPage < pageCount}
+                    onNext={() => setPage((value) => Math.min(pageCount, value + 1))}
+                    label={`${currentPage} / ${pageCount}`}
+                  />
+                </InlineStack>
+              </Box>
+            ) : null}
           </Card>
           {active ? (
             <>
@@ -155,7 +291,7 @@ export function StocktakePage() {
               <Card>
                 <InlineStack align="space-between" blockAlign="center">
                   <Text as="h2" variant="headingMd">
-                    {active.docNo} · {active.status}
+                    {active.docNo} · {stocktakeStatusLabel(t, active.status)}
                     {active.postedDocNo ? ` · ${active.postedDocNo}` : ""}
                   </Text>
                   {open ? (

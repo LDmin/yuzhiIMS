@@ -18,6 +18,7 @@ export interface DepartmentRow {
   id: string;
   code: string;
   name: string;
+  parentId: string | null;
 }
 
 export interface MemberPerms {
@@ -43,7 +44,7 @@ export interface MemberRow extends MemberPerms {
   warehouseIds: string[];
   user: {
     id: string;
-    username: string;
+    phone: string;
     displayName: string;
     enabled: boolean;
   };
@@ -63,26 +64,16 @@ export function currentCompany() {
   return api<CompanyInfo | null>("/api/companies/current");
 }
 
-/**
- * 平台管理员列出全部公司。
- */
-export function listPlatformCompanies() {
-  return api<CompanyInfo[]>("/api/platform/companies");
-}
-
-/**
- * 平台管理员修改启用状态或到期日。
- */
-export function updatePlatformCompany(id: string, patch: { enabled?: boolean; expiresAt?: string }) {
-  return api<CompanyInfo>(`/api/platform/companies/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
-}
-
 export function listDepartments() {
   return api<DepartmentRow[]>("/api/company/departments");
 }
 
-export function createDepartment(input: { code: string; name: string }) {
+export function createDepartment(input: { code: string; name: string; parentId?: string | null }) {
   return api<DepartmentRow>("/api/company/departments", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateDepartment(id: string, patch: { name?: string; parentId?: string | null }) {
+  return api<DepartmentRow>(`/api/company/departments/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
 export function deleteDepartment(id: string) {
@@ -95,7 +86,7 @@ export function listMembers() {
 
 export function createMember(
   input: MemberPerms & {
-    username: string;
+    phone: string;
     password: string;
     displayName: string;
     kind?: "admin" | "member";

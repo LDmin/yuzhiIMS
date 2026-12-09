@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { assertTenantCompany, requireCompanyId, type TenantScope } from "../company/tenant";
 import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
+import { AuditService } from "./audit.service";
 import { addDays, daysBetween, shanghaiDay } from "./dates";
 import { LedgerService } from "./ledger.service";
 import { money, movingAverage, unitCostOf } from "./money";
@@ -12,14 +14,10 @@ import { nextDocNo } from "./numbering";
  */
 @Injectable()
 export class FinanceService {
-  /**
-   * 注入数据库和总账。
-   * @param prisma 数据库客户端
-   * @param ledger 总账服务
-   */
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -33,9 +31,13 @@ export class FinanceService {
     supplierCode: string,
     lines: Array<{ stockLineId: string; qty: number; price?: number }>,
     invoiceDate = new Date(),
+    scope?: TenantScope,
   ) {
     if (!lines.length) throw new BadRequestException("至少需要一行明细");
-    const supplier = await this.prisma.supplier.findUnique({ where: { code: supplierCode } });
+    const companyId = requireCompanyId(scope);
+    const supplier = await this.prisma.supplier.findUnique({
+      where: { companyId_code: { companyId, code: supplierCode } },
+    });
     if (!supplier) throw new NotFoundException("供应商不存在");
 
     return this.prisma.$transaction(async (tx) => {
@@ -109,6 +111,7 @@ export class FinanceService {
       });
 
       await this.ledger.post(tx, {
+        companyId,
         date: invoiceDate,
         sourceType: "purchase_invoice",
         sourceId: invoice.id,
@@ -157,9 +160,13 @@ export class FinanceService {
     customerCode: string,
     lines: Array<{ stockLineId: string; qty: number; price?: number }>,
     invoiceDate = new Date(),
+    scope?: TenantScope,
   ) {
     if (!lines.length) throw new BadRequestException("至少需要一行明细");
-    const customer = await this.prisma.customer.findUnique({ where: { code: customerCode } });
+    const companyId = requireCompanyId(scope);
+    const customer = await this.prisma.customer.findUnique({
+      where: { companyId_code: { companyId, code: customerCode } },
+    });
     if (!customer) throw new NotFoundException("客户不存在");
 
     return this.prisma.$transaction(async (tx) => {
@@ -213,6 +220,7 @@ export class FinanceService {
       });
 
       await this.ledger.post(tx, {
+        companyId,
         date: invoiceDate,
         sourceType: "sales_invoice",
         sourceId: invoice.id,
@@ -263,8 +271,12 @@ export class FinanceService {
     amount: number,
     allocations: Array<{ invoiceId: string; amount: number }>,
     payDate = new Date(),
+    scope?: TenantScope,
   ) {
-    const supplier = await this.prisma.supplier.findUnique({ where: { code: supplierCode } });
+    const companyId = requireCompanyId(scope);
+    const supplier = await this.prisma.supplier.findUnique({
+      where: { companyId_code: { companyId, code: supplierCode } },
+    });
     if (!supplier) throw new NotFoundException("供应商不存在");
     if (amount <= 0) throw new BadRequestException("付款金额必须大于 0");
     const allocated = money(allocations.reduce((sum, row) => sum + row.amount, 0));
@@ -296,6 +308,7 @@ export class FinanceService {
         },
       });
       await this.ledger.post(tx, {
+        companyId,
         date: payDate,
         sourceType: "supplier_payment",
         sourceId: payment.id,
@@ -327,8 +340,12 @@ export class FinanceService {
     amount: number,
     allocations: Array<{ invoiceId: string; amount: number }>,
     receiptDate = new Date(),
+    scope?: TenantScope,
   ) {
-    const customer = await this.prisma.customer.findUnique({ where: { code: customerCode } });
+    const companyId = requireCompanyId(scope);
+    const customer = await this.prisma.customer.findUnique({
+      where: { companyId_code: { companyId, code: customerCode } },
+    });
     if (!customer) throw new NotFoundException("客户不存在");
     if (amount <= 0) throw new BadRequestException("收款金额必须大于 0");
     const allocated = money(allocations.reduce((sum, row) => sum + row.amount, 0));
@@ -360,6 +377,7 @@ export class FinanceService {
         },
       });
       await this.ledger.post(tx, {
+        companyId,
         date: receiptDate,
         sourceType: "customer_receipt",
         sourceId: receipt.id,
@@ -382,10 +400,11 @@ export class FinanceService {
    * 客户账龄。从发票日期起按账期计算逾期天数。
    * @returns 未核销应收
    */
-  async customerAging(asOf = new Date()) {
+  async customerAging(scope?: TenantScope, asOf = new Date()) {
+    const companyId = requireCompanyId(scope);
     const today = shanghaiDay(asOf);
     const rows = await this.prisma.salesInvoice.findMany({
-      where: { status: { in: ["open", "partial"] } },
+      where: { status: { in: ["open", "partial"] }, customer: { companyId } },
       include: { customer: true },
       orderBy: { invoiceDate: "asc" },
     });
@@ -409,10 +428,11 @@ export class FinanceService {
    * 供应商账龄。
    * @returns 未核销应付
    */
-  async supplierAging(asOf = new Date()) {
+  async supplierAging(scope?: TenantScope, asOf = new Date()) {
+    const companyId = requireCompanyId(scope);
     const today = shanghaiDay(asOf);
     const rows = await this.prisma.purchaseInvoice.findMany({
-      where: { status: { in: ["open", "partial"] } },
+      where: { status: { in: ["open", "partial"] }, supplier: { companyId } },
       include: { supplier: true },
       orderBy: { invoiceDate: "asc" },
     });
@@ -436,9 +456,10 @@ export class FinanceService {
    * 可开采购发票的入库行：已入库未退完且未开完票。
    * @returns 待开票行
    */
-  async uninvoicedPurchases() {
+  async uninvoicedPurchases(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.stockDocumentLine.findMany({
-      where: { document: { sourceType: "purchase_receipt", type: "inbound" } },
+      where: { document: { sourceType: "purchase_receipt", type: "inbound", warehouse: { companyId } } },
       include: {
         item: true,
         document: { include: { warehouse: true } },
@@ -467,9 +488,10 @@ export class FinanceService {
    * 可开销售发票的出库行。
    * @returns 待开票行
    */
-  async uninvoicedSales() {
+  async uninvoicedSales(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.stockDocumentLine.findMany({
-      where: { document: { sourceType: "sales_delivery", type: "outbound" } },
+      where: { document: { sourceType: "sales_delivery", type: "outbound", warehouse: { companyId } } },
       include: {
         item: true,
         document: { include: { warehouse: true } },
@@ -498,9 +520,10 @@ export class FinanceService {
    * 可退货的采购入库行。
    * @returns 可退货行
    */
-  async returnablePurchases() {
+  async returnablePurchases(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.stockDocumentLine.findMany({
-      where: { document: { sourceType: "purchase_receipt", type: "inbound" } },
+      where: { document: { sourceType: "purchase_receipt", type: "inbound", warehouse: { companyId } } },
       include: { item: true, document: true },
       orderBy: { document: { createdAt: "desc" } },
       take: 200,
@@ -525,9 +548,10 @@ export class FinanceService {
    * 可退货的销售出库行。
    * @returns 可退货行
    */
-  async returnableSales() {
+  async returnableSales(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.stockDocumentLine.findMany({
-      where: { document: { sourceType: "sales_delivery", type: "outbound" } },
+      where: { document: { sourceType: "sales_delivery", type: "outbound", warehouse: { companyId } } },
       include: { item: true, document: true },
       orderBy: { document: { createdAt: "desc" } },
       take: 200,
@@ -552,8 +576,10 @@ export class FinanceService {
    * 列出采购发票。
    * @returns 发票列表
    */
-  async listPurchaseInvoices() {
+  async listPurchaseInvoices(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.purchaseInvoice.findMany({
+      where: { supplier: { companyId } },
       orderBy: { invoiceDate: "desc" },
       include: { supplier: true },
     });
@@ -576,8 +602,10 @@ export class FinanceService {
    * 列出销售发票。
    * @returns 发票列表
    */
-  async listSalesInvoices() {
+  async listSalesInvoices(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.salesInvoice.findMany({
+      where: { customer: { companyId } },
       orderBy: { invoiceDate: "desc" },
       include: { customer: true },
     });
@@ -601,36 +629,54 @@ export class FinanceService {
    * @param id 发票主键
    * @returns 作废后的发票摘要
    */
-  async voidPurchaseInvoice(id: string) {
-    return this.voidInvoice("purchase", id);
+  async voidPurchaseInvoice(id: string, scope?: TenantScope, actorId?: string) {
+    return this.voidInvoice("purchase", id, scope, actorId);
   }
 
   /**
    * 作废未核销的销售发票，并红冲对应凭证、回退已开票数量。
-   * @param id 发票主键
-   * @returns 作废后的发票摘要
    */
-  async voidSalesInvoice(id: string) {
-    return this.voidInvoice("sales", id);
+  async voidSalesInvoice(id: string, scope?: TenantScope, actorId?: string) {
+    return this.voidInvoice("sales", id, scope, actorId);
   }
 
-  private async voidInvoice(kind: "purchase" | "sales", id: string) {
+  private async voidInvoice(kind: "purchase" | "sales", id: string, scope?: TenantScope, actorId?: string) {
     return this.prisma.$transaction(async (tx) => {
       if (kind === "purchase") {
         const invoice = await tx.purchaseInvoice.findUnique({ where: { id }, include: { lines: true, supplier: true } });
         if (!invoice) throw new NotFoundException("采购发票不存在");
+        assertTenantCompany(scope, invoice.supplier.companyId);
         this.assertVoidable(invoice.status, num(invoice.paid));
         await this.releaseInvoicedQty(tx, invoice.lines);
-        await this.ledger.reverse(tx, "purchase_invoice", invoice.id, new Date());
+        await this.ledger.reverse(tx, invoice.supplier.companyId, "purchase_invoice", invoice.id, new Date());
         const updated = await tx.purchaseInvoice.update({ where: { id }, data: { status: "voided" } });
+        await this.audit.write(tx, {
+          companyId: invoice.supplier.companyId,
+          actorId,
+          action: "void",
+          entityType: "purchase_invoice",
+          entityId: id,
+          before: { status: invoice.status },
+          after: { status: "voided", docNo: updated.docNo },
+        });
         return { id: updated.id, docNo: updated.docNo, status: updated.status };
       }
       const invoice = await tx.salesInvoice.findUnique({ where: { id }, include: { lines: true, customer: true } });
       if (!invoice) throw new NotFoundException("销售发票不存在");
+      assertTenantCompany(scope, invoice.customer.companyId);
       this.assertVoidable(invoice.status, num(invoice.paid));
       await this.releaseInvoicedQty(tx, invoice.lines);
-      await this.ledger.reverse(tx, "sales_invoice", invoice.id, new Date());
+      await this.ledger.reverse(tx, invoice.customer.companyId, "sales_invoice", invoice.id, new Date());
       const updated = await tx.salesInvoice.update({ where: { id }, data: { status: "voided" } });
+      await this.audit.write(tx, {
+        companyId: invoice.customer.companyId,
+        actorId,
+        action: "void",
+        entityType: "sales_invoice",
+        entityId: id,
+        before: { status: invoice.status },
+        after: { status: "voided", docNo: updated.docNo },
+      });
       return { id: updated.id, docNo: updated.docNo, status: updated.status };
     });
   }

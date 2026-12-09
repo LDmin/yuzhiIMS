@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { FORECAST_METHOD_LABEL, isAdminRole } from "@yuzhi/shared";
-import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { FORECAST_METHOD_LABEL, isSuperAdmin } from "@yuzhi/shared";
+import { assertTenantWarehouse, requireCompanyId, warehouseWhere, type TenantScope } from "../company/tenant";
 import { AuthUser } from "../auth/auth.decorators";
 import { replenishmentGap } from "../erp/money";
 import { postStockDocument } from "../erp/inventory-posting";
@@ -66,10 +66,11 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 汇总物料数、库存金额，以及现存加在途已降到再订货点及以下的物料。
+   * @param scope 租户范围
    * @returns 库存总览和补货建议
    */
-  async overview() {
-    const items = await this.items.list();
+  async overview(scope?: TenantScope) {
+    const items = await this.items.list(undefined, scope);
     const suggestions = items.filter((item) => item.belowReorder);
     return {
       skuCount: items.length,
@@ -83,15 +84,20 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
    * 按角色和查询、入库、出库权限组装总览。管理员看到全部库存和单据，超级管理员再看到人员。
    * 没有对应权限的数量和流水不会返回。
    * @param user 当前用户
+   * @param scope 租户范围
    * @returns 图表数据、近 14 日趋势和最近单据
    */
-  async dashboard(user: AuthUser) {
-    const admin = isAdminRole(user.role);
-    const query = admin || user.canQuery;
-    const inbound = admin || user.canInbound;
-    const outbound = admin || user.canOutbound;
-    const adjust = admin;
-    const superAdmin = user.role === "super_admin";
+  async dashboard(user: AuthUser, scope?: TenantScope) {
+    const query = user.canQuery;
+    const inbound = user.canInbound;
+    const outbound = user.canOutbound;
+    const adjust = user.canAdjust || user.canManageOrg;
+    const companyAdmin = user.canManageOrg;
+    const finance = user.canFinance || companyAdmin;
+    /** 库存/在途金额仅管理员或财务可见 */
+    const showStockValue = finance;
+    const superAdmin = isSuperAdmin(user.role);
+    const warehouseFilter = warehouseWhere(scope);
     const types: StockDocType[] = [
       ...(inbound ? ["inbound" as const] : []),
       ...(outbound ? ["outbound" as const] : []),
@@ -101,34 +107,33 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
     const days = Array.from({ length: 14 }, (_, index) => addDays(today, index - 13));
     const since = shanghaiStart(days[0]);
     const weekStart = shanghaiStart(addDays(today, -6));
-    const [items, trendDocs, recentDocs, demandRows, staff, conversations, aiDocuments] = await Promise.all([
-      query ? this.items.list() : Promise.resolve([]),
+    const [items, trendDocs, recentDocs, demandRows, conversations, aiDocuments] = await Promise.all([
+      query ? this.items.list(undefined, scope) : Promise.resolve([]),
       types.length
         ? this.prisma.stockDocument.findMany({
-            where: { type: { in: types }, createdAt: { gte: since } },
+            where: { type: { in: types }, createdAt: { gte: since }, warehouse: warehouseFilter },
             include: { lines: true, createdBy: true },
           })
         : Promise.resolve([]),
       types.length
         ? this.prisma.stockDocument.findMany({
-            where: { type: { in: types } },
+            where: { type: { in: types }, warehouse: warehouseFilter },
             orderBy: { createdAt: "desc" },
             take: 12,
             include: { lines: { include: { item: true } }, createdBy: true },
           })
         : Promise.resolve([]),
       query
-        ? this.prisma.demandPeriod.findMany({ select: { periodStart: true, actualDemand: true } })
-        : Promise.resolve([]),
-      superAdmin
-        ? this.prisma.user.findMany({
-            where: { role: "viewer" },
-            select: { enabled: true, canQuery: true, canInbound: true, canOutbound: true },
+        ? this.prisma.demandPeriod.findMany({
+            where: { item: { companyId: requireCompanyId(scope) } },
+            select: { periodStart: true, actualDemand: true },
           })
         : Promise.resolve([]),
-      admin ? this.prisma.aiConversation.count({ where: { createdAt: { gte: weekStart } } }) : Promise.resolve(0),
-      admin
-        ? this.prisma.stockDocument.count({ where: { source: "ai", createdAt: { gte: weekStart } } })
+      companyAdmin ? this.prisma.aiConversation.count({ where: { createdAt: { gte: weekStart } } }) : Promise.resolve(0),
+      companyAdmin
+        ? this.prisma.stockDocument.count({
+            where: { source: "ai", createdAt: { gte: weekStart }, warehouse: warehouseFilter },
+          })
         : Promise.resolve(0),
     ]);
 
@@ -174,7 +179,7 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
       }
       if (doc.source === "ai") aiDocs += 1;
       else if (doc.source === "manual") manualDocs += 1;
-      if (admin) {
+      if (companyAdmin) {
         const name = doc.createdBy?.displayName ?? "系统";
         operatorMap.set(name, (operatorMap.get(name) ?? 0) + 1);
       }
@@ -199,12 +204,16 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
 
     return {
       generatedAt: new Date().toISOString(),
-      scope: { query, inbound, outbound, adjust, admin, superAdmin },
+      scope: { query, inbound, outbound, adjust, admin: companyAdmin, finance, showStockValue, superAdmin },
       stock: query
         ? {
             skuCount: items.length,
-            onHandValue: round2(items.reduce((sum, item) => sum + item.onHand * item.unitCost, 0)),
-            inTransitValue: round2(items.reduce((sum, item) => sum + item.inTransit * item.unitCost, 0)),
+            onHandValue: showStockValue
+              ? round2(items.reduce((sum, item) => sum + item.onHand * item.unitCost, 0))
+              : null,
+            inTransitValue: showStockValue
+              ? round2(items.reduce((sum, item) => sum + item.inTransit * item.unitCost, 0))
+              : null,
             belowReorder: items.filter((item) => item.belowReorder).length,
             zeroStock: zero,
             unplanned: items.filter((item) => !item.snapshot).length,
@@ -216,18 +225,24 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
             abc: (["A", "B", "C"] as const).map((abcClass) => ({
               abcClass,
               count: items.filter((item) => item.abcClass === abcClass).length,
-              value: round2(
-                items.filter((item) => item.abcClass === abcClass).reduce((sum, item) => sum + item.onHand * item.unitCost, 0),
-              ),
+              value: showStockValue
+                ? round2(
+                    items
+                      .filter((item) => item.abcClass === abcClass)
+                      .reduce((sum, item) => sum + item.onHand * item.unitCost, 0),
+                  )
+                : null,
             })),
-            top: [...items]
-              .map((item) => ({
-                sku: item.sku,
-                name: item.name,
-                value: round2(item.onHand * item.unitCost),
-              }))
-              .sort((left, right) => right.value - left.value)
-              .slice(0, 8),
+            top: showStockValue
+              ? [...items]
+                  .map((item) => ({
+                    sku: item.sku,
+                    name: item.name,
+                    value: round2(item.onHand * item.unitCost),
+                  }))
+                  .sort((left, right) => right.value - left.value)
+                  .slice(0, 8)
+              : [],
             methods: [...methodMap.entries()].map(([method, count]) => ({
               method,
               label: FORECAST_METHOD_LABEL[method as keyof typeof FORECAST_METHOD_LABEL] ?? method,
@@ -280,19 +295,8 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
           .sort((left, right) => right.count - left.count)
           .slice(0, 6),
       },
-      ai: admin ? { conversations, documents: aiDocuments } : null,
-      people: superAdmin
-        ? {
-            total: staff.length,
-            enabled: staff.filter((row) => row.enabled).length,
-            bars: [
-              { name: "可查询", count: staff.filter((row) => row.enabled && row.canQuery).length },
-              { name: "可入库", count: staff.filter((row) => row.enabled && row.canInbound).length },
-              { name: "可出库", count: staff.filter((row) => row.enabled && row.canOutbound).length },
-              { name: "已停用", count: staff.filter((row) => !row.enabled).length },
-            ],
-          }
-        : null,
+      ai: companyAdmin ? { conversations, documents: aiDocuments } : null,
+      people: null,
       feed: recentDocs.map((doc) => ({
         id: doc.id,
         docNo: doc.docNo,
@@ -314,10 +318,12 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 返回最近 50 张库存单据。
+   * @param scope 租户范围
    * @returns 单据及明细
    */
-  async documents() {
+  async documents(scope?: TenantScope) {
     const rows = await this.prisma.stockDocument.findMany({
+      where: { warehouse: warehouseWhere(scope) },
       orderBy: { createdAt: "desc" },
       take: 50,
       include: { lines: { include: { item: true } }, createdBy: true },
@@ -346,13 +352,19 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
   /**
    * 返回最近 50 条库存流水，可按 SKU 过滤。
    * @param sku 物料编码，为空时返回全部
+   * @param scope 租户范围
    * @returns 流水列表
    */
-  async transactions(sku?: string) {
-    const item = sku ? await this.prisma.item.findUnique({ where: { sku } }) : null;
+  async transactions(sku?: string, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const item = sku
+      ? await this.prisma.item.findUnique({ where: { companyId_sku: { companyId, sku } } })
+      : null;
     if (sku && !item) throw new NotFoundException(`物料不存在：${sku}`);
     const rows = await this.prisma.inventoryTransaction.findMany({
-      where: item ? { itemId: item.id } : undefined,
+      where: item
+        ? { itemId: item.id }
+        : { item: { companyId }, document: { warehouse: warehouseWhere(scope) } },
       orderBy: { createdAt: "desc" },
       take: 50,
       include: { item: true, document: true },
@@ -378,8 +390,9 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
    * @returns 已过账的单据
    */
   async createDocument(input: CreateDocumentInput) {
+    const companyId = requireCompanyId(input.scope);
     const warehouse = await this.prisma.warehouse.findUnique({
-      where: { code: input.warehouseCode ?? "WH-MAIN" },
+      where: { companyId_code: { companyId, code: input.warehouseCode ?? "WH-MAIN" } },
     });
     if (!warehouse) throw new NotFoundException("仓库不存在");
     assertTenantWarehouse(input.scope, warehouse);
@@ -403,31 +416,9 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
    * @returns 成功过账的单据数
    */
   async simulateMovements() {
-    const items = (await this.items.list()).filter((item) => item.status === "active");
-    if (!items.length) return 0;
-    const count = 1 + Math.floor(Math.random() * Math.min(4, items.length));
-    const picked = [...items].sort(() => Math.random() - 0.5).slice(0, count);
-    let posted = 0;
-    for (const item of picked) {
-      const canShip = Math.floor(item.available);
-      const inbound = Math.random() < 0.5 || canShip < 1;
-      const qty = inbound ? 1 + Math.floor(Math.random() * 12) : 1 + Math.floor(Math.random() * Math.min(12, canShip));
-      if (qty <= 0) continue;
-      try {
-        const document = await this.createDocument({
-          type: inbound ? "inbound" : "outbound",
-          source: "simulate",
-          note: "模拟出入库",
-          lines: [{ sku: item.sku, qty }],
-        });
-        posted += 1;
-        this.logger.log(`${document.docNo} ${item.sku} ${inbound ? "入库" : "出库"} ${qty}`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "模拟出入库失败";
-        this.logger.warn(`${item.sku} 模拟失败：${message}`);
-      }
-    }
-    return posted;
+    // 出入库已强制公司隔离；后台模拟无登录 scope，暂不跑
+    this.logger.debug("跳过模拟出入库：需要公司租户范围");
+    return 0;
   }
 
   /**

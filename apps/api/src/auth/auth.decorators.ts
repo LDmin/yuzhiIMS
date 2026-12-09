@@ -18,7 +18,7 @@ export type StaffPermission =
 
 export interface AuthUser {
   id: string;
-  username: string;
+  phone: string;
   role: AppRole;
   displayName: string;
   enabled: boolean;
@@ -58,8 +58,8 @@ export const ROLES_KEY = "roles";
 export const Roles = (...roles: AppRole[]) => SetMetadata(ROLES_KEY, roles);
 export const STAFF_KEY = "staff";
 /**
- * 限制查询员必须具备其中一项权限。管理员和超级管理员不受此限制。
- * @param perms 查询、入库或出库
+ * 限制成员必须具备其中一项业务权限；公司所有者/管理员通过成员权限位放行。超级管理员不办业务。
+ * @param perms 查询、入库、出库等
  * @returns 路由元数据装饰器
  */
 export const Staff = (...perms: StaffPermission[]) => SetMetadata(STAFF_KEY, perms);

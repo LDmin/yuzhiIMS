@@ -81,10 +81,26 @@
 .product-search__field {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--p-space-150);
   min-width: 0;
   min-height: 32px;
+  padding: var(--p-space-100) 0;
+}
+
+.product-search__done {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--p-color-text-link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.product-search__done:hover {
+  color: var(--p-color-text-link-hover);
+  text-decoration: underline;
 }
 
 .product-search__input {
@@ -105,24 +121,91 @@
 .product-search__token {
   display: inline-flex;
   align-items: center;
-  gap: var(--p-space-100);
-  border: 0;
-  padding: 0;
-  background: transparent;
+  gap: var(--p-space-050);
+  max-width: 100%;
   color: var(--p-color-text);
   font: inherit;
   white-space: nowrap;
+}
+
+.product-search__token-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p-space-100);
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 
 .product-search__token-value {
-  max-width: 16rem;
+  max-width: 12rem;
   overflow: hidden;
   padding: 0 var(--p-space-150);
   border-radius: var(--p-border-radius-150);
   background: var(--p-color-bg-fill-info-secondary);
   color: var(--p-color-text-info);
   text-overflow: ellipsis;
+}
+
+.product-search__token-remove {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: var(--p-border-radius-full);
+  padding: 0;
+  background: var(--p-color-bg-fill-info-secondary);
+  color: var(--p-color-text-info);
+  cursor: pointer;
+}
+
+.product-search__token-remove:hover {
+  background: var(--p-color-bg-fill-info);
+  color: var(--p-color-text-info-on-bg-fill);
+}
+
+.product-search__token-remove .Polaris-Icon {
+  width: 10px;
+  height: 10px;
+}
+
+.product-sort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--p-space-050);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.product-sort--active {
+  color: var(--p-color-text);
+  font-weight: 600;
+}
+
+.product-sort__icons {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: -2px;
+  line-height: 0;
+}
+
+.product-sort__icons .Polaris-Icon {
+  width: 10px;
+  height: 10px;
+  margin: -2px 0;
 }
 
 .product-search__clear {
@@ -258,4 +341,162 @@
 
 .ai-rail .ant-conversations-menu-icon {
   color: var(--p-color-icon-secondary);
+}
+
+.org-members-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 768px) {
+  .org-members-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 主页：指标 / 图表 / 底栏随角色显隐自适应，避免奇数卡片半宽留白。 */
+.dashboard-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: var(--p-space-300, 12px);
+}
+
+.dashboard-charts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--p-space-300, 12px);
+  align-items: stretch;
+}
+
+@media (min-width: 1024px) {
+  .dashboard-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-charts__item--full {
+    grid-column: 1 / -1;
+  }
+}
+
+.dashboard-charts__item,
+.dashboard-bottom > * {
+  min-width: 0;
+}
+
+.dashboard-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--p-space-300, 12px);
+  align-items: start;
+}
+
+.dashboard-suggestions-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.dashboard-stat-card {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--p-border-radius-300, 12px);
+}
+
+.dashboard-stat-card:hover .Polaris-ShadowBevel,
+.dashboard-stat-card:focus-visible .Polaris-ShadowBevel {
+  box-shadow: var(--p-shadow-300, 0 4px 12px rgba(0, 0, 0, 0.08));
+}
+
+.dashboard-stat-card:focus-visible {
+  outline: 2px solid var(--p-color-border-focus, #005bd3);
+  outline-offset: 2px;
+}
+
+.public-docs-page {
+  min-height: 100dvh;
+  padding: var(--p-space-400) var(--p-space-500) var(--p-space-800);
+  background: var(--p-color-bg-surface-secondary, #f6f6f7);
+}
+
+.system-docs-markdown {
+  max-width: 920px;
+  padding: 8px 4px 24px;
+  color: var(--p-color-text);
+  line-height: 1.7;
+}
+
+.system-docs-markdown h1 {
+  font-size: 1.75rem;
+  margin: 0 0 1rem;
+}
+
+.system-docs-markdown h2 {
+  font-size: 1.35rem;
+  margin: 2rem 0 0.75rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--p-color-border-secondary, #e3e3e3);
+}
+
+.system-docs-markdown h3 {
+  font-size: 1.1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.system-docs-markdown p,
+.system-docs-markdown ul,
+.system-docs-markdown ol,
+.system-docs-markdown table {
+  margin: 0.75rem 0;
+}
+
+.system-docs-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+.system-docs-markdown th,
+.system-docs-markdown td {
+  border: 1px solid var(--p-color-border-secondary, #e3e3e3);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.system-docs-markdown th {
+  background: var(--p-color-bg-surface-secondary, #f6f6f7);
+}
+
+.system-docs-markdown img {
+  display: block;
+  max-width: 100%;
+  margin: 1rem 0;
+  border: 1px solid var(--p-color-border-secondary, #e3e3e3);
+  border-radius: 8px;
+}
+
+.system-docs-markdown pre {
+  overflow-x: auto;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--p-color-bg-surface-secondary, #f6f6f7);
+  font-size: 0.9rem;
+}
+
+.system-docs-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.system-docs-markdown hr {
+  margin: 2rem 0;
+  border: none;
+  border-top: 1px solid var(--p-color-border-secondary, #e3e3e3);
 }

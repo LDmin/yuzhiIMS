@@ -2,7 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
-import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { assertTenantWarehouse, requireCompanyId, type TenantScope } from "../company/tenant";
+import { AuditService } from "./audit.service";
 import { ensureDefaultLocation } from "./balance";
 import { postStockDocument } from "./inventory-posting";
 import { nextDocNo } from "./numbering";
@@ -35,14 +36,20 @@ export class StocktakeService {
    * 注入数据库客户端。
    * @param prisma 数据库客户端
    */
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * 列出最近的盘点单。
+   * @param scope 租户范围
    * @returns 盘点列表
    */
-  async list() {
+  async list(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.stocktake.findMany({
+      where: { warehouse: { companyId } },
       orderBy: { createdAt: "desc" },
       take: 50,
       include: {
@@ -57,10 +64,12 @@ export class StocktakeService {
   /**
    * 读取一张盘点单。
    * @param id 盘点主键
+   * @param scope 租户范围
    * @returns 盘点单
    */
-  async get(id: string) {
+  async get(id: string, scope?: TenantScope) {
     const row = await this.load(id);
+    assertTenantWarehouse(scope, row.warehouse);
     return this.present(row);
   }
 
@@ -132,11 +141,12 @@ export class StocktakeService {
    * @param updates 行与实盘数量
    * @returns 更新后的盘点单
    */
-  async updateLines(id: string, updates: Array<{ id: string; countedQty: number }>) {
+  async updateLines(id: string, updates: Array<{ id: string; countedQty: number }>, scope?: TenantScope) {
     if (!updates.length) throw new BadRequestException("至少需要录入一行");
     return this.prisma.$transaction(async (tx) => {
-      const row = await tx.stocktake.findUnique({ where: { id }, include: { lines: true } });
+      const row = await tx.stocktake.findUnique({ where: { id }, include: { warehouse: true, lines: true } });
       if (!row) throw new NotFoundException("盘点单不存在");
+      assertTenantWarehouse(scope, row.warehouse);
       if (!OPEN_STATUSES.includes(row.status as (typeof OPEN_STATUSES)[number])) {
         throw new BadRequestException("已结束的盘点不能再录入");
       }
@@ -165,9 +175,10 @@ export class StocktakeService {
    * @param userId 操作人
    * @returns 盘点单
    */
-  async post(id: string, userId?: string) {
+  async post(id: string, userId?: string, scope?: TenantScope) {
     return this.prisma.$transaction(async (tx) => {
       const row = await this.loadTx(tx, id);
+      assertTenantWarehouse(scope, row.warehouse);
       if (!OPEN_STATUSES.includes(row.status as (typeof OPEN_STATUSES)[number])) {
         throw new BadRequestException("只有草稿或盘点中的单据可以过账");
       }
@@ -214,6 +225,14 @@ export class StocktakeService {
           },
         },
       });
+      await this.audit.write(tx, {
+        companyId: row.warehouse.companyId,
+        actorId: userId,
+        action: "stocktake.post",
+        entityType: "stocktake",
+        entityId: id,
+        after: { docNo: row.docNo, postedDocumentId, diffLines: diffs.length },
+      });
       return this.present(await this.loadTx(tx, id));
     });
   }
@@ -223,9 +242,9 @@ export class StocktakeService {
    * @param id 盘点主键
    * @returns 盘点单
    */
-  async cancel(id: string) {
-    const row = await this.prisma.stocktake.findUnique({ where: { id } });
-    if (!row) throw new NotFoundException("盘点单不存在");
+  async cancel(id: string, scope?: TenantScope) {
+    const row = await this.load(id);
+    assertTenantWarehouse(scope, row.warehouse);
     if (!OPEN_STATUSES.includes(row.status as (typeof OPEN_STATUSES)[number])) {
       throw new BadRequestException("已结束的盘点不能取消");
     }

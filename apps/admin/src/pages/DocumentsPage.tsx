@@ -1,7 +1,7 @@
-import { isAdminRole } from "@yuzhi/shared";
 import {
   Badge,
   BlockStack,
+  Box,
   Button,
   Card,
   ChoiceList,
@@ -12,6 +12,7 @@ import {
   IndexTable,
   InlineStack,
   Page,
+  Pagination,
   Select,
   Text,
   TextField,
@@ -20,8 +21,10 @@ import {
   type TabProps,
 } from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { currentUser, qty } from "../api";
+import { LocationCascadePicker } from "../components/LocationCascadePicker";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import { listDocuments, postDocument, type DocumentRow } from "../services/inventory";
@@ -32,21 +35,27 @@ import { useToast } from "../toast";
 
 type DocSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
 
+const PAGE_SIZE = 50;
+
 /**
  * 手工办理入库、出库和库存调整。
  */
 export function DocumentsPage() {
   const toast = useToast();
   const { t } = useI18n();
+  const [searchParams] = useSearchParams();
   const user = currentUser();
-  const admin = isAdminRole(user?.role ?? "viewer");
+  const admin = Boolean(user?.canManageOrg);
   const typeOptions = [
     ...(admin || user?.canInbound ? [{ value: "inbound", label: t("common.docType.inbound") }] : []),
     ...(admin || user?.canOutbound ? [{ value: "outbound", label: t("common.docType.outbound") }] : []),
     ...(admin || user?.canAdjust ? [{ value: "adjust", label: t("common.docType.adjust") }] : []),
   ];
   const queryClient = useQueryClient();
-  const itemsQuery = useQuery({ queryKey: queryKeys.items.list(""), queryFn: () => listItems() });
+  const itemsQuery = useQuery({
+    queryKey: queryKeys.items.list(""),
+    queryFn: async () => (await listItems()).items,
+  });
   const documentsQuery = useQuery({ queryKey: queryKeys.documents, queryFn: listDocuments });
   const warehousesQuery = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });
   useLoadError(
@@ -59,6 +68,14 @@ export function DocumentsPage() {
   const loading = documentsQuery.isLoading;
   const [query, setQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState(0);
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const type = searchParams.get("type");
+    if (type === "inbound") setSelectedTab(1);
+    else if (type === "outbound") setSelectedTab(2);
+    else if (type === "adjust") setSelectedTab(3);
+  }, [searchParams]);
   const [sourceFilter, setSourceFilter] = useState<string[]>([]);
   const [sortSelected, setSortSelected] = useState<DocSort[]>(["createdAt desc"]);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
@@ -81,9 +98,10 @@ export function DocumentsPage() {
     () => (warehousesQuery.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
     [warehousesQuery.data],
   );
+  const locationRows = locationsQuery.data ?? [];
   const locationOptions = useMemo(
-    () => (locationsQuery.data ?? []).map((row) => ({ label: row.code, value: row.id })),
-    [locationsQuery.data],
+    () => locationRows.map((row) => ({ label: row.code, value: row.id })),
+    [locationRows],
   );
   const postMutation = useMutation({
     mutationFn: postDocument,
@@ -142,6 +160,17 @@ export function DocumentsPage() {
       return left.docNo.localeCompare(right.docNo, undefined, { sensitivity: "base" }) * factor;
     });
   }, [rows, query, selectedTab, sourceFilter, sortSelected]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, selectedTab, sourceFilter, sortSelected]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredRows.slice(start, start + PAGE_SIZE);
+  }, [filteredRows, currentPage]);
 
   const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
     () => [
@@ -207,7 +236,7 @@ export function DocumentsPage() {
     }
   }
 
-  const rowMarkup = filteredRows.map((row, index) => (
+  const rowMarkup = pageRows.map((row, index) => (
     <IndexTable.Row id={row.id} key={row.id} position={index}>
       <IndexTable.Cell>
         <Text as="span" variant="bodyMd" fontWeight="semibold">
@@ -255,12 +284,6 @@ export function DocumentsPage() {
                   }}
                 />
                 <Select
-                  label={t("admin.orders.location")}
-                  options={locationOptions}
-                  value={locationId || locationOptions[0]?.value || ""}
-                  onChange={setLocationId}
-                />
-                <Select
                   label={t("admin.documents.field.item")}
                   options={[
                     { value: "", label: t("admin.documents.field.item") },
@@ -283,6 +306,12 @@ export function DocumentsPage() {
                   autoComplete="off"
                 />
               </FormLayout.Group>
+              <LocationCascadePicker
+                t={t}
+                locations={locationRows}
+                locationId={locationId || locationOptions[0]?.value || ""}
+                onChange={setLocationId}
+              />
             </FormLayout>
             <InlineStack>
               <Button variant="primary" loading={postMutation.isPending} onClick={() => void submit()}>
@@ -342,6 +371,19 @@ export function DocumentsPage() {
           >
             {rowMarkup}
           </IndexTable>
+          {filteredRows.length > PAGE_SIZE ? (
+            <Box padding="300">
+              <InlineStack align="center">
+                <Pagination
+                  hasPrevious={currentPage > 1}
+                  onPrevious={() => setPage((value) => Math.max(1, value - 1))}
+                  hasNext={currentPage < pageCount}
+                  onNext={() => setPage((value) => Math.min(pageCount, value + 1))}
+                  label={`${currentPage} / ${pageCount}`}
+                />
+              </InlineStack>
+            </Box>
+          ) : null}
         </Card>
       </BlockStack>
     </Page>

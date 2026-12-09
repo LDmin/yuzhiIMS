@@ -10,7 +10,7 @@
     "db:setup": "prisma generate && prisma migrate deploy && prisma db seed",
     "eval": "tsx src/ai/eval/run.ts",
     "eval:score": "tsx --test src/ai/eval/score.test.ts src/ai/eval/file.test.ts",
-    "test:erp": "tsx --test src/erp/erp.flow.test.ts"
+    "test:erp": "tsx --test --test-concurrency=1 src/erp/erp.flow.test.ts src/erp/tenant-isolation.test.ts src/company/org.flow.test.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -1,4 +1,4 @@
-import { FORECAST_METHODS, forecastMethodLabel, isAdminRole, type ForecastMethod } from "@yuzhi/shared";
+import { FORECAST_METHODS, forecastMethodLabel, type ForecastMethod } from "@yuzhi/shared";
 import {
   Badge,
   Banner,
@@ -84,7 +84,7 @@ export function ItemDetailPage() {
   const { id = "" } = useParams();
   const toast = useToast();
   const { t, locale } = useI18n();
-  const admin = isAdminRole(currentUser()?.role ?? "viewer");
+  const admin = Boolean(currentUser()?.canManageOrg);
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: queryKeys.items.detail(id),

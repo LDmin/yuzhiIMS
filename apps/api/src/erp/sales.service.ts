@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
-import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { assertTenantWarehouse, requireCompanyId, type TenantScope } from "../company/tenant";
 import { AuditService } from "./audit.service";
 import { balanceQty, ensureDefaultLocation, lockBalance } from "./balance";
 import { postStockDocument } from "./inventory-posting";
@@ -44,10 +44,13 @@ export class SalesService {
 
   /**
    * 列出销售订单。
+   * @param scope 租户范围
    * @returns 订单列表
    */
-  async list() {
+  async list(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.salesOrder.findMany({
+      where: { warehouse: { companyId } },
       orderBy: { createdAt: "desc" },
       include: { customer: true, warehouse: true, lines: { include: { item: true } } },
     });
@@ -57,14 +60,16 @@ export class SalesService {
   /**
    * 读取一张销售订单。
    * @param id 订单主键
+   * @param scope 租户范围
    * @returns 订单
    */
-  async get(id: string) {
+  async get(id: string, scope?: TenantScope) {
     const row = await this.prisma.salesOrder.findUnique({
       where: { id },
       include: { customer: true, warehouse: true, lines: { include: { item: true } } },
     });
     if (!row) throw new NotFoundException("销售订单不存在");
+    assertTenantWarehouse(scope, row.warehouse);
     return this.present(row);
   }
 
@@ -75,10 +80,13 @@ export class SalesService {
    */
   async create(input: CreateSalesInput) {
     if (!input.lines.length) throw new BadRequestException("至少需要一行明细");
-    const customer = await this.prisma.customer.findUnique({ where: { code: input.customerCode } });
+    const companyId = requireCompanyId(input.scope);
+    const customer = await this.prisma.customer.findUnique({
+      where: { companyId_code: { companyId, code: input.customerCode } },
+    });
     if (!customer) throw new NotFoundException("客户不存在");
     const warehouse = await this.prisma.warehouse.findUnique({
-      where: { code: input.warehouseCode ?? "WH-MAIN" },
+      where: { companyId_code: { companyId, code: input.warehouseCode ?? "WH-MAIN" } },
     });
     if (!warehouse) throw new NotFoundException("仓库不存在");
     assertTenantWarehouse(input.scope, warehouse);
@@ -87,7 +95,7 @@ export class SalesService {
       const lines = [];
       for (const line of input.lines) {
         if (!Number.isFinite(line.qty) || line.qty <= 0) throw new BadRequestException("数量必须大于 0");
-        const item = await tx.item.findUnique({ where: { sku: line.sku } });
+        const item = await tx.item.findUnique({ where: { companyId_sku: { companyId, sku: line.sku } } });
         if (!item) throw new NotFoundException(`物料不存在：${line.sku}`);
         lines.push({
           itemId: item.id,
@@ -109,6 +117,7 @@ export class SalesService {
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
       await this.audit.write(tx, {
+        companyId: warehouse.companyId,
         actorId: input.userId,
         action: "create",
         entityType: "sales_order",
@@ -121,17 +130,15 @@ export class SalesService {
 
   /**
    * 确认销售订单。可用量不足时拒绝，并按库位生成拣货建议。
-   * @param id 订单主键
-   * @param userId 审批人
-   * @returns 确认后的订单
    */
-  async confirm(id: string, userId?: string) {
+  async confirm(id: string, userId?: string, scope?: TenantScope) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
         where: { id },
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
       if (!order) throw new NotFoundException("销售订单不存在");
+      assertTenantWarehouse(scope, order.warehouse);
       if (order.status !== "draft") throw new BadRequestException("只有草稿可以确认");
       for (const line of order.lines) {
         const balance = await lockBalance(tx, order.warehouseId, line.itemId);
@@ -152,6 +159,7 @@ export class SalesService {
       });
       await this.replacePickList(tx, updated);
       await this.audit.write(tx, {
+        companyId: order.warehouse.companyId,
         actorId: userId,
         action: "confirm",
         entityType: "sales_order",
@@ -164,18 +172,101 @@ export class SalesService {
   }
 
   /**
-   * 取消草稿销售订单。
-   * @param id 订单主键
-   * @param userId 操作人
-   * @returns 取消后的订单
+   * 反确认：仅已确认且尚未发货时可退回草稿并释放占用。
    */
-  async cancel(id: string, userId?: string) {
+  async unconfirm(id: string, userId?: string, scope?: TenantScope) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
         where: { id },
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
       if (!order) throw new NotFoundException("销售订单不存在");
+      assertTenantWarehouse(scope, order.warehouse);
+      if (order.status !== "confirmed") throw new BadRequestException("只有已确认且未发货的订单可以反确认");
+      if (order.lines.some((line) => num(line.shippedQty) > 0)) {
+        throw new BadRequestException("已有发货，不能反确认；请使用关闭释放剩余占用，或先办理退货");
+      }
+      for (const line of order.lines) {
+        const balance = await lockBalance(tx, order.warehouseId, line.itemId);
+        const { allocated } = balanceQty(balance);
+        await tx.inventoryBalance.update({
+          where: { id: balance.id },
+          data: { allocated: Math.max(0, allocated - num(line.qty)) },
+        });
+      }
+      await tx.pickList.deleteMany({ where: { salesOrderId: id } });
+      const updated = await tx.salesOrder.update({
+        where: { id },
+        data: { status: "draft" },
+        include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      await this.audit.write(tx, {
+        companyId: order.warehouse.companyId,
+        actorId: userId,
+        action: "unconfirm",
+        entityType: "sales_order",
+        entityId: id,
+        before: { status: "confirmed" },
+        after: { status: "draft", docNo: updated.docNo },
+      });
+      return this.present(updated);
+    });
+  }
+
+  /**
+   * 关闭：释放未发占用，保留已发数量；状态变为 closed。
+   */
+  async close(id: string, userId?: string, scope?: TenantScope) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id },
+        include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      if (!order) throw new NotFoundException("销售订单不存在");
+      assertTenantWarehouse(scope, order.warehouse);
+      if (!["confirmed", "partial"].includes(order.status)) {
+        throw new BadRequestException("只有已确认或部分发货的订单可以关闭");
+      }
+      for (const line of order.lines) {
+        const open = Math.max(0, num(line.qty) - num(line.shippedQty));
+        if (open <= 1e-9) continue;
+        const balance = await lockBalance(tx, order.warehouseId, line.itemId);
+        const { allocated } = balanceQty(balance);
+        await tx.inventoryBalance.update({
+          where: { id: balance.id },
+          data: { allocated: Math.max(0, allocated - open) },
+        });
+      }
+      await tx.pickList.updateMany({ where: { salesOrderId: id }, data: { status: "done" } });
+      const updated = await tx.salesOrder.update({
+        where: { id },
+        data: { status: "closed" },
+        include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      await this.audit.write(tx, {
+        companyId: order.warehouse.companyId,
+        actorId: userId,
+        action: "close",
+        entityType: "sales_order",
+        entityId: id,
+        before: { status: order.status },
+        after: { status: "closed", docNo: updated.docNo },
+      });
+      return this.present(updated);
+    });
+  }
+
+  /**
+   * 取消草稿销售订单。
+   */
+  async cancel(id: string, userId?: string, scope?: TenantScope) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findUnique({
+        where: { id },
+        include: { customer: true, warehouse: true, lines: { include: { item: true } } },
+      });
+      if (!order) throw new NotFoundException("销售订单不存在");
+      assertTenantWarehouse(scope, order.warehouse);
       if (order.status !== "draft") throw new BadRequestException("只有草稿可以取消");
       const updated = await tx.salesOrder.update({
         where: { id },
@@ -183,6 +274,7 @@ export class SalesService {
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
       await this.audit.write(tx, {
+        companyId: order.warehouse.companyId,
         actorId: userId,
         action: "cancel",
         entityType: "sales_order",
@@ -199,9 +291,13 @@ export class SalesService {
    * @param id 订单主键
    * @returns 拣货单；尚未生成时为空
    */
-  async picks(id: string) {
-    const order = await this.prisma.salesOrder.findUnique({ where: { id } });
+  async picks(id: string, scope?: TenantScope) {
+    const order = await this.prisma.salesOrder.findUnique({
+      where: { id },
+      include: { warehouse: true },
+    });
     if (!order) throw new NotFoundException("销售订单不存在");
+    assertTenantWarehouse(scope, order.warehouse);
     return this.presentPicks(
       await this.prisma.pickList.findUnique({
         where: { salesOrderId: id },
@@ -215,13 +311,14 @@ export class SalesService {
    * @param id 订单主键
    * @returns 拣货单
    */
-  async rebuildPicks(id: string) {
+  async rebuildPicks(id: string, scope?: TenantScope) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
         where: { id },
-        include: { lines: true },
+        include: { warehouse: true, lines: true },
       });
       if (!order) throw new NotFoundException("销售订单不存在");
+      assertTenantWarehouse(scope, order.warehouse);
       if (!["confirmed", "partial"].includes(order.status)) {
         throw new BadRequestException("只有已确认的订单可以生成拣货建议");
       }
@@ -246,6 +343,7 @@ export class SalesService {
     id: string,
     lines?: Array<{ lineId: string; qty: number; locationId?: string; locationCode?: string }>,
     userId?: string,
+    scope?: TenantScope,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
@@ -253,6 +351,7 @@ export class SalesService {
         include: { customer: true, warehouse: true, lines: { include: { item: true } } },
       });
       if (!order) throw new NotFoundException("销售订单不存在");
+      assertTenantWarehouse(scope, order.warehouse);
       if (!["confirmed", "partial"].includes(order.status)) throw new BadRequestException("订单状态不能发货");
 
       const shipMap = new Map(lines?.map((line) => [line.lineId, line]) ?? []);
@@ -321,6 +420,7 @@ export class SalesService {
         await tx.pickList.updateMany({ where: { salesOrderId: id }, data: { status: "done" } });
       }
       await this.audit.write(tx, {
+        companyId: order.warehouse.companyId,
         actorId: userId,
         action: "ship",
         entityType: "sales_order",
@@ -330,6 +430,7 @@ export class SalesService {
 
       const cogs = money(posted.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0));
       await this.ledger.post(tx, {
+        companyId: order.warehouse.companyId,
         date: new Date(),
         sourceType: "sales_delivery",
         sourceId: posted.id,
@@ -355,15 +456,17 @@ export class SalesService {
     stockDocumentId: string,
     lines: Array<{ stockLineId: string; qty: number }>,
     userId?: string,
+    scope?: TenantScope,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const document = await tx.stockDocument.findUnique({
         where: { id: stockDocumentId },
-        include: { lines: { include: { item: true } } },
+        include: { warehouse: true, lines: { include: { item: true } } },
       });
       if (!document || document.type !== "outbound" || document.sourceType !== "sales_delivery") {
         throw new BadRequestException("只能对销售出库单退货");
       }
+      assertTenantWarehouse(scope, document.warehouse);
       const byId = new Map(document.lines.map((line) => [line.id, line]));
       const resolved = lines.map((line) => {
         const stockLine = byId.get(line.stockLineId);
@@ -392,19 +495,47 @@ export class SalesService {
         })),
       });
 
+      const orderIds = new Set<string>();
       for (const row of resolved) {
         await tx.stockDocumentLine.update({
           where: { id: row.stockLine.id },
           data: { returnedQty: num(row.stockLine.returnedQty) + row.qty },
         });
         if (row.stockLine.orderLineId) {
-          const orderLine = await tx.salesOrderLine.findUnique({ where: { id: row.stockLine.orderLineId } });
+          const orderLine = await tx.salesOrderLine.findUnique({
+            where: { id: row.stockLine.orderLineId },
+            include: { order: true },
+          });
           if (orderLine) {
             await tx.salesOrderLine.update({
               where: { id: orderLine.id },
               data: { shippedQty: Math.max(0, num(orderLine.shippedQty) - row.qty) },
             });
+            if (!["closed", "cancelled", "draft"].includes(orderLine.order.status)) {
+              const balance = await lockBalance(tx, document.warehouseId, orderLine.itemId);
+              const { allocated } = balanceQty(balance);
+              await tx.inventoryBalance.update({
+                where: { id: balance.id },
+                data: { allocated: allocated + row.qty },
+              });
+            }
+            orderIds.add(orderLine.orderId);
           }
+        }
+      }
+
+      for (const orderId of orderIds) {
+        const refreshed = await tx.salesOrder.findUniqueOrThrow({
+          where: { id: orderId },
+          include: { lines: true },
+        });
+        if (["closed", "cancelled", "draft"].includes(refreshed.status)) continue;
+        const allShipped = refreshed.lines.every((line) => num(line.shippedQty) + 1e-9 >= num(line.qty));
+        const anyShipped = refreshed.lines.some((line) => num(line.shippedQty) > 0);
+        const status = allShipped ? "shipped" : anyShipped ? "partial" : "confirmed";
+        await tx.salesOrder.update({ where: { id: orderId }, data: { status } });
+        if (status !== "shipped") {
+          await tx.pickList.updateMany({ where: { salesOrderId: orderId }, data: { status: "open" } });
         }
       }
 
@@ -426,6 +557,7 @@ export class SalesService {
 
       const cogs = money(resolved.reduce((sum, row) => sum + row.qty * num(row.stockLine.unitCost), 0));
       await this.ledger.post(tx, {
+        companyId: document.warehouse.companyId,
         date: new Date(),
         sourceType: "sales_return",
         sourceId: posted.id,
@@ -434,6 +566,14 @@ export class SalesService {
           { code: "1405", debit: cogs, credit: 0 },
           { code: "6401", debit: 0, credit: cogs },
         ],
+      });
+      await this.audit.write(tx, {
+        companyId: document.warehouse.companyId,
+        actorId: userId,
+        action: "sales_return",
+        entityType: "stock_document",
+        entityId: document.id,
+        after: { returnDocNo: ret.docNo, postedDocNo: posted.docNo },
       });
 
       return { return: ret, document: posted };

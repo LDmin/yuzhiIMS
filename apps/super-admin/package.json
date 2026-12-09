@@ -1,0 +1,28 @@
+{
+  "name": "@yuzhi/super-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "pnpm --filter @yuzhi/shared build",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@shopify/polaris": "^13.9.5",
+    "@shopify/polaris-icons": "^9.3.1",
+    "@tanstack/react-query": "^5.108.4",
+    "@yuzhi/shared": "workspace:*",
+    "react": "latest",
+    "react-dom": "latest",
+    "react-router-dom": "latest"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "@vitejs/plugin-react": "latest",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.0",
+    "vite": "latest"
+  }
+}

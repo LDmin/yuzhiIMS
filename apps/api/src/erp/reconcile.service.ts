@@ -1,4 +1,5 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
+import { assertTenantWarehouse, requireCompanyId, warehouseWhere, type TenantScope } from "../company/tenant";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
 
@@ -28,12 +29,26 @@ export class ReconcileService {
 
   /**
    * 找出仓级现存与库位合计、流水合计不一致的物料。
-   * @param warehouseId 只核一个仓库；缺省全部
+   * @param warehouseId 只核一个仓库；缺省本公司全部授权仓
+   * @param scope 租户范围
    * @returns 差异行和已核对行数
    */
-  async balances(warehouseId?: string) {
-    const where = warehouseId ? { warehouseId } : undefined;
-    const [balances, locations, transactions, warehouses, items] = await Promise.all([
+  async balances(warehouseId?: string, scope?: TenantScope) {
+    requireCompanyId(scope);
+    const warehouses = await this.prisma.warehouse.findMany({ where: warehouseWhere(scope) });
+    if (warehouseId) {
+      const target = warehouses.find((row) => row.id === warehouseId);
+      if (!target) {
+        const missing = await this.prisma.warehouse.findUnique({ where: { id: warehouseId } });
+        if (!missing) throw new NotFoundException("仓库不存在");
+        assertTenantWarehouse(scope, missing);
+      }
+    }
+    const warehouseIds = warehouseId ? [warehouseId] : warehouses.map((row) => row.id);
+    if (!warehouseIds.length) return { checked: 0, mismatches: [] as ReconcileMismatch[] };
+
+    const where = { warehouseId: { in: warehouseIds } };
+    const [balances, locations, transactions, items] = await Promise.all([
       this.prisma.inventoryBalance.findMany({ where }),
       this.prisma.inventoryLocationBalance.groupBy({
         by: ["warehouseId", "itemId"],
@@ -45,8 +60,10 @@ export class ReconcileService {
         where,
         _sum: { qtyDelta: true },
       }),
-      this.prisma.warehouse.findMany({ where: warehouseId ? { id: warehouseId } : undefined }),
-      this.prisma.item.findMany({ select: { id: true, sku: true, name: true } }),
+      this.prisma.item.findMany({
+        where: { companyId: requireCompanyId(scope) },
+        select: { id: true, sku: true, name: true },
+      }),
     ]);
 
     const warehouseById = new Map(warehouses.map((row) => [row.id, row]));

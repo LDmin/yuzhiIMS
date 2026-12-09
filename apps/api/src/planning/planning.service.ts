@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { planItem, type PlanningInput } from "@yuzhi/planning";
 import { FORECAST_METHOD_LABEL, FORECAST_METHODS, type ForecastMethod } from "@yuzhi/shared";
+import { assertTenantCompany, companyWhere, requireCompanyId, type TenantScope } from "../company/tenant";
 import { dec } from "../common/numbers";
 import { ItemsService } from "../items/items.service";
 import { PrismaService } from "../prisma/prisma.module";
@@ -21,10 +22,11 @@ export class PlanningService {
    * 重算一条物料的预测和补货参数，并写入预测运行与计划快照。
    * 缺货期和一次性需求不进入预测样本。
    * @param itemId 物料主键
+   * @param scope 租户范围
    * @returns 重算后的物料详情
    */
-  async run(itemId: string) {
-    const { item, input } = await this.loadInput(itemId);
+  async run(itemId: string, scope?: TenantScope) {
+    const { item, input } = await this.loadInput(itemId, scope);
     const result = planItem(input);
     await this.prisma.forecastRun.create({
       data: {
@@ -64,17 +66,18 @@ export class PlanningService {
         },
       },
     });
-    return this.items.get(item.id);
+    return this.items.get(item.id, scope);
   }
 
   /**
    * 按物料逐条重算全部计划。
+   * @param scope 租户范围
    * @returns 成功重算的物料数
    */
-  async runAll() {
-    const items = await this.prisma.item.findMany({ select: { id: true } });
+  async runAll(scope?: TenantScope) {
+    const items = await this.prisma.item.findMany({ where: companyWhere(scope), select: { id: true } });
     const done = [];
-    for (const item of items) done.push(await this.run(item.id));
+    for (const item of items) done.push(await this.run(item.id, scope));
     return { count: done.length };
   }
 
@@ -82,12 +85,17 @@ export class PlanningService {
    * 按假设重算一条物料，不写入预测和快照。
    * @param sku 物料编码
    * @param options 提前期天数，以及相对历史需求的倍数
+   * @param scope 租户范围
    * @returns 当前快照和试算结果
    */
-  async simulate(sku: string, options: { leadTimeDays?: number; demandFactor?: number }) {
-    const found = await this.prisma.item.findUnique({ where: { sku }, select: { id: true } });
+  async simulate(sku: string, options: { leadTimeDays?: number; demandFactor?: number }, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const found = await this.prisma.item.findUnique({
+      where: { companyId_sku: { companyId, sku } },
+      select: { id: true },
+    });
     if (!found) throw new NotFoundException(`物料不存在：${sku}`);
-    const { item, input } = await this.loadInput(found.id);
+    const { item, input } = await this.loadInput(found.id, scope);
     const leadTimeDays = options.leadTimeDays ?? input.leadTimeDays;
     const demandFactor = options.demandFactor ?? 1;
     if (!Number.isInteger(leadTimeDays) || leadTimeDays <= 0) throw new BadRequestException("提前期必须是大于 0 的整数天");
@@ -129,12 +137,17 @@ export class PlanningService {
    * 用同一份历史比较六种预测方法的误差，并给出是否更换的建议。
    * 只有误差低于移动平均的方法才会被建议采用。
    * @param sku 物料编码
+   * @param scope 租户范围
    * @returns 各方法误差和是否建议更换
    */
-  async compareMethods(sku: string) {
-    const found = await this.prisma.item.findUnique({ where: { sku }, select: { id: true } });
+  async compareMethods(sku: string, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const found = await this.prisma.item.findUnique({
+      where: { companyId_sku: { companyId, sku } },
+      select: { id: true },
+    });
     if (!found) throw new NotFoundException(`物料不存在：${sku}`);
-    const { item, input } = await this.loadInput(found.id);
+    const { item, input } = await this.loadInput(found.id, scope);
     const methods = FORECAST_METHODS.map((method) => {
       const result = planItem({ ...input, method });
       return {
@@ -172,9 +185,10 @@ export class PlanningService {
   /**
    * 读取一条物料的计划输入。缺货期和一次性需求不进入样本。
    * @param itemId 物料主键
+   * @param scope 租户范围
    * @returns 物料和计划输入
    */
-  private async loadInput(itemId: string) {
+  private async loadInput(itemId: string, scope?: TenantScope) {
     const item = await this.prisma.item.findUnique({
       where: { id: itemId },
       include: {
@@ -185,6 +199,7 @@ export class PlanningService {
       },
     });
     if (!item?.policy) throw new NotFoundException("物料或计划策略不存在");
+    assertTenantCompany(scope, item.companyId);
     const history = item.demands
       .filter((row) => !row.stockoutFlag && !row.oneTimeFlag)
       .map((row) => ({

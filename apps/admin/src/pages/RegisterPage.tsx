@@ -12,12 +12,12 @@ import { register } from "../services/auth";
 export function RegisterPage() {
   const navigate = useNavigate();
   const { t } = useI18n();
-  const [username, setUsername] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
   const mutation = useMutation({
-    mutationFn: () => register({ username, password, displayName }),
+    mutationFn: () => register({ phone, password, displayName }),
   });
 
   const onSubmit = useCallback(async () => {
@@ -49,7 +49,7 @@ export function RegisterPage() {
             <Form onSubmit={onSubmit}>
               <FormLayout>
                 <TextField label={t("admin.register.displayName")} value={displayName} onChange={setDisplayName} autoComplete="name" />
-                <TextField label={t("common.username")} value={username} onChange={setUsername} autoComplete="username" />
+                <TextField label={t("common.phone")} value={phone} onChange={setPhone} autoComplete="tel" />
                 <TextField
                   label={t("common.password")}
                   type="password"

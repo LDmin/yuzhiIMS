@@ -1,9 +1,9 @@
-import { isAdminRole, translate, type AppRole } from "@yuzhi/shared";
+import { isSuperAdmin, translate, type AppRole } from "@yuzhi/shared";
 import { queryClient } from "./query";
 
 export interface SessionUser {
   id: string;
-  username: string;
+  phone: string;
   role: AppRole;
   displayName: string;
   canQuery: boolean;
@@ -36,13 +36,11 @@ function t(key: string) {
 }
 
 /**
- * 判断当前用户能否进入后台。平台管理员、待建公司用户，以及有业务/组织权限的公司成员可以进入。
- * @param user 当前登录用户
- * @returns 可以进入后台时为 true
+ * 判断当前用户能否进入业务后台。超级管理员请用平台控制台；此处仅待建公司用户与公司成员。
  */
 export function canEnterAdmin(user: SessionUser | null | undefined) {
-  if (!user) return false;
-  if (isAdminRole(user.role) || user.needsCompany) return true;
+  if (!user || isSuperAdmin(user.role)) return false;
+  if (user.needsCompany) return true;
   return Boolean(
     user.companyId &&
       (user.canInbound ||
@@ -54,6 +52,9 @@ export function canEnterAdmin(user: SessionUser | null | undefined) {
         user.canStocktake ||
         user.canTransfer ||
         user.canManageOrg ||
+        user.canApprovePurchase ||
+        user.canApproveSales ||
+        user.canApprove ||
         user.canQuery),
   );
 }
@@ -173,7 +174,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(path, { ...options, headers });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401 && !path.endsWith("/auth/login")) {
+  if (response.status === 401 && !path.endsWith("/auth/login") && !path.endsWith("/auth/sso/exchange")) {
     clearSession();
     queryClient.clear();
     if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";

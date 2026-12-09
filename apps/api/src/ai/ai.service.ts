@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { AiChannel, AppRole, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 import { AuthUser } from "../auth/auth.decorators";
+import { requireCompanyId, tenantScope } from "../company/tenant";
 import { FinanceService } from "../erp/finance.service";
 import { PurchasingService } from "../erp/purchasing.service";
 import { SalesService } from "../erp/sales.service";
@@ -374,20 +375,21 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
     if (!READ_TOOLS.has(name) && !isToolAllowed("admin", user.role, name)) {
       throw new BadRequestException("前台只能查询库存，不能办理出入库");
     }
-    if (name === "search_items") return this.items.list(String(args.query ?? ""));
-    if (name === "get_stock" || name === "explain_planning") return this.explain(String(args.sku ?? ""));
-    if (name === "list_transactions") return this.inventory.transactions(String(args.sku ?? ""));
-    if (name === "get_reorder_suggestions") return (await this.inventory.overview()).suggestions;
-    if (name === "list_exceptions") return listExceptions(this.prisma);
-    if (name === "suggest_replenishment") return this.suggestReplenishment();
-    if (name === "list_purchase_orders") return this.purchasing.list();
-    if (name === "list_sales_orders") return this.sales.list();
-    if (name === "list_customer_aging") return this.finance.customerAging();
-    if (name === "list_supplier_aging") return this.finance.supplierAging();
+    const scope = tenantScope(user);
+    if (name === "search_items") return this.items.list(String(args.query ?? ""), scope);
+    if (name === "get_stock" || name === "explain_planning") return this.explain(String(args.sku ?? ""), scope);
+    if (name === "list_transactions") return this.inventory.transactions(String(args.sku ?? ""), scope);
+    if (name === "get_reorder_suggestions") return (await this.inventory.overview(scope)).suggestions;
+    if (name === "list_exceptions") return listExceptions(this.prisma, requireCompanyId(scope));
+    if (name === "suggest_replenishment") return this.suggestReplenishment(scope);
+    if (name === "list_purchase_orders") return this.purchasing.list(scope);
+    if (name === "list_sales_orders") return this.sales.list(scope);
+    if (name === "list_customer_aging") return this.finance.customerAging(scope);
+    if (name === "list_supplier_aging") return this.finance.supplierAging(scope);
     if (name === "create_purchase_draft") return this.createPurchaseDraft(args, user);
-    if (name === "simulate_plan") return this.simulatePlan(args);
-    if (name === "compare_forecast_methods") return this.planning.compareMethods(String(args.sku ?? ""));
-    if (name === "audit_master_data") return auditMasterData(this.prisma);
+    if (name === "simulate_plan") return this.simulatePlan(args, scope);
+    if (name === "compare_forecast_methods") return this.planning.compareMethods(String(args.sku ?? ""), scope);
+    if (name === "audit_master_data") return auditMasterData(this.prisma, requireCompanyId(scope));
     if (name === "post_stock_batch") return this.postBatch(args, user, conversationId);
     if (name === "create_download") return this.createDownload(args, user.id);
     const sku = String(args.sku ?? "");
@@ -401,6 +403,7 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       lines: [{ sku, qty: quantity }],
       userId: user.id,
       conversationId,
+      scope,
     });
   }
 
@@ -430,6 +433,7 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       lines,
       userId: user.id,
       conversationId,
+      scope: tenantScope(user),
     });
   }
 
@@ -470,12 +474,16 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
   /**
    * 汇总一个 SKU 的库存和计划结果，并写成再订货点公式说明。
    * @param sku 物料编码
+   * @param scope 租户范围
    * @returns 库存、快照和文字解释
    */
-  private async explain(sku: string) {
-    const found = await this.prisma.item.findUnique({ where: { sku } });
+  private async explain(sku: string, scope?: ReturnType<typeof tenantScope>) {
+    if (!scope?.companyId) throw new BadRequestException("请先加入公司");
+    const found = await this.prisma.item.findUnique({
+      where: { companyId_sku: { companyId: scope.companyId, sku } },
+    });
     if (!found) throw new NotFoundException(`物料不存在：${sku}`);
-    const detail = await this.items.get(found.id);
+    const detail = await this.items.get(found.id, scope);
     return {
       sku: detail.sku,
       name: detail.name,
@@ -498,8 +506,8 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
    * 把需要补货的物料按主供应商归组。缺口含占用。只给建议，不生成单据。
    * @returns 分组后的补货建议
    */
-  private async suggestReplenishment() {
-    const items = await this.items.list();
+  private async suggestReplenishment(scope?: ReturnType<typeof tenantScope>) {
+    const items = await this.items.list(undefined, scope);
     const groups = new Map<string, { supplier: string; supplierCode: string | null; lines: Array<Record<string, unknown>> }>();
     for (const item of items) {
       if (!item.belowReorder) continue;
@@ -542,21 +550,27 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
         price: row.price == null ? undefined : Number(row.price),
       };
     });
-    return this.purchasing.createDraftFromSuggestion(String(args.supplierCode ?? ""), lines, user.id);
+    return this.purchasing.createDraftFromSuggestion(
+      String(args.supplierCode ?? ""),
+      lines,
+      user.id,
+      tenantScope(user),
+    );
   }
 
   /**
    * 试算提前期或需求变化后的补货参数。两个假设都缺时拒绝。
    * @param args 物料编码、提前期天数和需求倍数
+   * @param scope 租户范围
    * @returns 当前快照与试算结果
    */
-  private simulatePlan(args: Record<string, unknown>) {
+  private simulatePlan(args: Record<string, unknown>, scope?: ReturnType<typeof tenantScope>) {
     const leadTimeDays = args.leadTimeDays == null ? undefined : Number(args.leadTimeDays);
     const demandFactor = args.demandFactor == null ? undefined : Number(args.demandFactor);
     if (leadTimeDays == null && demandFactor == null) {
       throw new BadRequestException("请给出提前期天数或需求倍数");
     }
-    return this.planning.simulate(String(args.sku ?? ""), { leadTimeDays, demandFactor });
+    return this.planning.simulate(String(args.sku ?? ""), { leadTimeDays, demandFactor }, scope);
   }
 }
 

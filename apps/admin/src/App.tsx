@@ -1,9 +1,8 @@
-import { isAdminRole } from "@yuzhi/shared";
 import { Banner, Frame, Icon, Navigation, TopBar } from "@shopify/polaris";
 import {
+  BookOpenIcon,
   CashDollarIcon,
   ChatIcon,
-  CodeIcon,
   DatabaseIcon,
   DeliveryIcon,
   HomeIcon,
@@ -12,43 +11,38 @@ import {
   LocationIcon,
   OrderIcon,
   OrganizationIcon,
-  PersonIcon,
   ProductIcon,
-  StoreIcon,
-  TextIcon,
 } from "@shopify/polaris-icons";
 import { useCallback, useState, type ReactNode } from "react";
 import { Navigate, Outlet, RouterProvider, createBrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { adminHome, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
 import { queryClient } from "./query";
-import { openPortal } from "./services/auth";
 import { useI18n } from "./i18n";
 import { AiPage } from "./pages/AiPage";
 import { CategoriesPage } from "./pages/CategoriesPage";
-import { CompaniesPage } from "./pages/CompaniesPage";
 import { CompanySetupPage } from "./pages/CompanySetupPage";
 import { CustomersPage } from "./pages/CustomersPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
+import { DocsPage } from "./pages/DocsPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
-import { EvalPage } from "./pages/EvalPage";
 import { FinancePage } from "./pages/FinancePage";
 import { ItemDetailPage } from "./pages/ItemDetailPage";
 import { ItemsPage } from "./pages/ItemsPage";
 import { LoginPage } from "./pages/LoginPage";
-import { MetadataPage } from "./pages/MetadataPage";
-import { OrgPage } from "./pages/OrgPage";
-import { PromptsPage } from "./pages/PromptsPage";
+import { OrgDepartmentsPage } from "./pages/OrgDepartmentsPage";
+import { OrgMembersPage } from "./pages/OrgMembersPage";
 import { PurchaseOrdersPage } from "./pages/PurchaseOrdersPage";
+import { PurchaseReceivePage } from "./pages/PurchaseReceivePage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ReturnsPage } from "./pages/ReturnsPage";
 import { SalesOrdersPage } from "./pages/SalesOrdersPage";
+import { SsoPage } from "./pages/SsoPage";
 import { StocktakePage } from "./pages/StocktakePage";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { TransfersPage } from "./pages/TransfersPage";
 import { WarehouseLayoutPage } from "./pages/WarehouseLayoutPage";
 import { WarehousesPage } from "./pages/WarehousesPage";
-import { UsersPage } from "./pages/UsersPage";
 import { ToastProvider } from "./toast";
 
 /**
@@ -62,7 +56,7 @@ function Shell() {
   const [mobileNav, setMobileNav] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
-  const admin = isAdminRole(user?.role ?? "viewer");
+  const admin = Boolean(user?.canManageOrg);
   const needsCompany = Boolean(user?.needsCompany);
   const path = location.pathname;
 
@@ -80,11 +74,17 @@ function Shell() {
     return <Navigate to="/company/new" replace />;
   }
 
-  const canSales = admin || Boolean(user?.canSales) || Boolean(user?.canOutbound);
-  const canPurchase = admin || Boolean(user?.canPurchase) || Boolean(user?.canInbound);
-  const canInventory = admin || Boolean(user?.canInbound) || Boolean(user?.canOutbound) || Boolean(user?.canStocktake) || Boolean(user?.canTransfer);
+  const canApprovePurchase = admin || Boolean(user?.canApprovePurchase ?? user?.canApprove);
+  const canApproveSales = admin || Boolean(user?.canApproveSales ?? user?.canApprove);
+  const canSales = admin || Boolean(user?.canSales) || Boolean(user?.canOutbound) || canApproveSales;
+  const canPurchase = admin || Boolean(user?.canPurchase) || Boolean(user?.canInbound) || canApprovePurchase;
+  const canInventory =
+    admin || Boolean(user?.canInbound) || Boolean(user?.canOutbound) || Boolean(user?.canStocktake) || Boolean(user?.canTransfer);
   const canFinance = admin || Boolean(user?.canFinance);
-  const canOrg = admin || Boolean(user?.canManageOrg);
+  const canOrg = Boolean(user?.canManageOrg && user.companyId);
+  const canDocuments = admin || Boolean(user?.canInbound) || Boolean(user?.canOutbound) || Boolean(user?.canAdjust);
+  const canStocktake = admin || Boolean(user?.canStocktake);
+  const canTransfer = admin || Boolean(user?.canTransfer) || Boolean(user?.canInbound) || Boolean(user?.canOutbound);
 
   const salesSubs = [
     { url: "/sales-orders", label: t("admin.menu.salesOrders"), onClick: () => go("/sales-orders") },
@@ -97,14 +97,14 @@ function Shell() {
   ];
 
   const purchaseSubs = [
-    ...(admin || user?.canPurchase || user?.canInbound
+    ...(admin || user?.canPurchase || user?.canInbound || canApprovePurchase
       ? [{ url: "/purchase-orders", label: t("admin.menu.purchaseOrders"), onClick: () => go("/purchase-orders") }]
       : []),
     ...(admin || user?.canPurchase
-      ? [{ url: "/suppliers", label: t("admin.menu.suppliers"), onClick: () => go("/suppliers") }]
+      ? [{ url: "/purchase-returns", label: t("admin.menu.purchaseReturns"), onClick: () => go("/purchase-returns") }]
       : []),
     ...(admin || user?.canPurchase
-      ? [{ url: "/purchase-returns", label: t("admin.menu.purchaseReturns"), onClick: () => go("/purchase-returns") }]
+      ? [{ url: "/suppliers", label: t("admin.menu.suppliers"), onClick: () => go("/suppliers") }]
       : []),
   ];
 
@@ -116,12 +116,11 @@ function Shell() {
   ];
 
   const inventorySubs = [
-    { url: "/documents", label: t("admin.menu.documents"), onClick: () => go("/documents") },
-    { url: "/stocktakes", label: t("admin.menu.stocktake"), onClick: () => go("/stocktakes") },
-    ...(admin || user?.canInbound || user?.canOutbound
-      ? [{ url: "/transfers", label: t("admin.menu.transfers"), onClick: () => go("/transfers") }]
-      : []),
+    ...(canDocuments ? [{ url: "/documents", label: t("admin.menu.documents"), onClick: () => go("/documents") }] : []),
+    ...(canStocktake ? [{ url: "/stocktakes", label: t("admin.menu.stocktake"), onClick: () => go("/stocktakes") }] : []),
+    ...(canTransfer ? [{ url: "/transfers", label: t("admin.menu.transfers"), onClick: () => go("/transfers") }] : []),
   ];
+  const inventoryHome = inventorySubs[0]?.url ?? "/documents";
 
   const primaryItems = needsCompany
     ? [
@@ -176,14 +175,18 @@ function Shell() {
                 onClick: () => go("/warehouses"),
                 selected: inSection("/warehouses"),
               },
-              {
-                url: "/documents",
-                label: t("admin.menu.inventory"),
-                icon: InventoryIcon,
-                onClick: () => go("/documents"),
-                selected: inSection("/documents") || inSection("/transfers") || inSection("/stocktakes"),
-                subNavigationItems: inventorySubs,
-              },
+              ...(inventorySubs.length
+                ? [
+                    {
+                      url: inventoryHome,
+                      label: t("admin.menu.inventory"),
+                      icon: InventoryIcon,
+                      onClick: () => go(inventoryHome),
+                      selected: inSection("/documents") || inSection("/transfers") || inSection("/stocktakes"),
+                      subNavigationItems: inventorySubs,
+                    },
+                  ]
+                : []),
             ]
           : []),
         ...(canFinance
@@ -199,61 +202,39 @@ function Shell() {
           : []),
       ];
 
-  const channelItems = needsCompany
-    ? []
-    : [
-        {
-          label: t("admin.menu.onlineStore"),
-          icon: StoreIcon,
-          onClick: () => {
-            setMobileNav(false);
-            void openPortal()
-              .then((result) => window.open(result.portalUrl, "_blank", "noopener,noreferrer"))
-              .catch((err: unknown) => {
-                window.alert(err instanceof Error ? err.message : t("admin.header.enterPortalFailed"));
-              });
-          },
-        },
-        ...(admin
-          ? [
-              {
-                url: "/ai",
-                label: t("admin.menu.agents"),
-                icon: ChatIcon,
-                onClick: () => go("/ai"),
-                selected: path.startsWith("/ai"),
-              },
-            ]
-          : []),
-      ];
+  const orgSubs = [
+    { url: "/org/departments", label: t("admin.menu.org.departments"), onClick: () => go("/org/departments") },
+    { url: "/org/members", label: t("admin.menu.org.members"), onClick: () => go("/org/members") },
+  ];
 
   const systemItems = [
-    ...(!admin && canOrg
+    {
+      url: "/docs",
+      label: t("admin.menu.docs"),
+      icon: BookOpenIcon,
+      onClick: () => go("/docs"),
+      selected: path.startsWith("/docs"),
+    },
+    ...(canOrg
       ? [
           {
-            url: "/org",
+            url: "/org/departments",
             label: t("admin.menu.org"),
             icon: OrganizationIcon,
-            onClick: () => go("/org"),
+            onClick: () => go("/org/departments"),
             selected: path.startsWith("/org"),
+            subNavigationItems: orgSubs,
           },
         ]
       : []),
     ...(admin
       ? [
           {
-            url: "/companies",
-            label: t("admin.menu.companies"),
-            icon: OrganizationIcon,
-            onClick: () => go("/companies"),
-            selected: path.startsWith("/companies"),
-          },
-          {
-            url: "/users",
-            label: t("admin.menu.users"),
-            icon: PersonIcon,
-            onClick: () => go("/users"),
-            selected: path.startsWith("/users"),
+            url: "/ai",
+            label: t("admin.menu.agents"),
+            icon: ChatIcon,
+            onClick: () => go("/ai"),
+            selected: path.startsWith("/ai"),
           },
           {
             url: "/audit",
@@ -264,37 +245,11 @@ function Shell() {
           },
         ]
       : []),
-    ...(user?.role === "super_admin"
-      ? [
-          {
-            url: "/metadata",
-            label: t("admin.menu.metadata"),
-            icon: DatabaseIcon,
-            onClick: () => go("/metadata"),
-            selected: path.startsWith("/metadata"),
-          },
-          {
-            url: "/prompts",
-            label: t("admin.menu.prompts"),
-            icon: TextIcon,
-            onClick: () => go("/prompts"),
-            selected: path.startsWith("/prompts"),
-          },
-          {
-            url: "/eval",
-            label: t("admin.menu.eval"),
-            icon: CodeIcon,
-            onClick: () => go("/eval"),
-            selected: path.startsWith("/eval"),
-          },
-        ]
-      : []),
   ];
 
   const navigation = (
     <Navigation location={path}>
       <Navigation.Section items={primaryItems} />
-      {channelItems.length ? <Navigation.Section title={t("admin.menu.salesChannels")} items={channelItems} /> : null}
       {systemItems.length ? <Navigation.Section title={t("admin.menu.system")} items={systemItems} /> : null}
     </Navigation>
   );
@@ -302,7 +257,7 @@ function Shell() {
   const userMenu = (
     <TopBar.UserMenu
       name={user?.displayName ?? t("admin.header.fallbackName")}
-      detail={user?.username ?? ""}
+      detail={user?.phone ?? ""}
       initials={(user?.displayName ?? "A").slice(0, 1).toUpperCase()}
       open={userMenuOpen}
       onToggle={() => setUserMenuOpen((v) => !v)}
@@ -400,13 +355,8 @@ function Home() {
   return <DashboardPage />;
 }
 
-function RequireFullAdmin(props: { children: ReactNode }) {
-  if (!isAdminRole(currentUser()?.role ?? "viewer")) return <Navigate to={adminHome(currentUser())} replace />;
-  return props.children;
-}
-
-function RequireSuperAdmin(props: { children: ReactNode }) {
-  if (currentUser()?.role !== "super_admin") return <Navigate to={adminHome(currentUser())} replace />;
+function RequireCompanyAdmin(props: { children: ReactNode }) {
+  if (!currentUser()?.canManageOrg) return <Navigate to={adminHome(currentUser())} replace />;
   return props.children;
 }
 
@@ -416,9 +366,45 @@ function RequireOrg(props: { children: ReactNode }) {
   return <Navigate to={adminHome(user)} replace />;
 }
 
+/**
+ * 路由级权限：侧栏隐藏不够，直达 URL 也要拦。组织管理员视为全开。
+ */
+function RequirePerm(props: {
+  children: ReactNode;
+  anyOf: Array<
+    | "canManageOrg"
+    | "canPurchase"
+    | "canSales"
+    | "canInbound"
+    | "canOutbound"
+    | "canFinance"
+    | "canStocktake"
+    | "canTransfer"
+    | "canAdjust"
+    | "canApprovePurchase"
+    | "canApproveSales"
+    | "canApprove"
+  >;
+}) {
+  const user = currentUser();
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.canManageOrg) return props.children;
+  const ok = props.anyOf.some((key) => {
+    if (key === "canApprovePurchase") return Boolean(user.canApprovePurchase ?? user.canApprove);
+    if (key === "canApproveSales") return Boolean(user.canApproveSales ?? user.canApprove);
+    if (key === "canApprove") return Boolean(user.canApprove || user.canApprovePurchase || user.canApproveSales);
+    return Boolean(user[key]);
+  });
+  if (!ok) return <Navigate to={adminHome(user)} replace />;
+  return props.children;
+}
+
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   { path: "/register", element: <RegisterPage /> },
+  { path: "/sso", element: <SsoPage /> },
+  /** 使用说明公开可读，无需登录。 */
+  { path: "/docs", element: <DocsPage /> },
   {
     path: "/",
     element: <RequireAdmin />,
@@ -427,89 +413,151 @@ const router = createBrowserRouter([
       { path: "company/new", element: <CompanySetupPage /> },
       { path: "items", element: <ItemsPage /> },
       { path: "items/:id", element: <ItemDetailPage /> },
-      { path: "documents", element: <DocumentsPage /> },
-      { path: "stocktakes", element: <StocktakePage /> },
+      {
+        path: "documents",
+        element: (
+          <RequirePerm anyOf={["canInbound", "canOutbound", "canAdjust"]}>
+            <DocumentsPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "stocktakes",
+        element: (
+          <RequirePerm anyOf={["canStocktake"]}>
+            <StocktakePage />
+          </RequirePerm>
+        ),
+      },
       {
         path: "audit",
         element: (
-          <RequireFullAdmin>
+          <RequireCompanyAdmin>
             <AuditLogPage />
-          </RequireFullAdmin>
+          </RequireCompanyAdmin>
         ),
       },
-      { path: "customers", element: <CustomersPage /> },
-      { path: "suppliers", element: <SuppliersPage /> },
-      { path: "purchase-orders", element: <PurchaseOrdersPage /> },
-      { path: "sales-orders", element: <SalesOrdersPage /> },
-      { path: "warehouses", element: <WarehousesPage /> },
-      { path: "warehouses/:id/layout", element: <WarehouseLayoutPage /> },
-      { path: "transfers", element: <TransfersPage /> },
-      { path: "sales-returns", element: <ReturnsPage kind="sales" /> },
-      { path: "purchase-returns", element: <ReturnsPage kind="purchase" /> },
-      { path: "returns", element: <Navigate to="/sales-returns" replace /> },
-      { path: "finance", element: <FinancePage /> },
       {
-        path: "org",
+        path: "customers",
+        element: (
+          <RequirePerm anyOf={["canSales"]}>
+            <CustomersPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "suppliers",
+        element: (
+          <RequirePerm anyOf={["canPurchase"]}>
+            <SuppliersPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "purchase-orders",
+        element: (
+          <RequirePerm anyOf={["canPurchase", "canInbound", "canApprovePurchase"]}>
+            <PurchaseOrdersPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "purchase-orders/:id/receive",
+        element: (
+          <RequirePerm anyOf={["canPurchase", "canInbound"]}>
+            <PurchaseReceivePage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "sales-orders",
+        element: (
+          <RequirePerm anyOf={["canSales", "canOutbound", "canApproveSales"]}>
+            <SalesOrdersPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "warehouses",
+        element: (
+          <RequirePerm anyOf={["canInbound", "canOutbound", "canStocktake", "canTransfer"]}>
+            <WarehousesPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "warehouses/:id/layout",
+        element: (
+          <RequirePerm anyOf={["canInbound", "canOutbound", "canStocktake", "canTransfer"]}>
+            <WarehouseLayoutPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "transfers",
+        element: (
+          <RequirePerm anyOf={["canTransfer", "canInbound", "canOutbound"]}>
+            <TransfersPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "sales-returns",
+        element: (
+          <RequirePerm anyOf={["canSales"]}>
+            <ReturnsPage kind="sales" />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "purchase-returns",
+        element: (
+          <RequirePerm anyOf={["canPurchase"]}>
+            <ReturnsPage kind="purchase" />
+          </RequirePerm>
+        ),
+      },
+      { path: "returns", element: <Navigate to="/sales-returns" replace /> },
+      {
+        path: "finance",
+        element: (
+          <RequirePerm anyOf={["canFinance"]}>
+            <FinancePage />
+          </RequirePerm>
+        ),
+      },
+      { path: "docs", element: <Navigate to="/docs" replace /> },
+      { path: "org", element: <Navigate to="/org/departments" replace /> },
+      {
+        path: "org/departments",
         element: (
           <RequireOrg>
-            <OrgPage />
+            <OrgDepartmentsPage />
           </RequireOrg>
         ),
       },
       {
-        path: "companies",
+        path: "org/members",
         element: (
-          <RequireFullAdmin>
-            <CompaniesPage />
-          </RequireFullAdmin>
+          <RequireOrg>
+            <OrgMembersPage />
+          </RequireOrg>
         ),
       },
       {
         path: "categories",
         element: (
-          <RequireFullAdmin>
+          <RequireCompanyAdmin>
             <CategoriesPage />
-          </RequireFullAdmin>
-        ),
-      },
-      {
-        path: "users",
-        element: (
-          <RequireFullAdmin>
-            <UsersPage />
-          </RequireFullAdmin>
+          </RequireCompanyAdmin>
         ),
       },
       {
         path: "ai",
         element: (
-          <RequireFullAdmin>
+          <RequireCompanyAdmin>
             <AiPage />
-          </RequireFullAdmin>
-        ),
-      },
-      {
-        path: "metadata",
-        element: (
-          <RequireSuperAdmin>
-            <MetadataPage />
-          </RequireSuperAdmin>
-        ),
-      },
-      {
-        path: "prompts",
-        element: (
-          <RequireSuperAdmin>
-            <PromptsPage />
-          </RequireSuperAdmin>
-        ),
-      },
-      {
-        path: "eval",
-        element: (
-          <RequireSuperAdmin>
-            <EvalPage />
-          </RequireSuperAdmin>
+          </RequireCompanyAdmin>
         ),
       },
     ],

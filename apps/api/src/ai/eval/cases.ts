@@ -24,7 +24,8 @@ export interface EvalCase {
   replyIncludes?: string[];
 }
 
-const admin = { channel: "admin" as const, role: "admin" as const };
+/** 业务后台评测：平台角色为 viewer（公司成员），工具集按 admin 通道开放。 */
+const admin = { channel: "admin" as const, role: "viewer" as const };
 const portal = { channel: "portal" as const, role: "viewer" as const };
 
 /**
@@ -183,7 +184,7 @@ export const EVAL_CASES: EvalCase[] = [
   },
   {
     id: "viewer-cannot-post",
-    channel: "admin",
+    channel: "portal",
     role: "viewer",
     message: "给 TEE-Black 入库 5",
     acceptTools: [],

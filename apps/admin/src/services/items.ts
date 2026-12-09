@@ -13,10 +13,19 @@ export interface ItemListRow {
   allocated: number;
   available: number;
   inTransit: number;
+  gap: number | null;
+  suggestedQty: number | null;
   belowReorder: boolean;
   category: { id: string; code: string; name: string } | null;
   images: Array<{ id: string; url: string }>;
   snapshot: { reorderPoint: number; eoq: number } | null;
+  supplier?: {
+    code: string;
+    name: string;
+    leadTimeDays: number;
+    moq: number;
+    price: number;
+  } | null;
 }
 
 export interface CreateItemInput {
@@ -120,11 +129,41 @@ export interface ItemPolicyInput {
   carryingCostRate: number;
 }
 
+export type ListItemsQuery = {
+  q?: string;
+  status?: "active" | "discontinued" | "";
+  category?: string[];
+  categoryOp?: "is" | "isNot";
+  stock?: "ok" | "low" | "zero" | "";
+  sort?: string;
+  dir?: "asc" | "desc";
+  page?: number;
+  pageSize?: number;
+};
+
+export type ListItemsResult = {
+  items: ItemListRow[];
+  total: number;
+  counts: { all: number; active: number; discontinued: number };
+};
+
 /**
- * 按关键字查询物料。空关键字返回全部。
+ * 按关键字与筛选条件查询物料。传 page/pageSize 时服务端分页；都不传则返回全部命中项。
  */
-export function listItems(q = "") {
-  return api<ItemListRow[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+export function listItems(input: string | ListItemsQuery = {}) {
+  const query = typeof input === "string" ? { q: input } : input;
+  const params = new URLSearchParams();
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.status === "active" || query.status === "discontinued") params.set("status", query.status);
+  if (query.category?.length) params.set("category", query.category.join(","));
+  if (query.category?.length && query.categoryOp === "isNot") params.set("categoryOp", "isNot");
+  if (query.stock === "ok" || query.stock === "low" || query.stock === "zero") params.set("stock", query.stock);
+  if (query.sort) params.set("sort", query.sort);
+  if (query.dir === "desc" || query.dir === "asc") params.set("dir", query.dir);
+  if (query.page != null) params.set("page", String(query.page));
+  if (query.pageSize != null) params.set("pageSize", String(query.pageSize));
+  const qs = params.toString();
+  return api<ListItemsResult>(`/api/items${qs ? `?${qs}` : ""}`);
 }
 
 /**

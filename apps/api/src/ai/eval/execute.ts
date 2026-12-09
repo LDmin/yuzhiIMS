@@ -162,7 +162,7 @@ async function previewTool(name: string, args: Record<string, unknown>, prisma: 
   if (name === "list_customer_aging" || name === "list_supplier_aging") return [];
   if (name === "create_download") return { fileId: "eval", filename: "eval.csv" };
   const sku = String(args.sku ?? "");
-  const item = sku ? await prisma.item.findUnique({ where: { sku }, select: { sku: true, name: true } }) : null;
+  const item = sku ? await prisma.item.findFirst({ where: { sku }, select: { sku: true, name: true } }) : null;
   if (!item) return { ok: false, error: `物料不存在：${sku}` };
   if (name === "list_transactions") return [];
   if (name === "simulate_plan") return { sku: item.sku, name: item.name, saved: false, safetyStock: 12, reorderPoint: 40, eoq: 80 };

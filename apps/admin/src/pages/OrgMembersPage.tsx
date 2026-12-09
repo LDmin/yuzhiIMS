@@ -1,5 +1,4 @@
 import {
-  Banner,
   BlockStack,
   Button,
   Card,
@@ -17,12 +16,11 @@ import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import {
-  createDepartment,
   createMember,
-  deleteDepartment,
   listDepartments,
   listMembers,
   updateMember,
+  type DepartmentRow,
   type MemberPerms,
 } from "../services/company";
 import { queryKeys } from "../services/keys";
@@ -44,10 +42,33 @@ const EMPTY_PERMS: MemberPerms = {
   canManageOrg: false,
 };
 
+type DeptNode = DepartmentRow & { children: DeptNode[] };
+
+function buildTree(rows: DepartmentRow[]): DeptNode[] {
+  const map = new Map<string, DeptNode>();
+  for (const row of rows) map.set(row.id, { ...row, children: [] });
+  const roots: DeptNode[] = [];
+  for (const node of map.values()) {
+    if (node.parentId && map.has(node.parentId)) map.get(node.parentId)!.children.push(node);
+    else roots.push(node);
+  }
+  const sortNodes = (list: DeptNode[]) => {
+    list.sort((a, b) => a.code.localeCompare(b.code, "zh"));
+    for (const child of list) sortNodes(child.children);
+  };
+  sortNodes(roots);
+  return roots;
+}
+
+function collectSubtreeIds(node: DeptNode, out: Set<string>) {
+  out.add(node.id);
+  for (const child of node.children) collectSubtreeIds(child, out);
+}
+
 /**
- * 公司组织：部门与人员细粒度权限、仓库范围。
+ * 人员管理：左侧按部门树筛选，右侧维护成员与权限。
  */
-export function OrgPage() {
+export function OrgMembersPage() {
   const { t } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -60,12 +81,12 @@ export function OrgPage() {
   const departments = departmentsQuery.data ?? [];
   const members = membersQuery.data ?? [];
   const warehouses = warehousesQuery.data ?? [];
+  const tree = useMemo(() => buildTree(departments), [departments]);
 
-  const [deptCode, setDeptCode] = useState("");
-  const [deptName, setDeptName] = useState("");
+  const [filter, setFilter] = useState<"all" | "unassigned" | string>("all");
   const [memberOpen, setMemberOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [username, setUsername] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [kind, setKind] = useState<"admin" | "member">("member");
@@ -73,38 +94,29 @@ export function OrgPage() {
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
   const [perms, setPerms] = useState<MemberPerms>(EMPTY_PERMS);
 
-  const createDeptMutation = useMutation({
-    mutationFn: () => createDepartment({ code: deptCode, name: deptName }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.departments });
-      setDeptCode("");
-      setDeptName("");
-      toast.success(t("common.saved"));
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const deleteDeptMutation = useMutation({
-    mutationFn: (id: string) => deleteDepartment(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.departments });
-      toast.success(t("common.saved"));
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const filteredMembers = useMemo(() => {
+    if (filter === "all") return members;
+    if (filter === "unassigned") return members.filter((row) => !row.departmentId);
+    const node = treeFind(tree, filter);
+    if (!node) return members.filter((row) => row.departmentId === filter);
+    const ids = new Set<string>();
+    collectSubtreeIds(node, ids);
+    return members.filter((row) => row.departmentId && ids.has(row.departmentId));
+  }, [members, filter, tree]);
 
   const saveMemberMutation = useMutation({
     mutationFn: async () => {
       if (editId) {
+        const editing = members.find((row) => row.id === editId);
         return updateMember(editId, {
           ...perms,
-          kind,
+          ...(editing?.kind === "owner" ? {} : { kind }),
           departmentId: departmentId || "",
           warehouseIds,
         });
       }
       return createMember({
-        username,
+        phone,
         password,
         displayName,
         kind,
@@ -121,10 +133,17 @@ export function OrgPage() {
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const departmentOptions = useMemo(
-    () => [{ value: "", label: t("admin.org.noDepartment") }, ...departments.map((row) => ({ value: row.id, label: `${row.code} ${row.name}` }))],
-    [departments, t],
-  );
+  const departmentOptions = useMemo(() => {
+    const options = [{ value: "", label: t("admin.org.noDepartment") }];
+    const walk = (nodes: DeptNode[], depth: number) => {
+      for (const node of nodes) {
+        options.push({ value: node.id, label: `${"— ".repeat(depth)}${node.code} ${node.name}` });
+        walk(node.children, depth + 1);
+      }
+    };
+    walk(tree, 0);
+    return options;
+  }, [tree, t]);
 
   const permFields: Array<{ key: keyof MemberPerms; label: string }> = [
     { key: "canQuery", label: t("admin.users.col.query") },
@@ -143,11 +162,11 @@ export function OrgPage() {
 
   function openCreate() {
     setEditId(null);
-    setUsername("");
+    setPhone("");
     setPassword("");
     setDisplayName("");
     setKind("member");
-    setDepartmentId("");
+    setDepartmentId(filter !== "all" && filter !== "unassigned" ? filter : "");
     setWarehouseIds([]);
     setPerms(EMPTY_PERMS);
     setMemberOpen(true);
@@ -157,7 +176,7 @@ export function OrgPage() {
     const row = members.find((item) => item.id === id);
     if (!row) return;
     setEditId(id);
-    setUsername(row.user.username);
+    setPhone(row.user.phone);
     setPassword("");
     setDisplayName(row.user.displayName);
     setKind(row.kind === "admin" ? "admin" : "member");
@@ -180,59 +199,68 @@ export function OrgPage() {
     setMemberOpen(true);
   }
 
+  function renderFilterNodes(nodes: DeptNode[], depth: number) {
+    return nodes.map((node) => (
+      <BlockStack key={node.id} gap="100">
+        <button
+          type="button"
+          onClick={() => setFilter(node.id)}
+          style={{
+            textAlign: "left",
+            padding: "6px 8px 6px " + (8 + depth * 16) + "px",
+            border: "none",
+            borderRadius: 6,
+            background: filter === node.id ? "var(--p-color-bg-surface-selected)" : "transparent",
+            cursor: "pointer",
+            width: "100%",
+          }}
+        >
+          <Text as="span" fontWeight={filter === node.id ? "semibold" : "regular"}>
+            {node.code} · {node.name}
+          </Text>
+        </button>
+        {node.children.length ? renderFilterNodes(node.children, depth + 1) : null}
+      </BlockStack>
+    ));
+  }
+
   return (
     <Page
       fullWidth
-      title={t("admin.org.title")}
+      title={t("admin.org.membersTitle")}
       primaryAction={{ content: t("admin.org.addMember"), onAction: openCreate }}
     >
-      <BlockStack gap="400">
-        <Banner tone="info">{t("admin.org.hint")}</Banner>
+      <div className="org-members-layout">
         <Card>
-          <BlockStack gap="300">
-            <Text as="h2" variant="headingMd">
+          <BlockStack gap="200">
+            <Text as="h2" variant="headingSm">
               {t("admin.org.departments")}
             </Text>
-            <InlineStack gap="200" wrap>
-              <div style={{ minWidth: 140 }}>
-                <TextField label={t("admin.org.deptCode")} labelHidden value={deptCode} onChange={setDeptCode} autoComplete="off" placeholder={t("admin.org.deptCode")} />
-              </div>
-              <div style={{ minWidth: 180 }}>
-                <TextField label={t("admin.org.deptName")} labelHidden value={deptName} onChange={setDeptName} autoComplete="off" placeholder={t("admin.org.deptName")} />
-              </div>
-              <Button onClick={() => createDeptMutation.mutate()} loading={createDeptMutation.isPending}>
-                {t("admin.org.addDepartment")}
-              </Button>
-            </InlineStack>
-            {departments.map((row) => (
-              <InlineStack key={row.id} align="space-between" blockAlign="center">
-                <Text as="span">
-                  {row.code} · {row.name}
-                </Text>
-                <Button tone="critical" variant="plain" onClick={() => deleteDeptMutation.mutate(row.id)}>
-                  {t("common.delete")}
-                </Button>
-              </InlineStack>
-            ))}
+            <FilterButton active={filter === "all"} onClick={() => setFilter("all")} label={t("admin.org.filterAll")} />
+            <FilterButton
+              active={filter === "unassigned"}
+              onClick={() => setFilter("unassigned")}
+              label={t("admin.org.filterUnassigned")}
+            />
+            {renderFilterNodes(tree, 0)}
           </BlockStack>
         </Card>
 
         <Card>
           <BlockStack gap="300">
-            <Text as="h2" variant="headingMd">
-              {t("admin.org.members")}
-            </Text>
-            {members.map((row) => (
+            {filteredMembers.map((row) => (
               <InlineStack key={row.id} align="space-between" blockAlign="center" wrap>
                 <BlockStack gap="100">
                   <Text as="span" fontWeight="semibold">
-                    {row.user.displayName}（{row.user.username}）· {row.kind}
+                    {row.user.displayName}（{row.user.phone}）· {row.kind}
                     {row.user.enabled ? "" : ` · ${t("admin.users.tab.disabled")}`}
                   </Text>
                   <Text as="span" tone="subdued">
                     {row.department?.name ?? t("admin.org.noDepartment")}
                     {" · "}
-                    {row.warehouseIds.length ? t("admin.org.warehousesLimited", { count: String(row.warehouseIds.length) }) : t("admin.org.warehousesAll")}
+                    {row.warehouseIds.length
+                      ? t("admin.org.warehousesLimited", { count: String(row.warehouseIds.length) })
+                      : t("admin.org.warehousesAll")}
                   </Text>
                 </BlockStack>
                 <InlineStack gap="200">
@@ -251,9 +279,14 @@ export function OrgPage() {
                 </InlineStack>
               </InlineStack>
             ))}
+            {!filteredMembers.length ? (
+              <Text as="p" tone="subdued">
+                {t("common.noData")}
+              </Text>
+            ) : null}
           </BlockStack>
         </Card>
-      </BlockStack>
+      </div>
 
       <Modal
         open={memberOpen}
@@ -267,12 +300,12 @@ export function OrgPage() {
             {!editId ? (
               <>
                 <TextField label={t("admin.register.displayName")} value={displayName} onChange={setDisplayName} autoComplete="name" />
-                <TextField label={t("common.username")} value={username} onChange={setUsername} autoComplete="off" />
+                <TextField label={t("common.phone")} value={phone} onChange={setPhone} autoComplete="off" />
                 <TextField label={t("common.password")} type="password" value={password} onChange={setPassword} autoComplete="new-password" />
               </>
             ) : (
               <Text as="p">
-                {displayName}（{username}）
+                {displayName}（{phone}）
               </Text>
             )}
             {editId && members.find((row) => row.id === editId)?.kind === "owner" ? null : (
@@ -323,4 +356,35 @@ export function OrgPage() {
       </Modal>
     </Page>
   );
+}
+
+function FilterButton(props: { active: boolean; onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={props.onClick}
+      style={{
+        textAlign: "left",
+        padding: "6px 8px",
+        border: "none",
+        borderRadius: 6,
+        background: props.active ? "var(--p-color-bg-surface-selected)" : "transparent",
+        cursor: "pointer",
+        width: "100%",
+      }}
+    >
+      <Text as="span" fontWeight={props.active ? "semibold" : "regular"}>
+        {props.label}
+      </Text>
+    </button>
+  );
+}
+
+function treeFind(nodes: DeptNode[], id: string): DeptNode | null {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    const found = treeFind(node.children, id);
+    if (found) return found;
+  }
+  return null;
 }

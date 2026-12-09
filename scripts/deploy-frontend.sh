@@ -65,11 +65,12 @@ require DEPLOY_USER
 require DEPLOY_PASSWORD
 DEPLOY_PORT="${DEPLOY_PORT:-22}"
 
-if [ -z "${DEPLOY_ADMIN_DIST:-}" ] && [ -z "${DEPLOY_WEB_DIST:-}" ]; then
-  echo "缺少 DEPLOY_ADMIN_DIST 或 DEPLOY_WEB_DIST" >&2
+if [ -z "${DEPLOY_ADMIN_DIST:-}" ] && [ -z "${DEPLOY_WEB_DIST:-}" ] && [ -z "${DEPLOY_SUPER_ADMIN_DIST:-}" ]; then
+  echo "缺少 DEPLOY_ADMIN_DIST、DEPLOY_SUPER_ADMIN_DIST 或 DEPLOY_WEB_DIST" >&2
   exit 1
 fi
 [ -n "${DEPLOY_ADMIN_DIST:-}" ] && valid_dist "$DEPLOY_ADMIN_DIST"
+[ -n "${DEPLOY_SUPER_ADMIN_DIST:-}" ] && valid_dist "$DEPLOY_SUPER_ADMIN_DIST"
 [ -n "${DEPLOY_WEB_DIST:-}" ] && valid_dist "$DEPLOY_WEB_DIST"
 
 askpass=$(mktemp)
@@ -110,14 +111,17 @@ remote "true"
 
 echo "构建前端"
 pnpm --filter @yuzhi/shared build
-if [ -n "${DEPLOY_ADMIN_DIST:-}" ] && [ -n "${DEPLOY_WEB_DIST:-}" ]; then
-  pnpm --parallel --filter @yuzhi/admin --filter @yuzhi/web build
-elif [ -n "${DEPLOY_ADMIN_DIST:-}" ]; then
-  pnpm --filter @yuzhi/admin build
-else
-  pnpm --filter @yuzhi/web build
+filters=()
+[ -n "${DEPLOY_ADMIN_DIST:-}" ] && filters+=(--filter @yuzhi/admin)
+[ -n "${DEPLOY_SUPER_ADMIN_DIST:-}" ] && filters+=(--filter @yuzhi/super-admin)
+[ -n "${DEPLOY_WEB_DIST:-}" ] && filters+=(--filter @yuzhi/web)
+if [ "${#filters[@]}" -eq 0 ]; then
+  echo "没有需要构建的前端应用" >&2
+  exit 1
 fi
+pnpm --parallel "${filters[@]}" build
 
 [ -n "${DEPLOY_ADMIN_DIST:-}" ] && replace_dist "$root/apps/admin/dist" "$DEPLOY_ADMIN_DIST" "管理端"
+[ -n "${DEPLOY_SUPER_ADMIN_DIST:-}" ] && replace_dist "$root/apps/super-admin/dist" "$DEPLOY_SUPER_ADMIN_DIST" "平台管理端"
 [ -n "${DEPLOY_WEB_DIST:-}" ] && replace_dist "$root/apps/web/dist" "$DEPLOY_WEB_DIST" "查询端"
 echo "前端已同步"

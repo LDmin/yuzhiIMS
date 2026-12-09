@@ -56,17 +56,19 @@ export interface Dashboard {
     outbound: boolean;
     adjust: boolean;
     admin: boolean;
+    finance?: boolean;
+    showStockValue?: boolean;
     superAdmin: boolean;
   };
   stock: {
     skuCount: number;
-    onHandValue: number;
-    inTransitValue: number;
+    onHandValue: number | null;
+    inTransitValue: number | null;
     belowReorder: number;
     zeroStock: number;
     unplanned: number;
     health: Array<{ key: string; label: string; count: number }>;
-    abc: Array<{ abcClass: string; count: number; value: number }>;
+    abc: Array<{ abcClass: string; count: number; value: number | null }>;
     top: Array<{ sku: string; name: string; value: number }>;
     methods: Array<{ method: string; label: string; count: number }>;
     demand: Array<{ label: string; demand: number }>;

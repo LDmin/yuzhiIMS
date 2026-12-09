@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
-import { AuthUser, CurrentUser, Public } from "./auth.decorators";
+import { AuthUser, CurrentUser, Public, Roles } from "./auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "./auth.guards";
 import { AuthService } from "./auth.service";
 import { IsString, MinLength } from "class-validator";
@@ -8,8 +8,7 @@ import { SsoExchangeDto } from "./dto/sso-exchange.dto";
 
 class RegisterDto {
   @IsString()
-  @MinLength(2)
-  username: string;
+  phone: string;
 
   @IsString()
   @MinLength(6)
@@ -18,6 +17,12 @@ class RegisterDto {
   @IsString()
   @MinLength(1)
   displayName: string;
+}
+
+class AdminSsoDto {
+  @IsString()
+  @MinLength(1)
+  userId: string;
 }
 
 @Controller("auth")
@@ -37,11 +42,11 @@ export class AuthController {
   @Public()
   @Post("login")
   login(@Body() dto: LoginDto) {
-    return this.auth.login(dto.username, dto.password);
+    return this.auth.login(dto.phone, dto.password);
   }
 
   /**
-   * 注册账号。注册后还需要再注册公司才能使用业务。
+   * 用手机号注册。注册后创建公司即成为公司管理员。
    */
   @Public()
   @Post("register")
@@ -70,7 +75,16 @@ export class AuthController {
   }
 
   /**
-   * 前台兑换后台签发的一次性票据。不支持前台换后台。
+   * 超级管理员签发一次性票据，以指定业务人员身份打开业务后台。
+   */
+  @Roles("super_admin")
+  @Post("sso/admin")
+  issueAdminSso(@CurrentUser() user: AuthUser, @Body() dto: AdminSsoDto) {
+    return this.auth.issueAdminSso(user, dto.userId);
+  }
+
+  /**
+   * 兑换一次性 SSO 票据（前台 portal 或业务后台 admin）。
    * @param dto 票据
    * @returns 访问令牌和用户信息
    */

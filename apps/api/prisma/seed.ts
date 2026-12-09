@@ -15,7 +15,7 @@ const basic = [270, 235, 286, 270, 301, 295, 280, 310, 260, 290, 305, 275, 288, 
 const mid = [42, 38, 55, 47, 51, 44, 60, 49, 46, 53, 41, 58];
 const slow = [8, 6, 11, 7, 9, 5, 12, 8, 7, 10];
 
-const catalog: Array<{
+type CatalogEntry = {
   sku: string;
   name: string;
   abc: AbcClass;
@@ -27,7 +27,9 @@ const catalog: Array<{
   demand: number[];
   stockoutAt?: number;
   oneTimeAt?: number;
-}> = [
+};
+
+const coreCatalog: CatalogEntry[] = [
   { sku: "TEE-White", name: "木棉社 重磅纯棉短袖 云白", abc: "A", cost: 42, group: "TOP", color: "白色", size: "M", onHand: 860, demand: basic },
   { sku: "TEE-Black", name: "木棉社 重磅纯棉短袖 墨黑", abc: "A", cost: 42, group: "TOP", color: "黑色", size: "M", onHand: 120, demand: basic.map((v) => Math.round(v * 0.72)) },
   { sku: "SHIRT-Blue", name: "北岛 牛津纺长袖衬衫 静海蓝", abc: "B", cost: 96, group: "TOP", color: "蓝色", size: "L", onHand: 180, demand: mid },
@@ -44,6 +46,339 @@ const catalog: Array<{
   { sku: "SCARF-Gray", name: "北岛 美利奴羊毛围巾 烟灰", abc: "B", cost: 98, group: "SCARF", color: "灰色", size: "均码", onHand: 88, demand: slow },
   { sku: "SCARF-Red", name: "木棉社 苏格兰格纹围巾 酒红", abc: "C", cost: 76, group: "SCARF", color: "红色", size: "均码", onHand: 55, demand: slow.slice(0, 8) },
 ];
+
+/**
+ * 在核心 15 款上扩到 160 个演示 SKU（颜色/尺码矩阵）。
+ */
+function buildCatalog(target = 160): CatalogEntry[] {
+  const families: Array<{
+    code: string;
+    brand: string;
+    title: string;
+    group: CatalogEntry["group"];
+    abc: AbcClass;
+    cost: number;
+    colors: Array<{ key: string; label: string }>;
+    sizes: string[];
+    demand: number[];
+  }> = [
+    {
+      code: "TEE",
+      brand: "木棉社",
+      title: "重磅纯棉短袖",
+      group: "TOP",
+      abc: "A",
+      cost: 42,
+      colors: [
+        { key: "Ivory", label: "米白" },
+        { key: "Navy", label: "藏青" },
+        { key: "Olive", label: "橄榄绿" },
+        { key: "Sand", label: "沙色" },
+        { key: "Wine", label: "酒红" },
+      ],
+      sizes: ["S", "M", "L", "XL"],
+      demand: basic,
+    },
+    {
+      code: "POLO",
+      brand: "北岛",
+      title: "珠地网眼 Polo",
+      group: "TOP",
+      abc: "B",
+      cost: 68,
+      colors: [
+        { key: "White", label: "白色" },
+        { key: "Black", label: "黑色" },
+        { key: "Blue", label: "蓝色" },
+        { key: "Gray", label: "灰色" },
+      ],
+      sizes: ["M", "L", "XL"],
+      demand: mid,
+    },
+    {
+      code: "HOOD",
+      brand: "木棉社",
+      title: "加绒连帽卫衣",
+      group: "TOP",
+      abc: "A",
+      cost: 128,
+      colors: [
+        { key: "Black", label: "黑色" },
+        { key: "Gray", label: "灰色" },
+        { key: "Cream", label: "米色" },
+        { key: "Green", label: "橄榄绿" },
+      ],
+      sizes: ["M", "L", "XL"],
+      demand: mid,
+    },
+    {
+      code: "SHIRT",
+      brand: "北岛",
+      title: "牛津纺长袖衬衫",
+      group: "TOP",
+      abc: "B",
+      cost: 96,
+      colors: [
+        { key: "White", label: "白色" },
+        { key: "Sky", label: "蓝色" },
+        { key: "Pink", label: "酒红" },
+      ],
+      sizes: ["M", "L", "XL"],
+      demand: mid,
+    },
+    {
+      code: "KNIT",
+      brand: "北岛",
+      title: "精纺圆领毛衣",
+      group: "TOP",
+      abc: "B",
+      cost: 138,
+      colors: [
+        { key: "Gray", label: "灰色" },
+        { key: "Camel", label: "驼色" },
+        { key: "Navy", label: "藏青" },
+      ],
+      sizes: ["M", "L"],
+      demand: mid.slice(0, 8),
+    },
+    {
+      code: "JKT",
+      brand: "木棉社",
+      title: "工装夹克",
+      group: "TOP",
+      abc: "A",
+      cost: 268,
+      colors: [
+        { key: "Khaki", label: "卡其" },
+        { key: "Black", label: "黑色" },
+        { key: "Olive", label: "橄榄绿" },
+      ],
+      sizes: ["M", "L", "XL"],
+      demand: mid.slice(0, 10),
+    },
+    {
+      code: "JEAN",
+      brand: "木棉社",
+      title: "直筒牛仔裤",
+      group: "PANTS",
+      abc: "A",
+      cost: 168,
+      colors: [
+        { key: "Indigo", label: "蓝色" },
+        { key: "Black", label: "黑色" },
+        { key: "Light", label: "灰色" },
+      ],
+      sizes: ["30", "31", "32", "33", "34"],
+      demand: basic.slice(0, 12),
+    },
+    {
+      code: "CHINO",
+      brand: "北岛",
+      title: "斜纹休闲裤",
+      group: "PANTS",
+      abc: "B",
+      cost: 148,
+      colors: [
+        { key: "Khaki", label: "卡其" },
+        { key: "Navy", label: "藏青" },
+        { key: "Olive", label: "橄榄绿" },
+        { key: "Beige", label: "米色" },
+      ],
+      sizes: ["30", "32", "34"],
+      demand: mid.slice(0, 10),
+    },
+    {
+      code: "SWEAT",
+      brand: "木棉社",
+      title: "加绒运动卫裤",
+      group: "PANTS",
+      abc: "C",
+      cost: 108,
+      colors: [
+        { key: "Gray", label: "灰色" },
+        { key: "Black", label: "黑色" },
+        { key: "Navy", label: "藏青" },
+      ],
+      sizes: ["S", "M", "L", "XL"],
+      demand: mid.slice(1, 9),
+    },
+    {
+      code: "SHORT",
+      brand: "北岛",
+      title: "棉质休闲短裤",
+      group: "PANTS",
+      abc: "C",
+      cost: 88,
+      colors: [
+        { key: "Khaki", label: "卡其" },
+        { key: "Navy", label: "藏青" },
+        { key: "Gray", label: "灰色" },
+      ],
+      sizes: ["M", "L", "XL"],
+      demand: slow,
+    },
+    {
+      code: "CAP",
+      brand: "北岛",
+      title: "刺绣棒球帽",
+      group: "HAT",
+      abc: "B",
+      cost: 52,
+      colors: [
+        { key: "Black", label: "黑色" },
+        { key: "White", label: "白色" },
+        { key: "Navy", label: "藏青" },
+        { key: "Olive", label: "橄榄绿" },
+        { key: "Wine", label: "酒红" },
+      ],
+      sizes: ["均码"],
+      demand: mid.slice(0, 8),
+    },
+    {
+      code: "BEANIE",
+      brand: "木棉社",
+      title: "罗纹针织冷帽",
+      group: "HAT",
+      abc: "C",
+      cost: 45,
+      colors: [
+        { key: "Navy", label: "藏青" },
+        { key: "Gray", label: "灰色" },
+        { key: "Camel", label: "驼色" },
+        { key: "Black", label: "黑色" },
+      ],
+      sizes: ["均码"],
+      demand: slow,
+    },
+    {
+      code: "BUCKET",
+      brand: "北岛",
+      title: "防水渔夫帽",
+      group: "HAT",
+      abc: "C",
+      cost: 58,
+      colors: [
+        { key: "Beige", label: "米色" },
+        { key: "Khaki", label: "卡其" },
+        { key: "Black", label: "黑色" },
+      ],
+      sizes: ["均码"],
+      demand: slow,
+    },
+    {
+      code: "SCARF",
+      brand: "北岛",
+      title: "美利奴羊毛围巾",
+      group: "SCARF",
+      abc: "B",
+      cost: 98,
+      colors: [
+        { key: "Gray", label: "灰色" },
+        { key: "Camel", label: "驼色" },
+        { key: "Navy", label: "藏青" },
+        { key: "Wine", label: "酒红" },
+        { key: "Ivory", label: "米白" },
+      ],
+      sizes: ["均码"],
+      demand: slow,
+    },
+    {
+      code: "CASH",
+      brand: "木棉社",
+      title: "山羊绒围巾",
+      group: "SCARF",
+      abc: "A",
+      cost: 218,
+      colors: [
+        { key: "Camel", label: "驼色" },
+        { key: "Gray", label: "灰色" },
+        { key: "Black", label: "黑色" },
+      ],
+      sizes: ["均码"],
+      demand: mid.slice(0, 8),
+    },
+    {
+      code: "Plaid",
+      brand: "木棉社",
+      title: "苏格兰格纹围巾",
+      group: "SCARF",
+      abc: "C",
+      cost: 76,
+      colors: [
+        { key: "Red", label: "红色" },
+        { key: "Green", label: "橄榄绿" },
+        { key: "Navy", label: "藏青" },
+      ],
+      sizes: ["均码"],
+      demand: slow.slice(0, 8),
+    },
+  ];
+
+  const out = [...coreCatalog];
+  const used = new Set(out.map((row) => row.sku));
+  let seq = 0;
+  for (const family of families) {
+    for (const color of family.colors) {
+      for (const size of family.sizes) {
+        if (out.length >= target) return out;
+        const sku = `${family.code}-${color.key}-${size}`.replace(/\s+/g, "");
+        if (used.has(sku)) continue;
+        used.add(sku);
+        seq += 1;
+        const scale = 0.55 + ((seq % 7) + 1) * 0.08;
+        const demand = family.demand.map((value) => Math.max(1, Math.round(value * scale)));
+        const onHand = Math.max(0, Math.round((20 + (seq % 40) * 7) * (family.abc === "A" ? 1.2 : family.abc === "B" ? 1 : 0.75)));
+        out.push({
+          sku,
+          name: `${family.brand} ${family.title} ${color.label}`,
+          abc: family.abc,
+          cost: family.cost + (seq % 5) * 2,
+          group: family.group,
+          color: color.label,
+          size,
+          onHand,
+          demand,
+          ...(seq % 29 === 0 ? { stockoutAt: 3 } : {}),
+          ...(seq % 31 === 0 ? { oneTimeAt: 5 } : {}),
+        });
+      }
+    }
+  }
+  // 若矩阵不够 160，用序号补齐
+  while (out.length < target) {
+    const n = out.length + 1;
+    const sku = `DEMO-TOP-${String(n).padStart(3, "0")}`;
+    if (used.has(sku)) {
+      out.push({
+        sku: `${sku}-X`,
+        name: `木棉社 演示短袖 ${n}`,
+        abc: "C",
+        cost: 40,
+        group: "TOP",
+        color: "灰色",
+        size: "M",
+        onHand: 50,
+        demand: slow,
+      });
+      continue;
+    }
+    used.add(sku);
+    out.push({
+      sku,
+      name: `木棉社 演示短袖 ${n}`,
+      abc: n % 3 === 0 ? "A" : n % 3 === 1 ? "B" : "C",
+      cost: 40 + (n % 20),
+      group: "TOP",
+      color: "灰色",
+      size: ["S", "M", "L", "XL"][n % 4]!,
+      onHand: 30 + (n % 80),
+      demand: mid,
+    });
+  }
+  return out.slice(0, target);
+}
+
+const catalog = buildCatalog(160);
 
 /**
  * 从起始周起，按 7 天一步生成需求期间。
@@ -66,6 +401,10 @@ const SWATCH: Record<string, string> = {
   米色: "#e4d2b0",
   驼色: "#b08a62",
   红色: "#9a3e3e",
+  米白: "#f7f2e8",
+  橄榄绿: "#6b7c4a",
+  沙色: "#d2b48c",
+  酒红: "#7a2f3b",
 };
 
 /**
@@ -184,59 +523,61 @@ async function main() {
   const month = Number(day.slice(5, 7));
   const prevMonth = month === 1 ? 12 : month - 1;
   const prevYear = month === 1 ? year - 1 : year;
-  const periodPrev = await prisma.fiscalPeriod.create({
-    data: { year: prevYear, month: prevMonth, status: "open" },
-  });
-  const period = await prisma.fiscalPeriod.create({
-    data: { year, month, status: "open" },
-  });
+  // 会计期间在创建演示公司后按公司写入（见下方 periodPrev / period）。
 
-  function periodFor(date: Date) {
-    const key = shanghaiDay(date);
-    const y = Number(key.slice(0, 4));
-    const m = Number(key.slice(5, 7));
-    if (y === prevYear && m === prevMonth) return periodPrev.id;
-    return period.id;
-  }
-
-  const seedUsers: Array<{
-    username: string;
+  type SeedStaff = {
+    phone: string;
     password: string;
     displayName: string;
-    role: "admin" | "viewer" | "super_admin";
+    role: "viewer" | "super_admin";
+    kind?: "admin" | "member";
     canQuery: boolean;
     canInbound: boolean;
     canOutbound: boolean;
+    canAdjust?: boolean;
     canPurchase: boolean;
     canSales: boolean;
     canFinance: boolean;
-  }> = [
+    canApprovePurchase?: boolean;
+    canApproveSales?: boolean;
+    canStocktake?: boolean;
+    canTransfer?: boolean;
+    canManageOrg?: boolean;
+  };
+
+  const seedUsers: SeedStaff[] = [
     {
-      username: "admin",
-      password: "admin123",
-      displayName: "系统管理员",
-      role: "admin",
-      canQuery: true,
-      canInbound: true,
-      canOutbound: true,
-      canPurchase: true,
-      canSales: true,
-      canFinance: true,
-    },
-    {
-      username: "superadmin",
-      password: "super123",
+      phone: "13900000000",
+      password: "123QWEasd,./",
       displayName: "超级管理员",
       role: "super_admin",
       canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
+    },
+    {
+      phone: "13800000001",
+      password: "owner123",
+      displayName: "公司管理员·陈羽织",
+      role: "viewer",
+      canQuery: true,
       canInbound: true,
       canOutbound: true,
+      canAdjust: true,
       canPurchase: true,
       canSales: true,
       canFinance: true,
+      canApprovePurchase: true,
+      canApproveSales: true,
+      canStocktake: true,
+      canTransfer: true,
+      canManageOrg: true,
     },
     {
-      username: "purchaser",
+      phone: "13800000002",
       password: "purchase123",
       displayName: "采购员·李婉清",
       role: "viewer",
@@ -248,7 +589,7 @@ async function main() {
       canFinance: false,
     },
     {
-      username: "sales",
+      phone: "13800000003",
       password: "sales123",
       displayName: "销售员·王晨阳",
       role: "viewer",
@@ -260,7 +601,7 @@ async function main() {
       canFinance: false,
     },
     {
-      username: "warehouse",
+      phone: "13800000004",
       password: "warehouse123",
       displayName: "仓管·赵立峰",
       role: "viewer",
@@ -270,9 +611,11 @@ async function main() {
       canPurchase: false,
       canSales: false,
       canFinance: false,
+      canStocktake: true,
+      canTransfer: true,
     },
     {
-      username: "finance",
+      phone: "13800000005",
       password: "finance123",
       displayName: "会计·钱思涵",
       role: "viewer",
@@ -284,7 +627,7 @@ async function main() {
       canFinance: true,
     },
     {
-      username: "viewer",
+      phone: "13800000006",
       password: "viewer123",
       displayName: "查询员·周宁",
       role: "viewer",
@@ -295,11 +638,70 @@ async function main() {
       canSales: false,
       canFinance: false,
     },
+    {
+      phone: "13800000007",
+      password: "poapprove123",
+      displayName: "采购审批·孙启明",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
+      canApprovePurchase: true,
+    },
+    {
+      phone: "13800000008",
+      password: "soapprove123",
+      displayName: "销售审批·吴佳宁",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
+      canApproveSales: true,
+    },
+    {
+      phone: "13800000009",
+      password: "admin123",
+      displayName: "公司管理员·郑晓彤",
+      role: "viewer",
+      kind: "admin",
+      canQuery: true,
+      canInbound: true,
+      canOutbound: true,
+      canAdjust: true,
+      canPurchase: true,
+      canSales: true,
+      canFinance: true,
+      canApprovePurchase: true,
+      canApproveSales: true,
+      canStocktake: true,
+      canTransfer: true,
+      canManageOrg: true,
+    },
+    {
+      phone: "13800000010",
+      password: "stocktake123",
+      displayName: "盘点员·何俊杰",
+      role: "viewer",
+      canQuery: true,
+      canInbound: false,
+      canOutbound: false,
+      canPurchase: false,
+      canSales: false,
+      canFinance: false,
+      canStocktake: true,
+    },
   ];
+  const seedStaffByPhone = new Map(seedUsers.filter((row) => row.role === "viewer").map((row) => [row.phone, row]));
   for (const item of seedUsers) {
     await prisma.user.create({
       data: {
-        username: item.username,
+        phone: item.phone,
         displayName: item.displayName,
         role: item.role,
         canQuery: item.canQuery,
@@ -308,11 +710,11 @@ async function main() {
         canPurchase: item.canPurchase,
         canSales: item.canSales,
         canFinance: item.canFinance,
-        canApprove: item.role !== "viewer" || item.username === "finance",
+        canApprove: Boolean(item.canApprovePurchase || item.canApproveSales),
         accounts: {
           create: {
             provider: "credentials",
-            providerAccountId: item.username,
+            providerAccountId: item.phone,
             passwordHash: await bcrypt.hash(item.password, 10),
           },
         },
@@ -335,7 +737,8 @@ async function main() {
     ],
   });
 
-  const admin = await prisma.user.findUniqueOrThrow({ where: { username: "admin" } });
+  const owner = await prisma.user.findUniqueOrThrow({ where: { phone: "13800000001" } });
+  const admin = owner;
   const whService = new WarehousesService(prisma as never);
 
   const demoExpires = new Date();
@@ -346,30 +749,73 @@ async function main() {
       code: "YUZHI",
       name: "羽织演示",
       enabled: true,
+      plan: "standard",
       expiresAt: demoExpires,
     },
   });
-  const viewerUsers = await prisma.user.findMany({ where: { role: "viewer" } });
+  const periodPrev = await prisma.fiscalPeriod.create({
+    data: { companyId: demoCompany.id, year: prevYear, month: prevMonth, status: "open" },
+  });
+  const period = await prisma.fiscalPeriod.create({
+    data: { companyId: demoCompany.id, year, month, status: "open" },
+  });
+  function periodFor(date: Date) {
+    const key = shanghaiDay(date);
+    const y = Number(key.slice(0, 4));
+    const m = Number(key.slice(5, 7));
+    if (y === prevYear && m === prevMonth) return periodPrev.id;
+    return period.id;
+  }
+  const deptGm = await prisma.department.create({
+    data: { companyId: demoCompany.id, code: "001", name: "总经理" },
+  });
+  const deptSales = await prisma.department.create({
+    data: { companyId: demoCompany.id, code: "012", name: "销售部", parentId: deptGm.id },
+  });
+  const deptPurchase = await prisma.department.create({
+    data: { companyId: demoCompany.id, code: "013", name: "采购部", parentId: deptGm.id },
+  });
+  const deptWh = await prisma.department.create({
+    data: { companyId: demoCompany.id, code: "014", name: "仓储部", parentId: deptGm.id },
+  });
+  const deptFin = await prisma.department.create({
+    data: { companyId: demoCompany.id, code: "015", name: "财务部", parentId: deptGm.id },
+  });
+  const deptByPhone: Record<string, string> = {
+    "13800000001": deptGm.id,
+    "13800000002": deptPurchase.id,
+    "13800000003": deptSales.id,
+    "13800000004": deptWh.id,
+    "13800000005": deptFin.id,
+    "13800000007": deptPurchase.id,
+    "13800000008": deptSales.id,
+    "13800000009": deptGm.id,
+    "13800000010": deptWh.id,
+  };
+
+  const viewerUsers = await prisma.user.findMany({ where: { role: "viewer" }, orderBy: { phone: "asc" } });
   for (const user of viewerUsers) {
-    const canApprove = user.canApprove;
+    const isOwner = user.phone === "13800000001";
+    const seed = seedStaffByPhone.get(user.phone);
     await prisma.companyMember.create({
       data: {
         id: `mem_${user.id}`,
         companyId: demoCompany.id,
         userId: user.id,
-        kind: "member",
-        canQuery: user.canQuery,
-        canInbound: user.canInbound,
-        canOutbound: user.canOutbound,
-        canAdjust: false,
-        canPurchase: user.canPurchase,
-        canSales: user.canSales,
-        canApprovePurchase: canApprove,
-        canApproveSales: canApprove,
-        canFinance: user.canFinance,
-        canStocktake: user.canInbound || user.canOutbound,
-        canTransfer: user.canInbound || user.canOutbound,
-        canManageOrg: false,
+        kind: isOwner ? "owner" : seed?.kind === "admin" ? "admin" : "member",
+        departmentId: deptByPhone[user.phone] ?? null,
+        canQuery: true,
+        canInbound: Boolean(seed?.canInbound),
+        canOutbound: Boolean(seed?.canOutbound),
+        canAdjust: Boolean(seed?.canAdjust),
+        canPurchase: Boolean(seed?.canPurchase),
+        canSales: Boolean(seed?.canSales),
+        canApprovePurchase: Boolean(seed?.canApprovePurchase),
+        canApproveSales: Boolean(seed?.canApproveSales),
+        canFinance: Boolean(seed?.canFinance),
+        canStocktake: Boolean(seed?.canStocktake),
+        canTransfer: Boolean(seed?.canTransfer),
+        canManageOrg: Boolean(seed?.canManageOrg),
       },
     });
   }
@@ -398,7 +844,8 @@ async function main() {
       layout: { create: { width: 900, height: 640, gridSize: 20 } },
     },
   });
-  await whService.seedDemoLayout(whMain.id);
+  const companyScope = { companyId: demoCompany.id, warehouseIds: [] as string[] };
+  await whService.seedDemoLayout(whMain.id, companyScope);
 
   const jdRacks = [
     { code: "R01", x: 40, y: 40, width: 220, height: 90, bayCount: 3, levelCount: 3 },
@@ -437,7 +884,7 @@ async function main() {
         })),
       ),
     ],
-  });
+  }, companyScope);
 
   const hzRacks = [{ code: "R01", x: 40, y: 40, width: 200, height: 90, bayCount: 2, levelCount: 4 }];
   const hzZones = [{ code: "A", name: "直播闪发区", color: "#af7ac5", x: 280, y: 40, width: 200, height: 160, cols: 2, rows: 2 }];
@@ -473,10 +920,12 @@ async function main() {
         })),
       ),
     ],
-  });
+  }, companyScope);
 
+  const companyId = demoCompany.id;
   const supplierSu = await prisma.supplier.create({
     data: {
+      companyId,
       code: "SUP-SUFANG",
       name: "苏州苏纺服饰有限公司",
       contact: "陈晓梅",
@@ -485,6 +934,7 @@ async function main() {
   });
   const supplierNb = await prisma.supplier.create({
     data: {
+      companyId,
       code: "SUP-NINGBO",
       name: "宁波甬海针织制品厂",
       contact: "周建国",
@@ -493,6 +943,7 @@ async function main() {
   });
   const supplierGz = await prisma.supplier.create({
     data: {
+      companyId,
       code: "SUP-GUANGZ",
       name: "广州番禺辅料商行",
       contact: "何丽萍",
@@ -501,16 +952,16 @@ async function main() {
   });
 
   const cusCash = await prisma.customer.create({
-    data: { code: "CUS-DOUYIN", name: "杭州星河直播供应链（现结）", contact: "前台·小林", paymentTermDays: 0 },
+    data: { companyId, code: "CUS-DOUYIN", name: "杭州星河直播供应链（现结）", contact: "前台·小林", paymentTermDays: 0 },
   });
   const cusCredit = await prisma.customer.create({
-    data: { code: "CUS-YOUCANG", name: "杭州优衣仓连锁有限公司", contact: "采购·张若楠", paymentTermDays: 30 },
+    data: { companyId, code: "CUS-YOUCANG", name: "杭州优衣仓连锁有限公司", contact: "采购·张若楠", paymentTermDays: 30 },
   });
   const cusDept = await prisma.customer.create({
-    data: { code: "CUS-JADEPT", name: "上海静安第一百货专柜", contact: "柜长·刘芳", paymentTermDays: 45 },
+    data: { companyId, code: "CUS-JADEPT", name: "上海静安第一百货专柜", contact: "柜长·刘芳", paymentTermDays: 45 },
   });
   const cusNj = await prisma.customer.create({
-    data: { code: "CUS-NJXK", name: "南京新街口奥莱集合店", contact: "店长·孙凯", paymentTermDays: 30 },
+    data: { companyId, code: "CUS-NJXK", name: "南京新街口奥莱集合店", contact: "店长·孙凯", paymentTermDays: 30 },
   });
 
   const fields = {
@@ -519,13 +970,13 @@ async function main() {
     brand: await prisma.metadataField.findUniqueOrThrow({ where: { target_code: { target: "item", code: "brand" } } }),
   };
   const groups = {
-    TOP: await prisma.itemGroup.create({ data: { code: "TOP", name: "上衣", type: "seasonal" } }),
-    PANTS: await prisma.itemGroup.create({ data: { code: "PANTS", name: "裤装", type: "seasonal" } }),
-    HAT: await prisma.itemGroup.create({ data: { code: "HAT", name: "帽饰", type: "seasonal" } }),
-    SCARF: await prisma.itemGroup.create({ data: { code: "SCARF", name: "围巾配饰", type: "seasonal" } }),
+    TOP: await prisma.itemGroup.create({ data: { companyId, code: "TOP", name: "上衣", type: "seasonal" } }),
+    PANTS: await prisma.itemGroup.create({ data: { companyId, code: "PANTS", name: "裤装", type: "seasonal" } }),
+    HAT: await prisma.itemGroup.create({ data: { companyId, code: "HAT", name: "帽饰", type: "seasonal" } }),
+    SCARF: await prisma.itemGroup.create({ data: { companyId, code: "SCARF", name: "围巾配饰", type: "seasonal" } }),
   };
   const configGroup = await prisma.itemGroup.create({
-    data: { code: "WEEKLY", name: "常规周预测", type: "forecast_config" },
+    data: { companyId, code: "WEEKLY", name: "常规周预测", type: "forecast_config" },
   });
   for (const group of Object.values(groups)) {
     await prisma.seasonalIndex.createMany({
@@ -546,6 +997,7 @@ async function main() {
     const brand = entry.name.startsWith("北岛") ? "北岛" : "木棉社";
     const item = await prisma.item.create({
       data: {
+        companyId,
         sku: entry.sku,
         name: entry.name,
         abcClass: entry.abc,
@@ -735,9 +1187,26 @@ async function main() {
     where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: tee.id } },
     data: { onHand: { decrement: transferQty } },
   });
+  const teeMainLoc = await prisma.inventoryLocationBalance.findFirst({
+    where: { warehouseId: whMain.id, itemId: tee.id },
+  });
+  if (teeMainLoc) {
+    await prisma.inventoryLocationBalance.update({
+      where: { id: teeMainLoc.id },
+      data: { onHand: { decrement: transferQty } },
+    });
+  }
   await prisma.inventoryBalance.create({
     data: { warehouseId: whJd.id, itemId: tee.id, onHand: transferQty },
   });
+  const jdDefault = await prisma.warehouseLocation.findUnique({
+    where: { warehouseId_code: { warehouseId: whJd.id, code: "DEFAULT" } },
+  });
+  if (jdDefault) {
+    await prisma.inventoryLocationBalance.create({
+      data: { warehouseId: whJd.id, locationId: jdDefault.id, itemId: tee.id, onHand: transferQty },
+    });
+  }
   await prisma.inventoryBalance.create({
     data: { warehouseId: whHz.id, itemId: cap.id, onHand: 20 },
   });
@@ -745,6 +1214,23 @@ async function main() {
     where: { warehouseId_itemId: { warehouseId: whMain.id, itemId: cap.id } },
     data: { onHand: { decrement: 20 } },
   });
+  const capMainLoc = await prisma.inventoryLocationBalance.findFirst({
+    where: { warehouseId: whMain.id, itemId: cap.id },
+  });
+  if (capMainLoc) {
+    await prisma.inventoryLocationBalance.update({
+      where: { id: capMainLoc.id },
+      data: { onHand: { decrement: 20 } },
+    });
+  }
+  const hzDefault = await prisma.warehouseLocation.findUnique({
+    where: { warehouseId_code: { warehouseId: whHz.id, code: "DEFAULT" } },
+  });
+  if (hzDefault) {
+    await prisma.inventoryLocationBalance.create({
+      data: { warehouseId: whHz.id, locationId: hzDefault.id, itemId: cap.id, onHand: 20 },
+    });
+  }
 
   // 采购单
   await prisma.purchaseOrder.create({

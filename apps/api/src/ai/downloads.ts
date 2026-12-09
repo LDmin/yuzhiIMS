@@ -211,7 +211,7 @@ async function renderPptx(title: string, content: string, slides: unknown) {
   const pages = readSlides(slides, title, content);
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
-  pptx.author = "库存管理系统";
+  pptx.author = "贸易型库存";
   pptx.title = title;
   for (const page of pages.slice(0, 20)) {
     const slide = pptx.addSlide();

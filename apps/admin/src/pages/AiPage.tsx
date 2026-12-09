@@ -212,7 +212,7 @@ function AiPageInner() {
   const [draft, setDraft] = useState<StockAction | null>(null);
   const catalogQuery = useQuery({
     queryKey: queryKeys.items.list(""),
-    queryFn: () => listItems(),
+    queryFn: async () => (await listItems()).items,
     enabled: Boolean(draft),
   });
   const catalog = catalogQuery.data ?? [];

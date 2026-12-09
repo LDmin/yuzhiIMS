@@ -44,8 +44,9 @@ export interface ItemDetail {
 /**
  * 按关键字查询物料。空关键字返回全部。
  */
-export function listItems(q = "") {
-  return api<ItemListRow[]>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+export async function listItems(q = "") {
+  const result = await api<{ items: ItemListRow[] }>(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+  return result.items;
 }
 
 /**

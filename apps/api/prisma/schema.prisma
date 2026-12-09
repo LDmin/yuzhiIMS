@@ -8,7 +8,6 @@ datasource db {
 }
 
 enum UserRole {
-  admin
   viewer
   super_admin
 }
@@ -153,7 +152,8 @@ enum CompanyMemberKind {
 
 model User {
   id            String           @id @default(cuid())
-  username      String           @unique
+  /// 手机号，注册与登录的唯一标识。
+  phone         String           @unique
   displayName   String           @map("display_name")
   role          UserRole
   enabled       Boolean          @default(true)
@@ -254,11 +254,20 @@ model Company {
   code        String           @unique
   name        String
   enabled     Boolean          @default(true)
+  /// 套餐：trial / standard / pro
+  plan        String           @default("trial")
+  feeRemark   String?          @map("fee_remark")
   expiresAt   DateTime         @map("expires_at")
   createdAt   DateTime         @default(now()) @map("created_at")
   departments Department[]
   members     CompanyMember[]
   warehouses  Warehouse[]
+  suppliers   Supplier[]
+  customers   Customer[]
+  itemGroups  ItemGroup[]
+  items       Item[]
+  fiscalPeriods FiscalPeriod[]
+  auditLogs     AuditLog[]
 
   @@map("companies")
 }
@@ -266,12 +275,17 @@ model Company {
 model Department {
   id        String          @id @default(cuid())
   companyId String          @map("company_id")
+  parentId  String?         @map("parent_id")
   code      String
   name      String
   company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent    Department?     @relation("DepartmentTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  Department[]    @relation("DepartmentTree")
   members   CompanyMember[]
 
   @@unique([companyId, code])
+  @@index([companyId])
+  @@index([parentId])
   @@map("departments")
 }
 
@@ -314,10 +328,10 @@ model MemberWarehouse {
 
 model Warehouse {
   id              String              @id @default(cuid())
-  code            String              @unique
+  code            String
   name            String
-  companyId       String?             @map("company_id")
-  company         Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  companyId       String              @map("company_id")
+  company         Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   memberLinks     MemberWarehouse[]
   balances          InventoryBalance[]
   locationBalances  InventoryLocationBalance[]
@@ -332,6 +346,8 @@ model Warehouse {
   locations         WarehouseLocation[]
   stocktakes        Stocktake[]
 
+  @@unique([companyId, code])
+  @@index([companyId])
   @@map("warehouses")
 }
 
@@ -443,52 +459,66 @@ model InventoryLocationBalance {
 
 model Supplier {
   id               String            @id @default(cuid())
-  code             String            @unique
+  companyId        String            @map("company_id")
+  code             String
   name             String
   contact          String?
   paymentTermDays  Int               @default(0) @map("payment_term_days")
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   items            ItemSupplier[]
   purchaseOrders   PurchaseOrder[]
   purchaseInvoices PurchaseInvoice[]
   payments         SupplierPayment[]
 
+  @@unique([companyId, code])
+  @@index([companyId])
   @@map("suppliers")
 }
 
 model Customer {
   id              String         @id @default(cuid())
-  code            String         @unique
+  companyId       String         @map("company_id")
+  code            String
   name            String
   contact         String?
   paymentTermDays Int            @default(0) @map("payment_term_days")
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   salesOrders     SalesOrder[]
   salesInvoices   SalesInvoice[]
   receipts        CustomerReceipt[]
 
+  @@unique([companyId, code])
+  @@index([companyId])
   @@map("customers")
 }
 
 model ItemGroup {
-  id       String            @id @default(cuid())
-  code     String            @unique
-  name     String           
-  type     GroupType
-  members  ItemGroupMember[]
-  seasonal SeasonalIndex[]
+  id        String            @id @default(cuid())
+  companyId String            @map("company_id")
+  code      String
+  name      String
+  type      GroupType
+  company   Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  members   ItemGroupMember[]
+  seasonal  SeasonalIndex[]
 
+  @@unique([companyId, code])
+  @@index([companyId])
   @@map("item_groups")
 }
 
 model Item {
   id         String                 @id @default(cuid())
-  sku        String                 @unique
-  name       String                
+  companyId  String                 @map("company_id")
+  sku        String
+  name       String
   abcClass   AbcClass               @map("abc_class")
   unitCost   Decimal                @map("unit_cost")
   listPrice  Decimal                @default(0) @map("list_price")
   uom        String                 @default("件")
   status     ItemStatus             @default(active)
   createdAt  DateTime               @default(now()) @map("created_at")
+  company    Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
   suppliers  ItemSupplier[]
   groups     ItemGroupMember[]
   policy     PlanningPolicy?
@@ -508,6 +538,8 @@ model Item {
   stocktakeLines     StocktakeLine[]
   pickLines          PickListLine[]
 
+  @@unique([companyId, sku])
+  @@index([companyId])
   @@map("items")
 }
 
@@ -1043,13 +1075,16 @@ model GlAccount {
 }
 
 model FiscalPeriod {
-  id      String         @id @default(cuid())
-  year    Int
-  month   Int
-  status  PeriodStatus   @default(open)
-  entries JournalEntry[]
+  id        String       @id @default(cuid())
+  companyId String       @map("company_id")
+  year      Int
+  month     Int
+  status    PeriodStatus @default(open)
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entries   JournalEntry[]
 
-  @@unique([year, month])
+  @@unique([companyId, year, month])
+  @@index([companyId])
   @@map("fiscal_periods")
 }
 
@@ -1107,6 +1142,7 @@ model StocktakeLine {
 /// 关键业务动作的操作记录。
 model AuditLog {
   id         String   @id @default(cuid())
+  companyId  String?  @map("company_id")
   actorId    String?  @map("actor_id")
   action     String
   entityType String   @map("entity_type")
@@ -1114,9 +1150,11 @@ model AuditLog {
   before     Json?
   after      Json?
   createdAt  DateTime @default(now()) @map("created_at")
+  company    Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
   actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([entityType, entityId])
+  @@index([companyId, createdAt])
   @@index([createdAt])
   @@map("audit_logs")
 }

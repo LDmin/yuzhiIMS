@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { assertTenantWarehouse, requireCompanyId, type TenantScope } from "../company/tenant";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
+import { AuditService } from "./audit.service";
 import { postStockDocument } from "./inventory-posting";
 import { nextDocNo } from "./numbering";
 
@@ -19,13 +20,19 @@ export interface TransferLineInput {
  */
 @Injectable()
 export class TransfersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * 列出调拨单。
+   * @param scope 租户范围
    */
-  async list() {
+  async list(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.transferOrder.findMany({
+      where: { fromWarehouse: { companyId } },
       orderBy: { createdAt: "desc" },
       include: {
         fromWarehouse: true,
@@ -62,8 +69,13 @@ export class TransfersService {
   ) {
     if (fromCode === toCode) throw new BadRequestException("调出仓和调入仓不能相同");
     if (!lines.length) throw new BadRequestException("至少需要一行明细");
-    const from = await this.prisma.warehouse.findUnique({ where: { code: fromCode } });
-    const to = await this.prisma.warehouse.findUnique({ where: { code: toCode } });
+    const companyId = requireCompanyId(scope);
+    const from = await this.prisma.warehouse.findUnique({
+      where: { companyId_code: { companyId, code: fromCode } },
+    });
+    const to = await this.prisma.warehouse.findUnique({
+      where: { companyId_code: { companyId, code: toCode } },
+    });
     if (!from || !to) throw new NotFoundException("仓库不存在");
     assertTenantWarehouse(scope, from);
     assertTenantWarehouse(scope, to);
@@ -78,7 +90,9 @@ export class TransfersService {
           lines: {
             create: await Promise.all(
               lines.map(async (line) => {
-                const item = await tx.item.findUnique({ where: { sku: line.sku } });
+                const item = await tx.item.findUnique({
+                  where: { companyId_sku: { companyId, sku: line.sku } },
+                });
                 if (!item) throw new NotFoundException(`物料不存在：${line.sku}`);
                 if (!Number.isFinite(line.qty) || line.qty <= 0) throw new BadRequestException("数量必须大于 0");
                 return { itemId: item.id, qty: line.qty };
@@ -123,6 +137,15 @@ export class TransfersService {
         })),
       });
 
+      await this.audit.write(tx, {
+        companyId,
+        actorId: userId,
+        action: "transfer.post",
+        entityType: "transfer_order",
+        entityId: transfer.id,
+        after: { docNo: transfer.docNo, from: fromCode, to: toCode },
+      });
+
       return {
         id: transfer.id,
         docNo: transfer.docNo,
@@ -148,10 +171,15 @@ export class TransfersService {
     if (input.fromLocationId === input.toLocationId) {
       throw new BadRequestException("源库位和目标库位不能相同");
     }
-    const warehouse = await this.prisma.warehouse.findUnique({ where: { code: input.warehouseCode } });
+    const companyId = requireCompanyId(input.scope);
+    const warehouse = await this.prisma.warehouse.findUnique({
+      where: { companyId_code: { companyId, code: input.warehouseCode } },
+    });
     if (!warehouse) throw new NotFoundException("仓库不存在");
     assertTenantWarehouse(input.scope, warehouse);
-    const item = await this.prisma.item.findUnique({ where: { sku: input.sku } });
+    const item = await this.prisma.item.findUnique({
+      where: { companyId_sku: { companyId, sku: input.sku } },
+    });
     if (!item) throw new NotFoundException(`物料不存在：${input.sku}`);
 
     return this.prisma.$transaction(async (tx) => {

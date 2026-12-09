@@ -1,33 +1,42 @@
-import { isAdminRole } from "@yuzhi/shared";
 import {
-  ActionList,
   Badge,
-  BlockStack,
   Box,
+  Button,
   Card,
   ChoiceList,
   EmptySearchResult,
   FormLayout,
-  Icon,
+  IndexFilters,
+  IndexFiltersMode,
   IndexTable,
   InlineStack,
   Modal,
   Page,
-  Popover,
+  Pagination,
   Select,
-  Spinner,
   Text,
   TextField,
   Thumbnail,
   useIndexResourceState,
+  useSetIndexFiltersMode,
+  type IndexFiltersProps,
+  type IndexTableProps,
+  type TabProps,
 } from "@shopify/polaris";
-import { CheckIcon, ChevronDownIcon, ImageIcon, SearchIcon, XIcon } from "@shopify/polaris-icons";
+import { ImageIcon } from "@shopify/polaris-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
 import { keepPreviousData, useLoadError } from "../query";
+import {
+  createPurchaseOrder,
+  createSalesOrder,
+  listCustomers,
+  listSuppliers,
+  listWarehouses,
+} from "../services/erp";
 import { listGroups } from "../services/groups";
 import { createItem, listItems, type ItemListRow } from "../services/items";
 import { queryKeys } from "../services/keys";
@@ -35,28 +44,46 @@ import { useToast } from "../toast";
 
 type ProductView = "all" | "active" | "discontinued";
 type CategoryOperator = "is" | "isNot";
+type StockFilter = "ok" | "low" | "zero" | "";
+type SortKey = "sku" | "onHand" | "available" | "inTransit" | "reorderPoint" | "gap" | "suggestedQty";
+type SortDir = "asc" | "desc";
+type ItemSort = `${SortKey} ${SortDir}`;
+type QuickOrderKind = "purchase" | "sales";
 
 const UNCATEGORIZED = "none";
+const PAGE_SIZE = 50;
+const VIEW_TABS: ProductView[] = ["all", "active", "discontinued"];
+const SORT_KEYS: SortKey[] = ["sku", "onHand", "available", "inTransit", "reorderPoint", "gap", "suggestedQty"];
 
 /**
- * Shopify 产品列表：视图菜单、搜索筛选和上架状态。
+ * 产品列表：IndexFilters 标签 / 搜索 / 筛选 / 排序，保留分页与快捷下单。
  */
 export function ItemsPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const { t } = useI18n();
-  const admin = isAdminRole(currentUser()?.role ?? "viewer");
-
+  const user = currentUser();
+  const admin = Boolean(user?.canManageOrg);
+  const canPurchase = admin || Boolean(user?.canPurchase);
+  const canSales = admin || Boolean(user?.canSales);
+  const canPlan = canPurchase;
+  const canSeeAvailable = admin || Boolean(user?.canSales) || Boolean(user?.canOutbound) || Boolean(user?.canQuery);
+  const canSeeCost = admin || Boolean(user?.canPurchase) || Boolean(user?.canFinance);
+  const showActions = canPurchase || canSales;
   const queryClient = useQueryClient();
+  const skipUrlWrite = useRef(true);
+  const hydratingRef = useRef(false);
+
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [view, setView] = useState<ProductView>("all");
-  const [viewOpen, setViewOpen] = useState(false);
+  const [selectedTab, setSelectedTab] = useState(0);
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [categoryOperator, setCategoryOperator] = useState<CategoryOperator>("is");
-  const [categoryQuery, setCategoryQuery] = useState("");
-  const [menu, setMenu] = useState<"closed" | "suggest" | "category">("closed");
-  const searchRef = useRef<HTMLInputElement>(null);
+  const [stockFilter, setStockFilter] = useState<StockFilter>("");
+  const [sortSelected, setSortSelected] = useState<ItemSort[]>(["sku asc"]);
+  const [page, setPage] = useState(1);
+  const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
 
   const [open, setOpen] = useState(false);
   const [sku, setSku] = useState("");
@@ -64,98 +91,363 @@ export function ItemsPage() {
   const [abcClass, setAbcClass] = useState("B");
   const [unitCost, setUnitCost] = useState("10");
   const [categoryGroupId, setCategoryGroupId] = useState("");
+
+  const [quickKind, setQuickKind] = useState<QuickOrderKind | null>(null);
+  const [quickItems, setQuickItems] = useState<ItemListRow[]>([]);
+  const [quickPartner, setQuickPartner] = useState("");
+  const [quickWarehouse, setQuickWarehouse] = useState("");
+  const [quickQty, setQuickQty] = useState<Record<string, string>>({});
+  const [quickPrice, setQuickPrice] = useState<Record<string, string>>({});
+  const [quickNote, setQuickNote] = useState("");
+
+  useEffect(() => {
+    const next = parseItemsSearchParams(searchParams);
+    hydratingRef.current = true;
+    skipUrlWrite.current = true;
+    setQuery(next.q);
+    setDebounced(next.q);
+    setSelectedTab(Math.max(0, VIEW_TABS.indexOf(next.view)));
+    setCategoryFilter(next.category);
+    setCategoryOperator(next.categoryOp);
+    setStockFilter(next.stock);
+    setSortSelected([`${next.sort} ${next.dir}` as ItemSort]);
+    setPage(next.page);
+    // 外链带参进入时展开筛选条，让已应用条件直接可见
+    if (next.q || next.category.length || next.stock) {
+      setMode(IndexFiltersMode.Filtering);
+    }
+  }, [searchParams, setMode]);
+
   useEffect(() => {
     const handle = window.setTimeout(() => setDebounced(query.trim()), 250);
     return () => window.clearTimeout(handle);
   }, [query]);
 
+  const view = VIEW_TABS[selectedTab] ?? "all";
+  const [sortKey, sortDir] = (sortSelected[0] ?? "sku asc").split(" ") as [SortKey, SortDir];
+
+  const prevFilterKey = useRef("");
+  useEffect(() => {
+    const key = [debounced, view, categoryFilter.join(","), categoryOperator, stockFilter, sortSelected[0]].join("|");
+    const changed = Boolean(prevFilterKey.current) && prevFilterKey.current !== key;
+    prevFilterKey.current = key;
+    if (changed && !hydratingRef.current && !skipUrlWrite.current) setPage(1);
+  }, [debounced, view, categoryFilter, categoryOperator, stockFilter, sortSelected]);
+
+  useEffect(() => {
+    if (skipUrlWrite.current) {
+      skipUrlWrite.current = false;
+      hydratingRef.current = false;
+      return;
+    }
+    const next = buildItemsSearchParams({
+      q: debounced,
+      view,
+      category: categoryFilter,
+      categoryOp: categoryOperator,
+      stock: stockFilter,
+      sort: sortKey,
+      dir: sortDir,
+      page,
+    });
+    if (next.toString() === searchParams.toString()) return;
+    setSearchParams(next, { replace: true });
+  }, [
+    debounced,
+    view,
+    categoryFilter,
+    categoryOperator,
+    stockFilter,
+    sortKey,
+    sortDir,
+    page,
+    searchParams,
+    setSearchParams,
+  ]);
+
+  const listParams = useMemo(
+    () => ({
+      q: debounced,
+      status: (view === "all" ? "" : view) as "" | "active" | "discontinued",
+      category: categoryFilter,
+      categoryOp: categoryOperator,
+      stock: canPlan ? stockFilter : ("" as StockFilter),
+      sort: sortKey,
+      dir: sortDir,
+      page,
+      pageSize: PAGE_SIZE,
+    }),
+    [debounced, view, categoryFilter, categoryOperator, stockFilter, canPlan, sortKey, sortDir, page],
+  );
+
   const itemsQuery = useQuery({
-    queryKey: queryKeys.items.list(debounced),
-    queryFn: () => listItems(debounced),
+    queryKey: queryKeys.items.list(listParams),
+    queryFn: () => listItems(listParams),
     placeholderData: keepPreviousData,
   });
   const groupsQuery = useQuery({
     queryKey: queryKeys.groups("seasonal"),
     queryFn: () => listGroups("seasonal"),
   });
+  const suppliersQuery = useQuery({
+    queryKey: queryKeys.suppliers,
+    queryFn: listSuppliers,
+    enabled: canPurchase,
+  });
+  const customersQuery = useQuery({
+    queryKey: queryKeys.customers,
+    queryFn: listCustomers,
+    enabled: canSales,
+  });
+  const warehousesQuery = useQuery({
+    queryKey: queryKeys.warehouses,
+    queryFn: listWarehouses,
+    enabled: canPurchase || canSales,
+  });
   useLoadError(itemsQuery.error, itemsQuery.errorUpdatedAt, t("common.loadFailed"));
-  const rows = itemsQuery.data ?? [];
+  const pageRows = itemsQuery.data?.items ?? [];
+  const total = itemsQuery.data?.total ?? 0;
+  const counts = itemsQuery.data?.counts ?? { all: 0, active: 0, discontinued: 0 };
   const categories = groupsQuery.data ?? [];
   const loading = itemsQuery.isLoading;
+  const supplierOptions = useMemo(
+    () => (suppliersQuery.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
+    [suppliersQuery.data],
+  );
+  const customerOptions = useMemo(
+    () => (customersQuery.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
+    [customersQuery.data],
+  );
+  const warehouseOptions = useMemo(
+    () => (warehousesQuery.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.code })),
+    [warehousesQuery.data],
+  );
 
   const createMutation = useMutation({
     mutationFn: createItem,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
   });
+  const purchaseMutation = useMutation({
+    mutationFn: createPurchaseOrder,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
+    },
+  });
+  const salesMutation = useMutation({
+    mutationFn: createSalesOrder,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.salesOrders });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
+    },
+  });
 
-  const viewLabel =
-    view === "active" ? t("admin.items.status.listed") : view === "discontinued" ? t("admin.items.status.unlisted") : t("admin.items.tab.all");
+  const visibleSortKeys = useMemo(() => {
+    const keys: SortKey[] = ["sku", "onHand"];
+    if (canSeeAvailable) keys.push("available");
+    if (canPlan) keys.push("inTransit", "reorderPoint", "gap", "suggestedQty");
+    return keys;
+  }, [canPlan, canSeeAvailable]);
 
-  const categoryChoices = useMemo(() => {
-    const keyword = categoryQuery.trim().toLowerCase();
-    const choices = [
-      { label: t("admin.items.categoryNone"), value: UNCATEGORIZED },
-      ...categories.map((row) => ({ label: row.name, value: row.id })),
-    ];
-    if (!keyword) return choices;
-    return choices.filter((choice) => choice.label.toLowerCase().includes(keyword) || categoryFilter.includes(choice.value));
-  }, [categories, categoryFilter, categoryQuery, t]);
+  useEffect(() => {
+    if (!visibleSortKeys.includes(sortKey)) setSortSelected(["sku asc"]);
+  }, [sortKey, visibleSortKeys]);
 
-  const filteredRows = useMemo(() => {
-    return rows.filter((row) => {
-      if (view === "active" && row.status !== "active") return false;
-      if (view === "discontinued" && row.status !== "discontinued") return false;
-      if (!categoryFilter.length) return true;
-      const value = row.category?.id ?? UNCATEGORIZED;
-      const matched = categoryFilter.includes(value);
-      return categoryOperator === "is" ? matched : !matched;
-    });
-  }, [rows, view, categoryFilter, categoryOperator]);
+  useEffect(() => {
+    if (!canPlan && stockFilter) setStockFilter("");
+  }, [canPlan, stockFilter]);
+
+  const tabs: TabProps[] = useMemo(
+    () => [
+      { id: "all", content: t("admin.items.tab.all"), badge: String(counts.all) },
+      { id: "active", content: t("admin.items.status.listed"), badge: String(counts.active) },
+      { id: "discontinued", content: t("admin.items.status.unlisted"), badge: String(counts.discontinued) },
+    ],
+    [counts, t],
+  );
+
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
 
   const { selectedResources, allResourcesSelected, handleSelectionChange, clearSelection } =
-    useIndexResourceState(filteredRows as unknown as Array<{ [key: string]: unknown }>, {
+    useIndexResourceState(pageRows as unknown as Array<{ [key: string]: unknown }>, {
       resourceIDResolver: (resource) => String(resource.id),
     });
 
-  function selectView(next: ProductView) {
-    setView(next);
-    setViewOpen(false);
-    clearSelection();
+  const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(() => {
+    const labels: Record<SortKey, string> = {
+      sku: t("common.col.sku"),
+      onHand: t("common.col.onHand"),
+      available: t("common.col.available"),
+      inTransit: t("common.col.inTransit"),
+      reorderPoint: t("common.col.reorderPoint"),
+      gap: t("common.col.gap"),
+      suggestedQty: t("common.col.suggestedQty"),
+    };
+    return visibleSortKeys.flatMap((key) => [
+      { label: labels[key], value: `${key} asc`, directionLabel: t("admin.items.sort.asc") },
+      { label: labels[key], value: `${key} desc`, directionLabel: t("admin.items.sort.desc") },
+    ]);
+  }, [t, visibleSortKeys]);
+
+  const filters: IndexFiltersProps["filters"] = [
+    {
+      key: "category",
+      label: t("admin.items.category"),
+      filter: (
+        <FormLayout>
+          <ChoiceList
+            title={t("admin.items.filter.is")}
+            titleHidden
+            choices={[
+              { label: t("admin.items.filter.is"), value: "is" },
+              { label: t("admin.items.filter.isNot"), value: "isNot" },
+            ]}
+            selected={[categoryOperator]}
+            onChange={(value) => setCategoryOperator(value[0] === "isNot" ? "isNot" : "is")}
+          />
+          <ChoiceList
+            title={t("admin.items.category")}
+            titleHidden
+            allowMultiple
+            choices={[
+              { label: t("admin.items.categoryNone"), value: UNCATEGORIZED },
+              ...categories.map((row) => ({ label: row.name, value: row.id })),
+            ]}
+            selected={categoryFilter}
+            onChange={setCategoryFilter}
+          />
+        </FormLayout>
+      ),
+      shortcut: true,
+    },
+    ...(canPlan
+      ? [
+          {
+            key: "stock",
+            label: t("admin.items.col.stockEnough"),
+            filter: (
+              <ChoiceList
+                title={t("admin.items.col.stockEnough")}
+                titleHidden
+                choices={[
+                  { label: t("admin.item.status.ok"), value: "ok" },
+                  { label: t("admin.item.status.low"), value: "low" },
+                  { label: t("admin.dashboard.stat.zeroStock"), value: "zero" },
+                ]}
+                selected={stockFilter ? [stockFilter] : []}
+                onChange={(value) => setStockFilter((value[0] as StockFilter) || "")}
+              />
+            ),
+            shortcut: true,
+          },
+        ]
+      : []),
+  ];
+
+  const appliedFilters: IndexFiltersProps["appliedFilters"] = [];
+  if (categoryFilter.length) {
+    const labels = categoryFilter.map((id) =>
+      id === UNCATEGORIZED ? t("admin.items.categoryNone") : (categories.find((row) => row.id === id)?.name ?? id),
+    );
+    appliedFilters.push({
+      key: "category",
+      label: t(categoryOperator === "is" ? "admin.items.filter.categoryIs" : "admin.items.filter.categoryIsNot", {
+        value: labels.join(", "),
+      }),
+      onRemove: () => {
+        setCategoryFilter([]);
+        setCategoryOperator("is");
+      },
+    });
+  }
+  if (stockFilter) {
+    const value =
+      stockFilter === "ok"
+        ? t("admin.item.status.ok")
+        : stockFilter === "low"
+          ? t("admin.item.status.low")
+          : t("admin.dashboard.stat.zeroStock");
+    appliedFilters.push({
+      key: "stock",
+      label: t("admin.items.filter.stockIs", { value }),
+      onRemove: () => setStockFilter(""),
+    });
   }
 
-  const categoryLabels = categoryFilter.map((id) =>
-    id === UNCATEGORIZED ? t("admin.items.categoryNone") : (categories.find((row) => row.id === id)?.name ?? id),
-  );
-  const tokenPrefix = t(categoryOperator === "is" ? "admin.items.filter.categoryIs" : "admin.items.filter.categoryIsNot", {
-    value: "",
-  }).trim();
-
-  function onQueryChange(value: string) {
-    setQuery(value);
-    if (categoryFilter.length || menu === "category") return;
-    const label = t("admin.items.category").toLowerCase();
-    const keyword = value.trim().toLowerCase();
-    setMenu(!keyword || label.includes(keyword) ? "suggest" : "closed");
+  function openQuickOrder(kind: QuickOrderKind, items: ItemListRow[]) {
+    if (!items.length) return;
+    const qtyMap: Record<string, string> = {};
+    const priceMap: Record<string, string> = {};
+    for (const item of items) {
+      const suggested =
+        kind === "purchase"
+          ? item.suggestedQty && item.suggestedQty > 0
+            ? item.suggestedQty
+            : Math.max(1, item.snapshot?.eoq ?? 1)
+          : 1;
+      qtyMap[item.id] = String(suggested);
+      const price = kind === "purchase" ? item.supplier?.price || item.unitCost : item.unitCost;
+      priceMap[item.id] = price ? String(price) : "";
+    }
+    setQuickItems(items);
+    setQuickKind(kind);
+    setQuickQty(qtyMap);
+    setQuickPrice(priceMap);
+    setQuickNote("");
+    if (kind === "purchase") {
+      const preferred = items.find((row) => row.supplier?.code)?.supplier?.code ?? "";
+      setQuickPartner(preferred || supplierOptions[0]?.value || "");
+    } else {
+      setQuickPartner(customerOptions[0]?.value || "");
+    }
+    setQuickWarehouse(warehouseOptions[0]?.value || "");
   }
 
-  function clearSearch() {
-    setQuery("");
-    setDebounced("");
-    setCategoryFilter([]);
-    setCategoryOperator("is");
-    setCategoryQuery("");
-    setMenu("closed");
-    clearSelection();
+  function closeQuickOrder() {
+    setQuickKind(null);
+    setQuickItems([]);
   }
 
-  const resourceName = {
-    singular: t("admin.items.resource.singular"),
-    plural: t("admin.items.resource.plural"),
-  };
-
-  const emptyState = (
-    <EmptySearchResult title={t("admin.items.empty.title")} description={t("admin.items.empty.body")} withIllustration />
-  );
+  async function submitQuickOrder() {
+    if (!quickKind || !quickItems.length) return;
+    const orderLines = quickItems
+      .map((item) => ({
+        sku: item.sku,
+        qty: Number(quickQty[item.id] ?? "0"),
+        price: quickPrice[item.id]?.trim() ? Number(quickPrice[item.id]) : undefined,
+      }))
+      .filter((line) => line.sku && line.qty > 0);
+    if (!quickPartner || !orderLines.length) {
+      toast.error(t("admin.orders.validation.lines"));
+      return;
+    }
+    try {
+      if (quickKind === "purchase") {
+        const order = await purchaseMutation.mutateAsync({
+          supplierCode: quickPartner,
+          warehouseCode: quickWarehouse || undefined,
+          note: quickNote.trim() || undefined,
+          lines: orderLines,
+        });
+        toast.success(t("admin.items.quick.purchaseCreated", { docNo: order.docNo }));
+        closeQuickOrder();
+        navigate("/purchase-orders");
+        return;
+      }
+      const order = await salesMutation.mutateAsync({
+        customerCode: quickPartner,
+        warehouseCode: quickWarehouse || undefined,
+        note: quickNote.trim() || undefined,
+        lines: orderLines,
+      });
+      toast.success(t("admin.items.quick.salesCreated", { docNo: order.docNo }));
+      closeQuickOrder();
+      navigate("/sales-orders");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+    }
+  }
 
   async function submitItem() {
     try {
@@ -179,7 +471,90 @@ export function ItemsPage() {
     }
   }
 
-  const rowMarkup = filteredRows.map((row, index) => (
+  const headings = [
+    { title: t("admin.items.col.product") },
+    { title: t("admin.items.category") },
+    { title: t("common.col.onHand"), alignment: "end" as const },
+    ...(canSeeAvailable ? [{ title: t("common.col.available"), alignment: "end" as const }] : []),
+    ...(canPlan
+      ? [
+          { title: t("common.col.inTransit"), alignment: "end" as const },
+          { title: t("common.col.reorderPoint"), alignment: "end" as const },
+          { title: t("common.col.gap"), alignment: "end" as const },
+          { title: t("common.col.suggestedQty"), alignment: "end" as const },
+          { title: t("admin.items.col.stockEnough") },
+        ]
+      : []),
+    ...(canSeeCost ? [{ title: t("admin.items.unitCost"), alignment: "end" as const }] : []),
+    { title: t("common.col.status") },
+    ...(showActions ? [{ title: t("common.actions") }] : []),
+  ] as unknown as IndexTableProps["headings"];
+
+  function renderMetricCells(row: ItemListRow): ReactNode[] {
+    const cells: ReactNode[] = [
+      <IndexTable.Cell key="onHand">
+        <Text as="span" alignment="end" numeric tone={row.onHand <= 0 ? "critical" : undefined}>
+          {qty(row.onHand, 0)}
+        </Text>
+      </IndexTable.Cell>,
+    ];
+    if (canSeeAvailable) {
+      cells.push(
+        <IndexTable.Cell key="available">
+          <Text as="span" alignment="end" numeric tone={row.available <= 0 ? "critical" : undefined}>
+            {qty(row.available, 0)}
+          </Text>
+        </IndexTable.Cell>,
+      );
+    }
+    if (canPlan) {
+      cells.push(
+        <IndexTable.Cell key="inTransit">
+          <Text as="span" alignment="end" numeric>
+            {qty(row.inTransit, 0)}
+          </Text>
+        </IndexTable.Cell>,
+        <IndexTable.Cell key="rop">
+          <Text as="span" alignment="end" numeric>
+            {qty(row.snapshot?.reorderPoint, 0)}
+          </Text>
+        </IndexTable.Cell>,
+        <IndexTable.Cell key="gap">
+          <Text as="span" alignment="end" numeric tone={row.gap != null && row.gap > 0 ? "critical" : undefined}>
+            {qty(row.gap, 0)}
+          </Text>
+        </IndexTable.Cell>,
+        <IndexTable.Cell key="suggested">
+          <Text as="span" alignment="end" numeric tone={row.suggestedQty != null && row.suggestedQty > 0 ? "caution" : undefined}>
+            {qty(row.suggestedQty, 0)}
+          </Text>
+        </IndexTable.Cell>,
+        <IndexTable.Cell key="enough">
+          {row.snapshot == null ? (
+            <Text as="span" tone="subdued">
+              —
+            </Text>
+          ) : row.belowReorder ? (
+            <Badge tone="warning">{t("admin.item.status.low")}</Badge>
+          ) : (
+            <Badge tone="success">{t("admin.item.status.ok")}</Badge>
+          )}
+        </IndexTable.Cell>,
+      );
+    }
+    if (canSeeCost) {
+      cells.push(
+        <IndexTable.Cell key="cost">
+          <Text as="span" alignment="end" numeric>
+            {qty(row.unitCost)}
+          </Text>
+        </IndexTable.Cell>,
+      );
+    }
+    return cells;
+  }
+
+  const rowMarkup = pageRows.map((row, index) => (
     <IndexTable.Row
       id={row.id}
       key={row.id}
@@ -191,22 +566,68 @@ export function ItemsPage() {
         <ProductCell row={row} />
       </IndexTable.Cell>
       <IndexTable.Cell>
+        <Text as="span">{row.category?.name ?? t("admin.items.categoryNone")}</Text>
+      </IndexTable.Cell>
+      {renderMetricCells(row)}
+      <IndexTable.Cell>
         {row.status === "active" ? (
           <Badge tone="success">{t("admin.items.status.listed")}</Badge>
         ) : (
           <Badge>{t("admin.items.status.unlisted")}</Badge>
         )}
       </IndexTable.Cell>
-      <IndexTable.Cell>
-        <Text as="span" tone={row.onHand <= 0 ? "critical" : undefined}>
-          {t("admin.items.inventoryCount", { count: qty(row.onHand, 0), uom: row.uom || "件" })}
-        </Text>
-      </IndexTable.Cell>
-      <IndexTable.Cell>
-        <Text as="span">{row.category?.name ?? t("admin.items.categoryNone")}</Text>
-      </IndexTable.Cell>
+      {showActions ? (
+        <IndexTable.Cell>
+          <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+            <InlineStack gap="200" wrap={false}>
+              {canPurchase ? (
+                <Button size="slim" onClick={() => openQuickOrder("purchase", [row])}>
+                  {t("admin.items.action.purchase")}
+                </Button>
+              ) : null}
+              {canSales ? (
+                <Button size="slim" onClick={() => openQuickOrder("sales", [row])}>
+                  {t("admin.items.action.sales")}
+                </Button>
+              ) : null}
+            </InlineStack>
+          </div>
+        </IndexTable.Cell>
+      ) : null}
     </IndexTable.Row>
   ));
+
+  const bulkActions = [
+    {
+      content: t("admin.items.bulk.open"),
+      onAction: () => {
+        const first = selectedResources[0];
+        if (first) navigate(`/items/${first}`);
+      },
+    },
+    ...(canPurchase
+      ? [
+          {
+            content: t("admin.items.bulk.purchase"),
+            onAction: () => {
+              const selected = pageRows.filter((row) => selectedResources.includes(row.id));
+              openQuickOrder("purchase", selected);
+            },
+          },
+        ]
+      : []),
+    ...(canSales
+      ? [
+          {
+            content: t("admin.items.bulk.sales"),
+            onAction: () => {
+              const selected = pageRows.filter((row) => selectedResources.includes(row.id));
+              openQuickOrder("sales", selected);
+            },
+          },
+        ]
+      : []),
+  ];
 
   return (
     <Page
@@ -224,167 +645,75 @@ export function ItemsPage() {
           : undefined
       }
     >
-      <div className="product-search">
-        <div className="product-search__bar">
-          <Popover
-            active={viewOpen}
-            preferredAlignment="left"
-            activator={
-              <button
-                type="button"
-                className="product-search__view"
-                aria-expanded={viewOpen}
-                onClick={() => setViewOpen((current) => !current)}
-              >
-                <span>{viewLabel}</span>
-                <Icon source={ChevronDownIcon} tone="subdued" />
-              </button>
-            }
-            onClose={() => setViewOpen(false)}
-          >
-            <ActionList
-              actionRole="menuitem"
-              items={[
-                viewItem("all", t("admin.items.tab.all"), view, selectView),
-                viewItem("active", t("admin.items.status.listed"), view, selectView),
-                viewItem("discontinued", t("admin.items.status.unlisted"), view, selectView),
-              ]}
-            />
-          </Popover>
-          <Popover
-            active={menu !== "closed"}
-            preferredAlignment="left"
-            autofocusTarget={menu === "category" ? "first-node" : "none"}
-            preventFocusOnClose
-            activator={
-              <div
-                className="product-search__field"
-                onClick={() => {
-                  if (!categoryFilter.length) setMenu("suggest");
-                }}
-              >
-                <Icon source={SearchIcon} tone="subdued" />
-                {categoryLabels.length > 0 ? (
-                  <button
-                    type="button"
-                    className="product-search__token"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setMenu("category");
-                    }}
-                  >
-                    <span>{tokenPrefix}</span>
-                    <span className="product-search__token-value">{categoryLabels.join(", ")}</span>
-                  </button>
-                ) : null}
-                <input
-                  ref={searchRef}
-                  className="product-search__input"
-                  value={query}
-                  placeholder={categoryLabels.length ? "" : t("admin.items.searchPlaceholder")}
-                  aria-label={t("admin.items.searchPlaceholder")}
-                  onChange={(event) => onQueryChange(event.target.value)}
-                />
-                {itemsQuery.isFetching ? <Spinner size="small" /> : null}
-                {query || categoryLabels.length ? (
-                  <button
-                    type="button"
-                    className="product-search__clear"
-                    aria-label={t("admin.items.filter.clear")}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      clearSearch();
-                    }}
-                  >
-                    <Icon source={XIcon} />
-                  </button>
-                ) : null}
-              </div>
-            }
-            onClose={() => setMenu("closed")}
-          >
-            {menu === "category" ? (
-              <Box padding="300" minWidth="240px">
-                <BlockStack gap="300">
-                  <TextField
-                    label={t("admin.items.filter.search")}
-                    labelHidden
-                    value={categoryQuery}
-                    onChange={setCategoryQuery}
-                    autoComplete="off"
-                    placeholder={t("admin.items.filter.search")}
-                    prefix={<Icon source={SearchIcon} />}
-                  />
-                  {categoryChoices.length ? (
-                    <ChoiceList
-                      title={t("admin.items.category")}
-                      titleHidden
-                      choices={categoryChoices}
-                      selected={categoryFilter}
-                      onChange={setCategoryFilter}
-                      allowMultiple
-                    />
-                  ) : (
-                    <Text as="p" tone="subdued">
-                      {t("admin.items.empty.title")}
-                    </Text>
-                  )}
-                  <ChoiceList
-                    title={t("admin.items.filter.is")}
-                    titleHidden
-                    choices={[
-                      { label: t("admin.items.filter.is"), value: "is" },
-                      { label: t("admin.items.filter.isNot"), value: "isNot" },
-                    ]}
-                    selected={[categoryOperator]}
-                    onChange={([value]) => setCategoryOperator(value === "isNot" ? "isNot" : "is")}
-                  />
-                </BlockStack>
-              </Box>
-            ) : (
-              <ActionList
-                actionRole="menuitem"
-                items={[
-                  {
-                    content: t("admin.items.category"),
-                    onAction: () => setMenu("category"),
-                  },
-                ]}
-              />
-            )}
-          </Popover>
-        </div>
-      </div>
       <Card padding="0">
+        <IndexFilters
+          queryValue={query}
+          queryPlaceholder={t("admin.items.searchPlaceholder")}
+          onQueryChange={setQuery}
+          onQueryClear={() => setQuery("")}
+          cancelAction={{
+            onAction: () => {
+              setQuery("");
+              setCategoryFilter([]);
+              setCategoryOperator("is");
+              setStockFilter("");
+              clearSelection();
+              setMode(IndexFiltersMode.Default);
+            },
+            disabled: false,
+            loading: false,
+          }}
+          tabs={tabs}
+          selected={selectedTab}
+          onSelect={(index) => {
+            setSelectedTab(index);
+            clearSelection();
+          }}
+          canCreateNewView={false}
+          filters={filters}
+          appliedFilters={appliedFilters}
+          onClearAll={() => {
+            setCategoryFilter([]);
+            setCategoryOperator("is");
+            setStockFilter("");
+          }}
+          mode={mode}
+          setMode={setMode}
+          sortOptions={sortOptions}
+          sortSelected={sortSelected}
+          onSort={(value) => setSortSelected(value as ItemSort[])}
+          loading={itemsQuery.isFetching}
+        />
         <IndexTable
-          resourceName={resourceName}
-          itemCount={filteredRows.length}
+          resourceName={{
+            singular: t("admin.items.resource.singular"),
+            plural: t("admin.items.resource.plural"),
+          }}
+          itemCount={total}
           selectedItemsCount={allResourcesSelected ? "All" : selectedResources.length}
           onSelectionChange={handleSelectionChange}
-          headings={[
-            { title: t("admin.items.col.product") },
-            { title: t("common.col.status") },
-            { title: t("admin.items.col.inventory") },
-            { title: t("admin.items.category") },
-          ]}
+          headings={headings}
           loading={loading}
-          emptyState={emptyState}
-          promotedBulkActions={
-            selectedResources.length
-              ? [
-                  {
-                    content: t("admin.items.bulk.open"),
-                    onAction: () => {
-                      const first = selectedResources[0];
-                      if (first) navigate(`/items/${first}`);
-                    },
-                  },
-                ]
-              : undefined
+          emptyState={
+            <EmptySearchResult title={t("admin.items.empty.title")} description={t("admin.items.empty.body")} withIllustration />
           }
+          promotedBulkActions={selectedResources.length ? bulkActions : undefined}
         >
           {rowMarkup}
         </IndexTable>
+        {total > PAGE_SIZE ? (
+          <Box padding="300">
+            <InlineStack align="center">
+              <Pagination
+                hasPrevious={currentPage > 1}
+                onPrevious={() => setPage((value) => Math.max(1, value - 1))}
+                hasNext={currentPage < pageCount}
+                onNext={() => setPage((value) => Math.min(pageCount, value + 1))}
+                label={`${currentPage} / ${pageCount}`}
+              />
+            </InlineStack>
+          </Box>
+        ) : null}
       </Card>
 
       <Modal
@@ -423,18 +752,64 @@ export function ItemsPage() {
           </FormLayout>
         </Modal.Section>
       </Modal>
+
+      <Modal
+        open={quickKind != null}
+        onClose={closeQuickOrder}
+        title={quickKind === "sales" ? t("admin.items.quick.salesTitle") : t("admin.items.quick.purchaseTitle")}
+        primaryAction={{
+          content: t("common.save"),
+          onAction: () => void submitQuickOrder(),
+          loading: purchaseMutation.isPending || salesMutation.isPending,
+        }}
+        secondaryActions={[{ content: t("common.cancel"), onAction: closeQuickOrder }]}
+      >
+        <Modal.Section>
+          <FormLayout>
+            <Select
+              label={quickKind === "sales" ? t("admin.orders.customerCode") : t("admin.orders.supplierCode")}
+              options={quickKind === "sales" ? customerOptions : supplierOptions}
+              value={quickPartner}
+              onChange={setQuickPartner}
+            />
+            <Select
+              label={t("admin.orders.warehouse")}
+              options={warehouseOptions}
+              value={quickWarehouse}
+              onChange={setQuickWarehouse}
+            />
+            <TextField label={t("admin.orders.note")} value={quickNote} onChange={setQuickNote} autoComplete="off" />
+            {quickItems.map((item) => (
+              <InlineStack key={item.id} gap="300" wrap={false} blockAlign="end">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <Text as="p" variant="bodyMd" fontWeight="semibold" truncate>
+                    {item.name}
+                  </Text>
+                  <Text as="p" tone="subdued" variant="bodySm">
+                    {item.sku}
+                  </Text>
+                </div>
+                <TextField
+                  label={t("admin.orders.qty")}
+                  type="number"
+                  value={quickQty[item.id] ?? ""}
+                  onChange={(value) => setQuickQty((current) => ({ ...current, [item.id]: value }))}
+                  autoComplete="off"
+                />
+                <TextField
+                  label={t("admin.orders.price")}
+                  type="number"
+                  value={quickPrice[item.id] ?? ""}
+                  onChange={(value) => setQuickPrice((current) => ({ ...current, [item.id]: value }))}
+                  autoComplete="off"
+                />
+              </InlineStack>
+            ))}
+          </FormLayout>
+        </Modal.Section>
+      </Modal>
     </Page>
   );
-}
-
-function viewItem(id: ProductView, label: string, current: ProductView, onSelect: (id: ProductView) => void) {
-  const selected = current === id;
-  return {
-    content: label,
-    active: selected,
-    prefix: selected ? <Icon source={CheckIcon} /> : <span style={{ display: "inline-block", width: 20 }} />,
-    onAction: () => onSelect(id),
-  };
 }
 
 function ProductCell(props: { row: ItemListRow }) {
@@ -447,4 +822,65 @@ function ProductCell(props: { row: ItemListRow }) {
       </Text>
     </InlineStack>
   );
+}
+
+function parseView(value: string | null): ProductView {
+  if (value === "active" || value === "discontinued") return value;
+  return "all";
+}
+
+function parseStock(value: string | null): StockFilter {
+  if (value === "ok" || value === "low" || value === "zero") return value;
+  return "";
+}
+
+function parseSort(value: string | null): SortKey {
+  if (value && SORT_KEYS.includes(value as SortKey)) return value as SortKey;
+  return "sku";
+}
+
+function parseDir(value: string | null): SortDir {
+  return value === "desc" ? "desc" : "asc";
+}
+
+function parseItemsSearchParams(params: URLSearchParams) {
+  const category = (params.get("category") ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const pageRaw = Number(params.get("page") ?? "1");
+  return {
+    q: params.get("q")?.trim() ?? "",
+    view: parseView(params.get("view")),
+    category,
+    categoryOp: params.get("categoryOp") === "isNot" ? ("isNot" as const) : ("is" as const),
+    stock: parseStock(params.get("stock")),
+    sort: parseSort(params.get("sort")),
+    dir: parseDir(params.get("dir") ?? (params.get("sort") ? "desc" : "asc")),
+    page: Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1,
+  };
+}
+
+function buildItemsSearchParams(input: {
+  q: string;
+  view: ProductView;
+  category: string[];
+  categoryOp: CategoryOperator;
+  stock: StockFilter;
+  sort: SortKey;
+  dir: SortDir;
+  page: number;
+}) {
+  const params = new URLSearchParams();
+  if (input.q) params.set("q", input.q);
+  if (input.view !== "all") params.set("view", input.view);
+  if (input.category.length) params.set("category", input.category.join(","));
+  if (input.category.length && input.categoryOp !== "is") params.set("categoryOp", input.categoryOp);
+  if (input.stock) params.set("stock", input.stock);
+  if (!(input.sort === "sku" && input.dir === "asc")) {
+    params.set("sort", input.sort);
+    params.set("dir", input.dir);
+  }
+  if (input.page > 1) params.set("page", String(input.page));
+  return params;
 }

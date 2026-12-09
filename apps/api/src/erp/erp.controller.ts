@@ -622,56 +622,56 @@ export class ErpController {
 
   @Staff("query", "purchase", "sales", "finance")
   @Get("customers")
-  listCustomers() {
-    return this.customers.list();
+  listCustomers(@CurrentUser() user: AuthUser) {
+    return this.customers.list(tenantScope(user));
   }
 
   @Staff("sales")
   @Post("customers")
-  createCustomer(@Body() dto: CustomerDto) {
-    return this.customers.create(dto);
+  createCustomer(@Body() dto: CustomerDto, @CurrentUser() user: AuthUser) {
+    return this.customers.create(dto, tenantScope(user));
   }
 
   @Staff("sales")
   @Patch("customers/:id")
-  updateCustomer(@Param("id") id: string, @Body() dto: Partial<CustomerDto>) {
-    return this.customers.update(id, dto);
+  updateCustomer(@Param("id") id: string, @Body() dto: Partial<CustomerDto>, @CurrentUser() user: AuthUser) {
+    return this.customers.update(id, dto, tenantScope(user));
   }
 
   @Staff("query", "purchase", "finance")
   @Get("suppliers")
-  listSuppliers() {
-    return this.suppliers.list();
+  listSuppliers(@CurrentUser() user: AuthUser) {
+    return this.suppliers.list(tenantScope(user));
   }
 
   @Staff("purchase")
   @Post("suppliers")
-  createSupplier(@Body() dto: CustomerDto) {
-    return this.suppliers.create(dto);
+  createSupplier(@Body() dto: CustomerDto, @CurrentUser() user: AuthUser) {
+    return this.suppliers.create(dto, tenantScope(user));
   }
 
   @Staff("purchase")
   @Patch("suppliers/:id")
-  updateSupplier(@Param("id") id: string, @Body() dto: Partial<CustomerDto>) {
-    return this.suppliers.update(id, dto);
+  updateSupplier(@Param("id") id: string, @Body() dto: Partial<CustomerDto>, @CurrentUser() user: AuthUser) {
+    return this.suppliers.update(id, dto, tenantScope(user));
   }
 
-  @Staff("query", "purchase")
+  @Staff("query", "purchase", "approve_purchase", "inbound")
   @Get("purchase-orders")
-  listPurchaseOrders() {
-    return this.purchasing.list();
+  listPurchaseOrders(@CurrentUser() user: AuthUser) {
+    return this.purchasing.list(tenantScope(user));
   }
 
   @Staff("purchase")
   @Post("purchase-orders/from-suggestions")
   createFromSuggestions(@Body() dto: CreatePurchaseDto, @CurrentUser() user: AuthUser) {
-    return this.purchasing.createDraftFromSuggestion(dto.supplierCode, dto.lines, user.id);
+    return this.purchasing.createDraftFromSuggestion(dto.supplierCode, dto.lines, user.id, tenantScope(user));
   }
 
-  @Staff("query", "purchase")
+  @Staff("query", "purchase", "approve_purchase", "inbound")
   @Get("purchase-orders/:id")
-  getPurchaseOrder(@Param("id") id: string) {
-    return this.purchasing.get(id);
+  getPurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.purchasing.get(id, tenantScope(user));
   }
 
   @Staff("purchase")
@@ -683,37 +683,49 @@ export class ErpController {
   @Staff("approve_purchase")
   @Post("purchase-orders/:id/confirm")
   confirmPurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.purchasing.confirm(id, user.id);
+    return this.purchasing.confirm(id, user.id, tenantScope(user));
   }
 
   @Staff("purchase")
   @Post("purchase-orders/:id/cancel")
   cancelPurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.purchasing.cancel(id, user.id);
+    return this.purchasing.cancel(id, user.id, tenantScope(user));
+  }
+
+  @Staff("approve_purchase")
+  @Post("purchase-orders/:id/unconfirm")
+  unconfirmPurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.purchasing.unconfirm(id, user.id, tenantScope(user));
+  }
+
+  @Staff("approve_purchase")
+  @Post("purchase-orders/:id/close")
+  closePurchaseOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.purchasing.close(id, user.id, tenantScope(user));
   }
 
   @Staff("purchase", "inbound")
   @Post("purchase-orders/:id/receive")
   receivePurchaseOrder(@Param("id") id: string, @Body() dto: ReceiveShipDto, @CurrentUser() user: AuthUser) {
-    return this.purchasing.receive(id, dto.lines, user.id);
+    return this.purchasing.receive(id, dto.lines, user.id, tenantScope(user));
   }
 
   @Staff("purchase")
   @Post("purchase-returns")
   purchaseReturn(@Body() dto: StockReturnDto, @CurrentUser() user: AuthUser) {
-    return this.purchasing.returnGoods(dto.stockDocumentId, dto.lines, user.id);
+    return this.purchasing.returnGoods(dto.stockDocumentId, dto.lines, user.id, tenantScope(user));
   }
 
-  @Staff("query", "sales")
+  @Staff("query", "sales", "approve_sales", "outbound")
   @Get("sales-orders")
-  listSalesOrders() {
-    return this.sales.list();
+  listSalesOrders(@CurrentUser() user: AuthUser) {
+    return this.sales.list(tenantScope(user));
   }
 
-  @Staff("query", "sales")
+  @Staff("query", "sales", "approve_sales", "outbound")
   @Get("sales-orders/:id")
-  getSalesOrder(@Param("id") id: string) {
-    return this.sales.get(id);
+  getSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.get(id, tenantScope(user));
   }
 
   @Staff("sales")
@@ -725,43 +737,55 @@ export class ErpController {
   @Staff("approve_sales")
   @Post("sales-orders/:id/confirm")
   confirmSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.sales.confirm(id, user.id);
+    return this.sales.confirm(id, user.id, tenantScope(user));
   }
 
   @Staff("sales")
   @Post("sales-orders/:id/cancel")
   cancelSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.sales.cancel(id, user.id);
+    return this.sales.cancel(id, user.id, tenantScope(user));
+  }
+
+  @Staff("approve_sales")
+  @Post("sales-orders/:id/unconfirm")
+  unconfirmSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.unconfirm(id, user.id, tenantScope(user));
+  }
+
+  @Staff("approve_sales")
+  @Post("sales-orders/:id/close")
+  closeSalesOrder(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.close(id, user.id, tenantScope(user));
   }
 
   @Staff("query", "sales", "outbound")
   @Get("sales-orders/:id/picks")
-  salesPicks(@Param("id") id: string) {
-    return this.sales.picks(id);
+  salesPicks(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.picks(id, tenantScope(user));
   }
 
   @Staff("sales", "outbound")
   @Post("sales-orders/:id/picks")
-  rebuildSalesPicks(@Param("id") id: string) {
-    return this.sales.rebuildPicks(id);
+  rebuildSalesPicks(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.sales.rebuildPicks(id, tenantScope(user));
   }
 
   @Staff("sales", "outbound")
   @Post("sales-orders/:id/ship")
   shipSalesOrder(@Param("id") id: string, @Body() dto: ReceiveShipDto, @CurrentUser() user: AuthUser) {
-    return this.sales.ship(id, dto.lines, user.id);
+    return this.sales.ship(id, dto.lines, user.id, tenantScope(user));
   }
 
   @Staff("sales")
   @Post("sales-returns")
   salesReturn(@Body() dto: StockReturnDto, @CurrentUser() user: AuthUser) {
-    return this.sales.returnGoods(dto.stockDocumentId, dto.lines, user.id);
+    return this.sales.returnGoods(dto.stockDocumentId, dto.lines, user.id, tenantScope(user));
   }
 
   @Staff("query", "inbound", "outbound")
   @Get("transfers")
-  listTransfers() {
-    return this.transfers.list();
+  listTransfers(@CurrentUser() user: AuthUser) {
+    return this.transfers.list(tenantScope(user));
   }
 
   @Staff("transfer")
@@ -772,92 +796,92 @@ export class ErpController {
 
   @Staff("query", "finance")
   @Get("finance/uninvoiced-purchases")
-  uninvoicedPurchases() {
-    return this.finance.uninvoicedPurchases();
+  uninvoicedPurchases(@CurrentUser() user: AuthUser) {
+    return this.finance.uninvoicedPurchases(tenantScope(user));
   }
 
   @Staff("query", "finance")
   @Get("finance/uninvoiced-sales")
-  uninvoicedSales() {
-    return this.finance.uninvoicedSales();
+  uninvoicedSales(@CurrentUser() user: AuthUser) {
+    return this.finance.uninvoicedSales(tenantScope(user));
   }
 
   @Staff("query", "purchase")
   @Get("finance/returnable-purchases")
-  returnablePurchases() {
-    return this.finance.returnablePurchases();
+  returnablePurchases(@CurrentUser() user: AuthUser) {
+    return this.finance.returnablePurchases(tenantScope(user));
   }
 
   @Staff("query", "sales")
   @Get("finance/returnable-sales")
-  returnableSales() {
-    return this.finance.returnableSales();
+  returnableSales(@CurrentUser() user: AuthUser) {
+    return this.finance.returnableSales(tenantScope(user));
   }
 
   @Staff("query", "finance")
   @Get("finance/purchase-invoices")
-  listPurchaseInvoices() {
-    return this.finance.listPurchaseInvoices();
+  listPurchaseInvoices(@CurrentUser() user: AuthUser) {
+    return this.finance.listPurchaseInvoices(tenantScope(user));
   }
 
   @Staff("finance")
   @Post("finance/purchase-invoices")
-  createPurchaseInvoice(@Body() dto: PurchaseInvoiceDto) {
-    return this.finance.createPurchaseInvoice(dto.supplierCode, dto.lines);
+  createPurchaseInvoice(@Body() dto: PurchaseInvoiceDto, @CurrentUser() user: AuthUser) {
+    return this.finance.createPurchaseInvoice(dto.supplierCode, dto.lines, undefined, tenantScope(user));
   }
 
   @Staff("query", "finance")
   @Get("finance/sales-invoices")
-  listSalesInvoices() {
-    return this.finance.listSalesInvoices();
+  listSalesInvoices(@CurrentUser() user: AuthUser) {
+    return this.finance.listSalesInvoices(tenantScope(user));
   }
 
   @Staff("finance")
   @Post("finance/sales-invoices")
-  createSalesInvoice(@Body() dto: SalesInvoiceDto) {
-    return this.finance.createSalesInvoice(dto.customerCode, dto.lines);
+  createSalesInvoice(@Body() dto: SalesInvoiceDto, @CurrentUser() user: AuthUser) {
+    return this.finance.createSalesInvoice(dto.customerCode, dto.lines, undefined, tenantScope(user));
   }
 
   @Staff("finance")
   @Post("finance/payments")
-  paySupplier(@Body() dto: PaymentDto) {
-    return this.finance.paySupplier(dto.supplierCode, dto.amount, dto.allocations);
+  paySupplier(@Body() dto: PaymentDto, @CurrentUser() user: AuthUser) {
+    return this.finance.paySupplier(dto.supplierCode, dto.amount, dto.allocations, undefined, tenantScope(user));
   }
 
   @Staff("finance")
   @Post("finance/receipts")
-  receiveCustomer(@Body() dto: ReceiptDto) {
-    return this.finance.receiveCustomer(dto.customerCode, dto.amount, dto.allocations);
+  receiveCustomer(@Body() dto: ReceiptDto, @CurrentUser() user: AuthUser) {
+    return this.finance.receiveCustomer(dto.customerCode, dto.amount, dto.allocations, undefined, tenantScope(user));
   }
 
   @Staff("query", "finance")
   @Get("finance/aging/customers")
-  customerAging() {
-    return this.finance.customerAging();
+  customerAging(@CurrentUser() user: AuthUser) {
+    return this.finance.customerAging(tenantScope(user));
   }
 
   @Staff("query", "finance")
   @Get("finance/aging/suppliers")
-  supplierAging() {
-    return this.finance.supplierAging();
+  supplierAging(@CurrentUser() user: AuthUser) {
+    return this.finance.supplierAging(tenantScope(user));
   }
 
   @Staff("query", "finance")
   @Get("finance/periods")
-  periods() {
-    return this.ledger.periods();
+  periods(@CurrentUser() user: AuthUser) {
+    return this.ledger.periods(tenantScope(user));
   }
 
   @Staff("finance")
   @Post("finance/periods/open")
-  openPeriod(@Body() dto: PeriodDto) {
-    return this.ledger.openPeriod(dto.year, dto.month);
+  openPeriod(@Body() dto: PeriodDto, @CurrentUser() user: AuthUser) {
+    return this.ledger.openPeriod(dto.year, dto.month, tenantScope(user), user.id);
   }
 
   @Staff("finance")
   @Post("finance/periods/close")
-  closePeriod(@Body() dto: PeriodDto) {
-    return this.ledger.closePeriod(dto.year, dto.month);
+  closePeriod(@Body() dto: PeriodDto, @CurrentUser() user: AuthUser) {
+    return this.ledger.closePeriod(dto.year, dto.month, tenantScope(user), user.id);
   }
 
   @Staff("query", "finance")
@@ -886,26 +910,26 @@ export class ErpController {
 
   @Staff("finance")
   @Post("finance/purchase-invoices/:id/void")
-  voidPurchaseInvoice(@Param("id") id: string) {
-    return this.finance.voidPurchaseInvoice(id);
+  voidPurchaseInvoice(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.finance.voidPurchaseInvoice(id, tenantScope(user), user.id);
   }
 
   @Staff("finance")
   @Post("finance/sales-invoices/:id/void")
-  voidSalesInvoice(@Param("id") id: string) {
-    return this.finance.voidSalesInvoice(id);
+  voidSalesInvoice(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.finance.voidSalesInvoice(id, tenantScope(user), user.id);
   }
 
   @Staff("query", "inbound", "outbound")
   @Get("stocktakes")
-  listStocktakes() {
-    return this.stocktakes.list();
+  listStocktakes(@CurrentUser() user: AuthUser) {
+    return this.stocktakes.list(tenantScope(user));
   }
 
   @Staff("query", "inbound", "outbound")
   @Get("stocktakes/:id")
-  getStocktake(@Param("id") id: string) {
-    return this.stocktakes.get(id);
+  getStocktake(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.get(id, tenantScope(user));
   }
 
   @Staff("inbound", "outbound")
@@ -916,32 +940,32 @@ export class ErpController {
 
   @Staff("inbound", "outbound")
   @Patch("stocktakes/:id/lines")
-  updateStocktakeLines(@Param("id") id: string, @Body() dto: UpdateStocktakeLinesDto) {
-    return this.stocktakes.updateLines(id, dto.lines);
+  updateStocktakeLines(@Param("id") id: string, @Body() dto: UpdateStocktakeLinesDto, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.updateLines(id, dto.lines, tenantScope(user));
   }
 
   @Staff("stocktake", "inbound", "outbound")
   @Post("stocktakes/:id/post")
   postStocktake(@Param("id") id: string, @CurrentUser() user: AuthUser) {
-    return this.stocktakes.post(id, user.id);
+    return this.stocktakes.post(id, user.id, tenantScope(user));
   }
 
   @Staff("inbound", "outbound")
   @Post("stocktakes/:id/cancel")
-  cancelStocktake(@Param("id") id: string) {
-    return this.stocktakes.cancel(id);
+  cancelStocktake(@Param("id") id: string, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.cancel(id, tenantScope(user));
   }
 
   @Staff("query", "inbound", "outbound", "finance")
   @Get("reconcile/balances")
-  reconcileBalances(@Query("warehouseId") warehouseId?: string) {
-    return this.reconcile.balances(warehouseId || undefined);
+  reconcileBalances(@Query("warehouseId") warehouseId: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.reconcile.balances(warehouseId || undefined, tenantScope(user));
   }
 
   @Staff("query")
   @Get("audit-logs")
-  auditLogs(@Query("entityType") entityType?: string) {
-    return this.audit.list(entityType || undefined);
+  auditLogs(@Query("entityType") entityType: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.audit.list(entityType || undefined, tenantScope(user));
   }
 
 }

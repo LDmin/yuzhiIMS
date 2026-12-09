@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { CompanyMemberKind } from "../generated/prisma/client";
-import { isAdminRole, type AppRole } from "@yuzhi/shared";
+import { isSuperAdmin, isValidPhone, normalizePhone, type AppRole } from "@yuzhi/shared";
 import * as bcrypt from "bcryptjs";
 import { CREDENTIALS_PROVIDER } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.module";
@@ -56,7 +56,7 @@ export class CompanyService {
    * @param input 公司编码和名称
    */
   async createCompany(userId: string, role: AppRole, input: { code: string; name: string }) {
-    if (isAdminRole(role)) throw new BadRequestException("平台管理员不需要注册公司");
+    if (isSuperAdmin(role)) throw new BadRequestException("超级管理员不需要注册公司");
     const code = input.code.trim();
     const name = input.name.trim();
     if (!code || !name) throw new BadRequestException("请填写公司编码和名称");
@@ -66,14 +66,26 @@ export class CompanyService {
     if (duplicated) throw new ConflictException("公司编码已存在");
     const expiresAt = new Date();
     expiresAt.setUTCDate(expiresAt.getUTCDate() + TRIAL_DAYS);
-    const company = await this.prisma.company.create({
-      data: {
-        code,
-        name,
-        enabled: true,
-        expiresAt,
-        members: { create: { userId, kind: "owner", ...FULL_PERMS } },
-      },
+    // 创建公司的人成为所有者（公司管理员），拥有全部业务与组织权限。
+    const company = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.company.create({
+        data: {
+          code,
+          name,
+          enabled: true,
+          plan: "trial",
+          expiresAt,
+          members: { create: { userId, kind: "owner", ...FULL_PERMS } },
+        },
+      });
+      // 与总账 shanghaiDay 一致：按上海时区打开当月期间。
+      const day = new Date().toLocaleString("en-CA", { timeZone: "Asia/Shanghai" }).slice(0, 10);
+      const year = Number(day.slice(0, 4));
+      const month = Number(day.slice(5, 7));
+      await tx.fiscalPeriod.create({
+        data: { companyId: created.id, year, month, status: "open" },
+      });
+      return created;
     });
     return this.presentCompany(company);
   }
@@ -109,62 +121,112 @@ export class CompanyService {
    * @param id 公司主键
    * @param patch 启用和到期日
    */
-  async updateForPlatform(id: string, patch: { enabled?: boolean; expiresAt?: string }) {
+  async updateForPlatform(
+    id: string,
+    patch: { enabled?: boolean; expiresAt?: string; plan?: string; feeRemark?: string },
+  ) {
     const company = await this.prisma.company.findUnique({ where: { id } });
     if (!company) throw new NotFoundException("公司不存在");
     const expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : undefined;
     if (expiresAt && Number.isNaN(expiresAt.getTime())) throw new BadRequestException("到期时间不正确");
+    const plan = patch.plan?.trim();
+    if (plan && !["trial", "standard", "pro"].includes(plan)) throw new BadRequestException("套餐不正确");
     const updated = await this.prisma.company.update({
       where: { id },
-      data: { enabled: patch.enabled, expiresAt },
+      data: {
+        enabled: patch.enabled,
+        expiresAt,
+        plan,
+        feeRemark: patch.feeRemark === undefined ? undefined : patch.feeRemark.trim() || null,
+      },
     });
     return this.presentCompany(updated);
   }
 
   /**
-   * 列出本公司部门。
+   * 部门对外字段。
+   */
+  private presentDepartment(row: { id: string; code: string; name: string; parentId: string | null }) {
+    return { id: row.id, code: row.code, name: row.name, parentId: row.parentId };
+  }
+
+  /**
+   * 校验父部门同属本公司，且不会造成环。
+   */
+  private async assertDepartmentParent(companyId: string, id: string | null, parentId: string | null) {
+    if (!parentId) return null;
+    if (id && parentId === id) throw new BadRequestException("不能将部门设为自己的上级");
+    const parent = await this.prisma.department.findFirst({ where: { id: parentId, companyId } });
+    if (!parent) throw new BadRequestException("上级部门不存在");
+    if (!id) return parentId;
+    let cursor: string | null = parentId;
+    while (cursor) {
+      if (cursor === id) throw new BadRequestException("不能将部门挂到自己的下级下");
+      const next: { parentId: string | null } | null = await this.prisma.department.findFirst({
+        where: { id: cursor, companyId },
+        select: { parentId: true },
+      });
+      cursor = next?.parentId ?? null;
+    }
+    return parentId;
+  }
+
+  /**
+   * 列出本公司部门（含 parentId，前端组树）。
    * @param userId 当前用户
    */
   async listDepartments(userId: string) {
     const member = await this.requireOrg(userId);
     const rows = await this.prisma.department.findMany({ where: { companyId: member.companyId }, orderBy: { code: "asc" } });
-    return rows.map((row) => ({ id: row.id, code: row.code, name: row.name }));
+    return rows.map((row) => this.presentDepartment(row));
   }
 
   /**
    * 新建部门。
    */
-  async createDepartment(userId: string, input: { code: string; name: string }) {
+  async createDepartment(userId: string, input: { code: string; name: string; parentId?: string | null }) {
     const member = await this.requireOrg(userId);
     const code = input.code.trim();
     const name = input.name.trim();
     if (!code || !name) throw new BadRequestException("请填写部门编码和名称");
+    const parentId = await this.assertDepartmentParent(member.companyId, null, input.parentId?.trim() || null);
     try {
-      const row = await this.prisma.department.create({ data: { companyId: member.companyId, code, name } });
-      return { id: row.id, code: row.code, name: row.name };
+      const row = await this.prisma.department.create({
+        data: { companyId: member.companyId, code, name, parentId },
+      });
+      return this.presentDepartment(row);
     } catch {
       throw new ConflictException("部门编码已存在");
     }
   }
 
   /**
-   * 修改部门名称。
+   * 修改部门名称或上级。
    */
-  async updateDepartment(userId: string, id: string, input: { name?: string }) {
+  async updateDepartment(userId: string, id: string, input: { name?: string; parentId?: string | null }) {
     const member = await this.requireOrg(userId);
     const row = await this.prisma.department.findFirst({ where: { id, companyId: member.companyId } });
     if (!row) throw new NotFoundException("部门不存在");
-    const updated = await this.prisma.department.update({ where: { id }, data: { name: input.name?.trim() || row.name } });
-    return { id: updated.id, code: updated.code, name: updated.name };
+    const data: { name?: string; parentId?: string | null } = {};
+    if (input.name !== undefined) data.name = input.name.trim() || row.name;
+    if (input.parentId !== undefined) {
+      data.parentId = await this.assertDepartmentParent(member.companyId, id, input.parentId?.trim() || null);
+    }
+    const updated = await this.prisma.department.update({ where: { id }, data });
+    return this.presentDepartment(updated);
   }
 
   /**
-   * 删除没有人员的部门。
+   * 删除没有子部门与人员的部门。
    */
   async deleteDepartment(userId: string, id: string) {
     const member = await this.requireOrg(userId);
-    const row = await this.prisma.department.findFirst({ where: { id, companyId: member.companyId }, include: { members: true } });
+    const row = await this.prisma.department.findFirst({
+      where: { id, companyId: member.companyId },
+      include: { members: true, children: true },
+    });
     if (!row) throw new NotFoundException("部门不存在");
+    if (row.children.length) throw new BadRequestException("请先删除或移走下级部门");
     if (row.members.length) throw new BadRequestException("部门下还有人员");
     await this.prisma.department.delete({ where: { id } });
     return { id };
@@ -178,9 +240,229 @@ export class CompanyService {
     const rows = await this.prisma.companyMember.findMany({
       where: { companyId: member.companyId },
       include: { user: true, department: true, warehouses: true },
-      orderBy: { user: { username: "asc" } },
+      orderBy: { user: { phone: "asc" } },
     });
     return rows.map((row) => this.presentMember(row));
+  }
+
+  /**
+   * 平台管理员按公司查看全部人员（不含超级管理员账号）。
+   */
+  async listMembersForPlatform(companyId: string) {
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new NotFoundException("公司不存在");
+    const rows = await this.prisma.companyMember.findMany({
+      where: { companyId, user: { role: "viewer" } },
+      include: { user: true, department: true, warehouses: true },
+      orderBy: [{ kind: "asc" }, { user: { phone: "asc" } }],
+    });
+    return rows.map((row) => this.presentMember(row));
+  }
+
+  /**
+   * 平台管理员查看尚未加入任何公司的业务账号。
+   */
+  async listUnassignedUsersForPlatform() {
+    const rows = await this.prisma.user.findMany({
+      where: { role: "viewer", membership: null },
+      orderBy: { phone: "asc" },
+    });
+    return rows.map((user) => ({
+      id: user.id,
+      phone: user.phone,
+      displayName: user.displayName,
+      enabled: user.enabled,
+    }));
+  }
+
+  /**
+   * 平台管理员修改未入公司人员的资料与密码。
+   */
+  async updateUnassignedUserForPlatform(
+    userId: string,
+    input: { displayName?: string; phone?: string; password?: string; enabled?: boolean },
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { membership: true } });
+    if (!user || user.role !== "viewer" || user.membership) throw new NotFoundException("人员不存在");
+    const displayName = input.displayName?.trim();
+    if (input.displayName !== undefined && !displayName) throw new BadRequestException("请填写姓名");
+    const phone = input.phone !== undefined ? normalizePhone(input.phone) : undefined;
+    if (phone !== undefined) {
+      if (!isValidPhone(phone)) throw new BadRequestException("请填写正确的手机号");
+      if (phone !== user.phone) {
+        const taken = await this.prisma.user.findUnique({ where: { phone } });
+        if (taken) throw new ConflictException("该手机号已注册");
+      }
+    }
+    if (input.password !== undefined && input.password.length > 0 && input.password.length < 6) {
+      throw new BadRequestException("密码至少 6 位");
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          displayName: displayName || undefined,
+          phone,
+          enabled: input.enabled,
+        },
+      });
+      if (phone && phone !== user.phone) {
+        await tx.account.updateMany({
+          where: { userId: user.id, provider: CREDENTIALS_PROVIDER },
+          data: { providerAccountId: phone },
+        });
+      }
+      if (input.password && input.password.length >= 6) {
+        const passwordHash = await bcrypt.hash(input.password, 10);
+        const updated = await tx.account.updateMany({
+          where: { userId: user.id, provider: CREDENTIALS_PROVIDER },
+          data: { passwordHash },
+        });
+        if (!updated.count) {
+          await tx.account.create({
+            data: {
+              userId: user.id,
+              provider: CREDENTIALS_PROVIDER,
+              providerAccountId: phone ?? user.phone,
+              passwordHash,
+            },
+          });
+        }
+      }
+    });
+    const refreshed = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    return {
+      id: refreshed.id,
+      phone: refreshed.phone,
+      displayName: refreshed.displayName,
+      enabled: refreshed.enabled,
+    };
+  }
+
+  /**
+   * 平台管理员列出公司部门。
+   */
+  async listDepartmentsForPlatform(companyId: string) {
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new NotFoundException("公司不存在");
+    const rows = await this.prisma.department.findMany({ where: { companyId }, orderBy: { code: "asc" } });
+    return rows.map((row) => this.presentDepartment(row));
+  }
+
+  /**
+   * 平台管理员列出公司仓库（用于人员授权范围）。
+   */
+  async listWarehousesForPlatform(companyId: string) {
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new NotFoundException("公司不存在");
+    const rows = await this.prisma.warehouse.findMany({ where: { companyId }, orderBy: { code: "asc" } });
+    return rows.map((row) => ({ id: row.id, code: row.code, name: row.name }));
+  }
+
+  /**
+   * 平台管理员修改公司人员：姓名、手机号、密码、部门、类型、权限、启停。
+   */
+  async updateMemberForPlatform(
+    companyId: string,
+    memberId: string,
+    input: MemberPermissionInput & {
+      enabled?: boolean;
+      kind?: "admin" | "member";
+      displayName?: string;
+      phone?: string;
+      password?: string;
+    },
+  ) {
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new NotFoundException("公司不存在");
+    const member = await this.prisma.companyMember.findFirst({
+      where: { id: memberId, companyId },
+      include: { user: true },
+    });
+    if (!member || member.user.role !== "viewer") throw new NotFoundException("人员不存在");
+    // 所有者身份不可变更；允许改部门/姓名等其它字段。
+
+    const displayName = input.displayName?.trim();
+    if (input.displayName !== undefined && !displayName) throw new BadRequestException("请填写姓名");
+    const phone = input.phone !== undefined ? normalizePhone(input.phone) : undefined;
+    if (phone !== undefined) {
+      if (!isValidPhone(phone)) throw new BadRequestException("请填写正确的手机号");
+      if (phone !== member.user.phone) {
+        const taken = await this.prisma.user.findUnique({ where: { phone } });
+        if (taken) throw new ConflictException("该手机号已注册");
+      }
+    }
+    if (input.password !== undefined && input.password.length > 0 && input.password.length < 6) {
+      throw new BadRequestException("密码至少 6 位");
+    }
+
+    await this.assertDepartment(companyId, input.departmentId);
+    if (input.warehouseIds) await this.assertWarehouses(companyId, input.warehouseIds);
+    const kind = member.kind === "owner" ? "owner" : input.kind === "admin" ? "admin" : input.kind === "member" ? "member" : member.kind;
+    const perms = member.kind === "owner" ? FULL_PERMS : this.normalizePerms({ ...member, ...input }, kind);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (input.warehouseIds) {
+        await tx.memberWarehouse.deleteMany({ where: { memberId: member.id } });
+        if (input.warehouseIds.length) {
+          await tx.memberWarehouse.createMany({
+            data: input.warehouseIds.map((warehouseId) => ({ memberId: member.id, warehouseId })),
+          });
+        }
+      }
+      await tx.companyMember.update({
+        where: { id: member.id },
+        data: {
+          departmentId: input.departmentId === undefined ? undefined : input.departmentId || null,
+          kind,
+          ...perms,
+        },
+      });
+      await tx.user.update({
+        where: { id: member.userId },
+        data: {
+          enabled: input.enabled,
+          displayName: displayName || undefined,
+          phone,
+          canQuery: perms.canQuery,
+          canInbound: perms.canInbound,
+          canOutbound: perms.canOutbound,
+          canPurchase: perms.canPurchase,
+          canSales: perms.canSales,
+          canFinance: perms.canFinance,
+          canApprove: perms.canApprovePurchase || perms.canApproveSales,
+        },
+      });
+      if (phone && phone !== member.user.phone) {
+        await tx.account.updateMany({
+          where: { userId: member.userId, provider: CREDENTIALS_PROVIDER },
+          data: { providerAccountId: phone },
+        });
+      }
+      if (input.password && input.password.length >= 6) {
+        const passwordHash = await bcrypt.hash(input.password, 10);
+        const updated = await tx.account.updateMany({
+          where: { userId: member.userId, provider: CREDENTIALS_PROVIDER },
+          data: { passwordHash },
+        });
+        if (!updated.count) {
+          await tx.account.create({
+            data: {
+              userId: member.userId,
+              provider: CREDENTIALS_PROVIDER,
+              providerAccountId: phone ?? member.user.phone,
+              passwordHash,
+            },
+          });
+        }
+      }
+    });
+
+    const refreshed = await this.prisma.companyMember.findUniqueOrThrow({
+      where: { id: member.id },
+      include: { user: true, department: true, warehouses: true },
+    });
+    return this.presentMember(refreshed);
   }
 
   /**
@@ -188,20 +470,22 @@ export class CompanyService {
    */
   async createMember(
     actorId: string,
-    input: MemberPermissionInput & { username: string; password: string; displayName: string; kind?: "admin" | "member" },
+    input: MemberPermissionInput & { phone: string; password: string; displayName: string; kind?: "admin" | "member" },
   ) {
     const actor = await this.requireOrg(actorId);
-    const username = input.username.trim();
-    if (!username || input.password.length < 6 || !input.displayName.trim()) throw new BadRequestException("请填写账号、至少 6 位密码和姓名");
-    const exists = await this.prisma.user.findUnique({ where: { username } });
-    if (exists) throw new ConflictException("账号已存在");
+    const phone = normalizePhone(input.phone);
+    if (!isValidPhone(phone) || input.password.length < 6 || !input.displayName.trim()) {
+      throw new BadRequestException("请填写正确手机号、至少 6 位密码和姓名");
+    }
+    const exists = await this.prisma.user.findUnique({ where: { phone } });
+    if (exists) throw new ConflictException("该手机号已注册");
     await this.assertDepartment(actor.companyId, input.departmentId);
     await this.assertWarehouses(actor.companyId, input.warehouseIds ?? []);
     const kind: CompanyMemberKind = input.kind === "admin" ? "admin" : "member";
     const perms = this.normalizePerms(input, kind);
     const user = await this.prisma.user.create({
       data: {
-        username,
+        phone,
         displayName: input.displayName.trim(),
         role: "viewer",
         enabled: true,
@@ -215,7 +499,7 @@ export class CompanyService {
         accounts: {
           create: {
             provider: CREDENTIALS_PROVIDER,
-            providerAccountId: username,
+            providerAccountId: phone,
             passwordHash: await bcrypt.hash(input.password, 10),
           },
         },
@@ -244,12 +528,10 @@ export class CompanyService {
       include: { user: true },
     });
     if (!member) throw new NotFoundException("人员不存在");
-    if (member.kind === "owner" && input.kind && input.kind !== "admin") {
-      throw new BadRequestException("不能取消公司所有者");
-    }
     if (member.userId === actorId && input.enabled === false) throw new BadRequestException("不能停用自己");
     await this.assertDepartment(actor.companyId, input.departmentId);
     if (input.warehouseIds) await this.assertWarehouses(actor.companyId, input.warehouseIds);
+    // 所有者身份不可变更；允许改部门/仓库等其它字段。
     const kind = member.kind === "owner" ? "owner" : input.kind === "admin" ? "admin" : input.kind === "member" ? "member" : member.kind;
     const perms = member.kind === "owner" ? FULL_PERMS : this.normalizePerms({ ...member, ...input }, kind);
     await this.prisma.$transaction(async (tx) => {
@@ -278,6 +560,16 @@ export class CompanyService {
           canSales: perms.canSales,
           canFinance: perms.canFinance,
           canApprove: perms.canApprovePurchase || perms.canApproveSales,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          companyId: actor.companyId,
+          actorId,
+          action: "member.permission_update",
+          entityType: "company_member",
+          entityId: member.id,
+          after: { kind, ...perms, enabled: input.enabled },
         },
       });
     });
@@ -344,6 +636,8 @@ export class CompanyService {
       code: company.code,
       name: company.name,
       enabled: company.enabled,
+      plan: company.plan,
+      feeRemark: company.feeRemark,
       expiresAt: company.expiresAt.toISOString(),
       graceEndsAt: gate.graceEndsAt.toISOString(),
       grace: gate.grace,
@@ -370,14 +664,14 @@ export class CompanyService {
     canTransfer: boolean;
     canManageOrg: boolean;
     warehouses: Array<{ warehouseId: string }>;
-    user: { id: string; username: string; displayName: string; enabled: boolean };
+    user: { id: string; phone: string; displayName: string; enabled: boolean };
   }) {
     return {
       id: row.id,
       kind: row.kind,
       departmentId: row.departmentId,
       department: row.department ? { id: row.department.id, code: row.department.code, name: row.department.name } : null,
-      user: { id: row.user.id, username: row.user.username, displayName: row.user.displayName, enabled: row.user.enabled },
+      user: { id: row.user.id, phone: row.user.phone, displayName: row.user.displayName, enabled: row.user.enabled },
       canQuery: row.canQuery,
       canInbound: row.canInbound,
       canOutbound: row.canOutbound,
@@ -395,4 +689,13 @@ export class CompanyService {
   }
 }
 
-type CompanyClockRow = { id: string; code: string; name: string; enabled: boolean; expiresAt: Date; createdAt: Date };
+type CompanyClockRow = {
+  id: string;
+  code: string;
+  name: string;
+  enabled: boolean;
+  plan: string;
+  feeRemark: string | null;
+  expiresAt: Date;
+  createdAt: Date;
+};

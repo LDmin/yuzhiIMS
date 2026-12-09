@@ -1,0 +1,12 @@
+---
+description: 业务主数据与单据必须按公司隔离，不可跨公司混用
+alwaysApply: true
+---
+
+# 公司租户隔离
+
+- 物料 `Item`、仓库 `Warehouse`、供应商 `Supplier`、客户 `Customer`、分类 `ItemGroup` 必须有必填 `companyId`，唯一约束为公司内唯一（如 `(companyId, sku)`）。
+- 业务读写一律带 `tenantScope(user)`，用 `requireCompanyId` / `companyWhere` / `assertTenantWarehouse` / `assertTenantCompany`；禁止全库 `findMany`。
+- 超级管理员不办进销存业务；业务接口不要给超管开放式全库数据。
+- 单据列表/详情/状态变更须能追溯到本公司仓库或本公司主数据，防止 IDOR。
+- Seed 与测试创建主数据时必须写入 `companyId`。

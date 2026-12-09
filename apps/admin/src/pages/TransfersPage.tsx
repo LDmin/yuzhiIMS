@@ -1,6 +1,24 @@
-import { Button, Card, FormLayout, IndexTable, InlineStack, Modal, Page, Select, Text, TextField } from "@shopify/polaris";
+import {
+  Box,
+  Button,
+  Card,
+  EmptySearchResult,
+  FormLayout,
+  IndexFilters,
+  IndexFiltersMode,
+  IndexTable,
+  InlineStack,
+  Modal,
+  Page,
+  Pagination,
+  Select,
+  Text,
+  TextField,
+  useSetIndexFiltersMode,
+  type IndexFiltersProps,
+} from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import { createTransfer, listTransfers, listWarehouseLocations, listWarehouses } from "../services/erp";
@@ -8,6 +26,9 @@ import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
 type DraftLine = { sku: string; qty: string; fromLocationId: string; toLocationId: string };
+type TransferSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
+
+const PAGE_SIZE = 50;
 
 /**
  * 仓间调拨。
@@ -20,6 +41,12 @@ export function TransfersPage() {
   const warehouses = useQuery({ queryKey: queryKeys.warehouses, queryFn: listWarehouses });
   useLoadError(query.error ?? warehouses.error, query.errorUpdatedAt, t("common.loadFailed"));
   const rows = query.data ?? [];
+
+  const [search, setSearch] = useState("");
+  const [sortSelected, setSortSelected] = useState<TransferSort[]>(["createdAt desc"]);
+  const [page, setPage] = useState(1);
+  const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
+
   const [open, setOpen] = useState(false);
   const [fromCode, setFromCode] = useState("WH-MAIN");
   const [toCode, setToCode] = useState("WH-2");
@@ -65,6 +92,49 @@ export function TransfersPage() {
     [toLocations.data],
   );
 
+  const filteredRows = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    let next = rows;
+    if (keyword) {
+      next = next.filter((row) => {
+        const lineText = row.lines.map((line) => `${line.sku}`).join(" ");
+        return `${row.docNo} ${row.fromWarehouse.name} ${row.toWarehouse.name} ${row.note ?? ""} ${lineText}`
+          .toLowerCase()
+          .includes(keyword);
+      });
+    }
+    const [sort] = sortSelected;
+    const [field, direction] = (sort ?? "createdAt desc").split(" ") as ["createdAt" | "docNo", "asc" | "desc"];
+    const factor = direction === "desc" ? -1 : 1;
+    return [...next].sort((left, right) => {
+      if (field === "createdAt") {
+        return (new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()) * factor;
+      }
+      return left.docNo.localeCompare(right.docNo, undefined, { sensitivity: "base" }) * factor;
+    });
+  }, [rows, search, sortSelected]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, sortSelected]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredRows.slice(start, start + PAGE_SIZE);
+  }, [filteredRows, currentPage]);
+
+  const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
+    () => [
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
+      { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
+    ],
+    [t],
+  );
+
   async function save() {
     const defaultFrom = fromLocationOptions[0]?.value;
     const defaultTo = toLocationOptions[0]?.value;
@@ -98,8 +168,35 @@ export function TransfersPage() {
   return (
     <Page fullWidth title={t("admin.menu.transfers")} primaryAction={{ content: t("admin.transfers.add"), onAction: () => setOpen(true) }}>
       <Card padding="0">
+        <IndexFilters
+          queryValue={search}
+          queryPlaceholder={t("admin.transfers.searchPlaceholder")}
+          onQueryChange={setSearch}
+          onQueryClear={() => setSearch("")}
+          cancelAction={{
+            onAction: () => {
+              setSearch("");
+              setMode(IndexFiltersMode.Default);
+            },
+            disabled: false,
+            loading: false,
+          }}
+          tabs={[{ id: "all", content: t("admin.list.tab.all"), badge: String(rows.length) }]}
+          selected={0}
+          onSelect={() => undefined}
+          canCreateNewView={false}
+          filters={[]}
+          appliedFilters={[]}
+          onClearAll={() => setSearch("")}
+          mode={mode}
+          setMode={setMode}
+          sortOptions={sortOptions}
+          sortSelected={sortSelected}
+          onSort={(value) => setSortSelected(value as TransferSort[])}
+          loading={query.isFetching}
+        />
         <IndexTable
-          itemCount={rows.length}
+          itemCount={filteredRows.length}
           selectable={false}
           headings={[
             { title: t("admin.orders.col.docNo") },
@@ -108,10 +205,17 @@ export function TransfersPage() {
             { title: t("admin.orders.col.lines") },
           ]}
           loading={query.isLoading}
+          emptyState={
+            <EmptySearchResult title={t("admin.list.empty.title")} description={t("admin.list.empty.body")} withIllustration />
+          }
         >
-          {rows.map((row, index) => (
+          {pageRows.map((row, index) => (
             <IndexTable.Row id={row.id} key={row.id} position={index}>
-              <IndexTable.Cell>{row.docNo}</IndexTable.Cell>
+              <IndexTable.Cell>
+                <Text as="span" variant="bodyMd" fontWeight="semibold">
+                  {row.docNo}
+                </Text>
+              </IndexTable.Cell>
               <IndexTable.Cell>{row.fromWarehouse.name}</IndexTable.Cell>
               <IndexTable.Cell>{row.toWarehouse.name}</IndexTable.Cell>
               <IndexTable.Cell>
@@ -122,6 +226,19 @@ export function TransfersPage() {
             </IndexTable.Row>
           ))}
         </IndexTable>
+        {filteredRows.length > PAGE_SIZE ? (
+          <Box padding="300">
+            <InlineStack align="center">
+              <Pagination
+                hasPrevious={currentPage > 1}
+                onPrevious={() => setPage((value) => Math.max(1, value - 1))}
+                hasNext={currentPage < pageCount}
+                onNext={() => setPage((value) => Math.min(pageCount, value + 1))}
+                label={`${currentPage} / ${pageCount}`}
+              />
+            </InlineStack>
+          </Box>
+        ) : null}
       </Card>
       <Modal
         open={open}
@@ -135,6 +252,7 @@ export function TransfersPage() {
             <Select
               label={t("admin.transfers.from")}
               options={warehouseOptions}
+              helpText={t("admin.transfers.oneStepHint")}
               value={fromCode}
               onChange={(value) => {
                 setFromCode(value);

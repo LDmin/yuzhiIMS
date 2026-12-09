@@ -245,6 +245,10 @@ export function listPurchaseOrders() {
   return api<PurchaseOrderRow[]>("/api/purchase-orders");
 }
 
+export function getPurchaseOrder(id: string) {
+  return api<PurchaseOrderRow>(`/api/purchase-orders/${id}`);
+}
+
 export function createPurchaseOrder(body: {
   supplierCode: string;
   warehouseCode?: string;
@@ -260,6 +264,14 @@ export function confirmPurchaseOrder(id: string) {
 
 export function cancelPurchaseOrder(id: string) {
   return api<PurchaseOrderRow>(`/api/purchase-orders/${id}/cancel`, { method: "POST", body: "{}" });
+}
+
+export function unconfirmPurchaseOrder(id: string) {
+  return api<PurchaseOrderRow>(`/api/purchase-orders/${id}/unconfirm`, { method: "POST", body: "{}" });
+}
+
+export function closePurchaseOrder(id: string) {
+  return api<PurchaseOrderRow>(`/api/purchase-orders/${id}/close`, { method: "POST", body: "{}" });
 }
 
 export function receivePurchaseOrder(
@@ -291,6 +303,14 @@ export function confirmSalesOrder(id: string) {
 
 export function cancelSalesOrder(id: string) {
   return api<SalesOrderRow>(`/api/sales-orders/${id}/cancel`, { method: "POST", body: "{}" });
+}
+
+export function unconfirmSalesOrder(id: string) {
+  return api<SalesOrderRow>(`/api/sales-orders/${id}/unconfirm`, { method: "POST", body: "{}" });
+}
+
+export function closeSalesOrder(id: string) {
+  return api<SalesOrderRow>(`/api/sales-orders/${id}/close`, { method: "POST", body: "{}" });
 }
 
 export interface PickLine {
@@ -328,17 +348,22 @@ export function shipSalesOrder(
   });
 }
 
+export interface WarehouseLocationOption {
+  id: string;
+  code: string;
+  kind: string;
+  rackId?: string | null;
+  rackCode?: string | null;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  onHand?: number;
+  occupiedSkus?: number;
+}
+
 export function listWarehouseLocations(warehouseId: string, itemId?: string) {
   const query = itemId ? `?itemId=${encodeURIComponent(itemId)}` : "";
-  return api<
-    Array<{
-      id: string;
-      code: string;
-      kind: string;
-      onHand?: number;
-      occupiedSkus?: number;
-    }>
-  >(`/api/warehouses/${warehouseId}/locations${query}`);
+  return api<WarehouseLocationOption[]>(`/api/warehouses/${warehouseId}/locations${query}`);
 }
 
 export function listWarehouseStockByLocation(warehouseId: string, sku?: string) {
@@ -601,7 +626,7 @@ export interface AuditLogRow {
   entityType: string;
   entityId: string;
   createdAt: string;
-  actor: { id: string; username: string; displayName: string } | null;
+  actor: { id: string; phone: string; displayName: string } | null;
 }
 
 export function listAuditLogs() {

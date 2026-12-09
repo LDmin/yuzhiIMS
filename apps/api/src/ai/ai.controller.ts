@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from "fs";
 import { join } from "path";
 import { Body, Controller, ForbiddenException, Get, HttpException, NotFoundException, Param, Post, Query, Req, Res, StreamableFile, UseGuards } from "@nestjs/common";
-import { AiChannel, isAdminRole } from "@yuzhi/shared";
+import { AiChannel, isSuperAdmin } from "@yuzhi/shared";
 import type { Request, Response } from "express";
 import { AuthUser, CurrentUser } from "../auth/auth.decorators";
 import { JwtAuthGuard, RolesGuard } from "../auth/auth.guards";
@@ -92,13 +92,28 @@ export class AiController {
 }
 
 /**
- * 前台对话需要查询权限，后台对话只允许管理员。
+ * 前台对话需要查询权限；业务后台对话给公司成员（非超级管理员）。
  * @param user 当前用户
  * @param channel 后台或前台
  */
 function assertAiAccess(user: AuthUser, channel: AiChannel) {
-  if (channel === "admin" && !isAdminRole(user.role)) throw new ForbiddenException("没有权限执行此操作");
-  if (!isAdminRole(user.role) && !user.canQuery) throw new ForbiddenException("没有权限执行此操作");
+  if (isSuperAdmin(user.role)) throw new ForbiddenException("没有权限执行此操作");
+  if (channel === "admin") {
+    const canAdmin =
+      user.canManageOrg ||
+      user.canInbound ||
+      user.canOutbound ||
+      user.canPurchase ||
+      user.canSales ||
+      user.canFinance ||
+      user.canAdjust ||
+      user.canStocktake ||
+      user.canTransfer ||
+      user.canQuery;
+    if (!canAdmin) throw new ForbiddenException("没有权限执行此操作");
+    return;
+  }
+  if (!user.canQuery) throw new ForbiddenException("没有权限执行此操作");
 }
 
 /**

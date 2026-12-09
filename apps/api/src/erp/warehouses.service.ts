@@ -3,7 +3,7 @@ import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
 import { DEFAULT_LOCATION_CODE, ensureDefaultLocation } from "./balance";
-import { assertTenantWarehouse, type TenantScope } from "../company/tenant";
+import { assertTenantWarehouse, requireCompanyId, type TenantScope } from "../company/tenant";
 
 type LayoutPoint = { x: number; y: number };
 type LayoutOverlay =
@@ -227,10 +227,12 @@ export class WarehousesService {
    * 列出仓库。
    */
   async list(scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.warehouse.findMany({
-      where: scope?.companyId
-        ? { companyId: scope.companyId, ...(scope.warehouseIds.length ? { id: { in: scope.warehouseIds } } : {}) }
-        : undefined,
+      where: {
+        companyId,
+        ...(scope!.warehouseIds.length ? { id: { in: scope!.warehouseIds } } : {}),
+      },
       orderBy: { code: "asc" },
       include: {
         _count: { select: { locations: true, racks: true, zones: true } },
@@ -252,15 +254,18 @@ export class WarehousesService {
    * 新建仓库并初始化空白布局与 DEFAULT 库位。
    */
   async create(input: WarehouseInput, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
     const code = input.code.trim();
-    const existing = await this.prisma.warehouse.findUnique({ where: { code } });
+    const existing = await this.prisma.warehouse.findUnique({
+      where: { companyId_code: { companyId, code } },
+    });
     if (existing) throw new ConflictException("仓库编码已存在");
     const row = await this.prisma.$transaction(async (tx) => {
       const warehouse = await tx.warehouse.create({
         data: {
           code,
           name: input.name.trim(),
-          companyId: scope?.companyId ?? null,
+          companyId,
           layout: { create: { width: 1200, height: 800, gridSize: 20 } },
         },
       });
@@ -281,14 +286,23 @@ export class WarehousesService {
     const rows = await this.prisma.warehouseLocation.findMany({
       where: { warehouseId },
       orderBy: { code: "asc" },
-      include: itemId
-        ? { balances: { where: { itemId }, take: 1 } }
-        : { balances: { where: { onHand: { not: 0 } }, select: { onHand: true } } },
+      include: {
+        rack: { select: { id: true, code: true } },
+        zone: { select: { id: true, code: true, name: true } },
+        ...(itemId
+          ? { balances: { where: { itemId }, take: 1 } }
+          : { balances: { where: { onHand: { not: 0 } }, select: { onHand: true } } }),
+      },
     });
     return rows.map((row) => ({
       id: row.id,
       code: row.code,
       kind: row.kind,
+      rackId: row.rackId,
+      rackCode: row.rack?.code ?? null,
+      zoneId: row.zoneId,
+      zoneCode: row.zone?.code ?? null,
+      zoneName: row.zone?.name ?? null,
       bay: row.bay,
       level: row.level,
       x: row.x,
@@ -307,7 +321,11 @@ export class WarehousesService {
     const warehouse = await this.prisma.warehouse.findUnique({ where: { id: warehouseId } });
     if (!warehouse) throw new NotFoundException("仓库不存在");
     assertTenantWarehouse(scope, warehouse);
-    const item = sku ? await this.prisma.item.findUnique({ where: { sku } }) : null;
+    const item = sku
+      ? await this.prisma.item.findUnique({
+          where: { companyId_sku: { companyId: warehouse.companyId, sku } },
+        })
+      : null;
     if (sku && !item) throw new NotFoundException(`物料不存在：${sku}`);
     const rows = await this.prisma.inventoryLocationBalance.findMany({
       where: {
@@ -682,13 +700,13 @@ export class WarehousesService {
       { timeout: 30_000, maxWait: 10_000 },
     );
 
-    return this.getLayout(warehouseId);
+    return this.getLayout(warehouseId, scope);
   }
 
   /**
    * 给演示主仓写入一份示意布局。
    */
-  async seedDemoLayout(warehouseId: string) {
+  async seedDemoLayout(warehouseId: string, scope?: TenantScope) {
     const racks: LayoutRackInput[] = [
       { code: "R01", x: 40, y: 40, width: 200, height: 90, bayCount: 2, levelCount: 3 },
       { code: "R02", x: 40, y: 160, width: 200, height: 90, bayCount: 2, levelCount: 3 },
@@ -745,13 +763,17 @@ export class WarehousesService {
         });
       }
     }
-    return this.saveLayout(warehouseId, {
-      width: 1200,
-      height: 800,
-      gridSize: 20,
-      racks,
-      zones,
-      locations,
-    });
+    return this.saveLayout(
+      warehouseId,
+      {
+        width: 1200,
+        height: 800,
+        gridSize: 20,
+        racks,
+        zones,
+        locations,
+      },
+      scope,
+    );
   }
 }
