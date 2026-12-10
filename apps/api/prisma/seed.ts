@@ -552,6 +552,7 @@ async function main() {
     canStocktake?: boolean;
     canTransfer?: boolean;
     canManageOrg?: boolean;
+    canManageItems?: boolean;
   };
 
   const seedUsers: SeedStaff[] = [
@@ -584,6 +585,7 @@ async function main() {
       canStocktake: true,
       canTransfer: true,
       canManageOrg: true,
+      canManageItems: true,
     },
     {
       phone: "13800000002",
@@ -691,6 +693,7 @@ async function main() {
       canStocktake: true,
       canTransfer: true,
       canManageOrg: true,
+      canManageItems: true,
     },
     {
       phone: "13800000010",
@@ -825,6 +828,7 @@ async function main() {
         canStocktake: Boolean(seed?.canStocktake),
         canTransfer: Boolean(seed?.canTransfer),
         canManageOrg: Boolean(seed?.canManageOrg),
+        canManageItems: Boolean(seed?.canManageItems) || isOwner || seed?.kind === "admin",
       },
     });
   }
@@ -852,6 +856,15 @@ async function main() {
       companyId: demoCompany.id,
       layout: { create: { width: 900, height: 640, gridSize: 20 } },
     },
+  });
+  const demoMembers = await prisma.companyMember.findMany({
+    where: { companyId: demoCompany.id },
+    select: { id: true },
+  });
+  await prisma.memberWarehouse.createMany({
+    data: demoMembers.flatMap((member) =>
+      [whMain.id, whJd.id, whHz.id].map((warehouseId) => ({ memberId: member.id, warehouseId })),
+    ),
   });
   const companyScope = { companyId: demoCompany.id, warehouseIds: [] as string[] };
   await whService.seedDemoLayout(whMain.id, companyScope);

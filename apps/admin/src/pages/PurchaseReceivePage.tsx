@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   InlineStack,
+  Modal,
   Page,
   Text as PolarisText,
   TextField,
@@ -52,6 +53,7 @@ export function PurchaseReceivePage() {
 
   const [partialQty, setPartialQty] = useState<PartialQty>({});
   const [partialLoc, setPartialLoc] = useState<PartialLoc>({});
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!order) return;
@@ -99,7 +101,7 @@ export function PurchaseReceivePage() {
         canReceive && receivable
           ? {
               content: t("admin.orders.receive"),
-              onAction: () => void submitReceive(),
+              onAction: () => setConfirmOpen(true),
               loading: receiveMutation.isPending,
             }
           : undefined
@@ -168,7 +170,7 @@ export function PurchaseReceivePage() {
               ))}
               {canReceive && receivable ? (
                 <InlineStack>
-                  <Button variant="primary" loading={receiveMutation.isPending} onClick={() => void submitReceive()}>
+                  <Button variant="primary" loading={receiveMutation.isPending} onClick={() => setConfirmOpen(true)}>
                     {t("admin.orders.receive")}
                   </Button>
                 </InlineStack>
@@ -177,6 +179,25 @@ export function PurchaseReceivePage() {
           </Card>
         ) : null}
       </BlockStack>
+      <Modal
+        open={confirmOpen}
+        onClose={() => {
+          if (!receiveMutation.isPending) setConfirmOpen(false);
+        }}
+        title={t("admin.orders.ask.receiveTitle")}
+        primaryAction={{
+          content: t("admin.orders.receive"),
+          loading: receiveMutation.isPending,
+          onAction: () => void submitReceive(),
+        }}
+        secondaryActions={[
+          { content: t("common.cancel"), disabled: receiveMutation.isPending, onAction: () => setConfirmOpen(false) },
+        ]}
+      >
+        <Modal.Section>
+          <PolarisText as="p">{t("admin.orders.ask.receive", { docNo: order?.docNo ?? "" })}</PolarisText>
+        </Modal.Section>
+      </Modal>
     </Page>
   );
 }

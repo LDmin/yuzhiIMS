@@ -12,8 +12,9 @@ export function OrderLinesPreview(props: {
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
-  const total = props.lines.length;
-  const visible = expanded || total <= PREVIEW_COUNT ? props.lines : props.lines.slice(0, PREVIEW_COUNT);
+  const lines = props.lines ?? [];
+  const total = lines.length;
+  const visible = expanded || total <= PREVIEW_COUNT ? lines : lines.slice(0, PREVIEW_COUNT);
 
   return (
     <div style={{ whiteSpace: "normal", lineHeight: 1.45 }} onClick={(event) => event.stopPropagation()}>

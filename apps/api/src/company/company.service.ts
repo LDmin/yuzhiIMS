@@ -20,6 +20,7 @@ export interface MemberPermissionInput {
   canStocktake?: boolean;
   canTransfer?: boolean;
   canManageOrg?: boolean;
+  canManageItems?: boolean;
   warehouseIds?: string[];
 }
 
@@ -36,6 +37,7 @@ const FULL_PERMS = {
   canStocktake: true,
   canTransfer: true,
   canManageOrg: true,
+  canManageItems: true,
 };
 
 /**
@@ -605,6 +607,7 @@ export class CompanyService {
 
   private normalizePerms(input: MemberPermissionInput, kind: CompanyMemberKind) {
     const manage = kind === "owner" || kind === "admin" || Boolean(input.canManageOrg);
+    const manageItems = kind === "owner" || kind === "admin" || Boolean(input.canManageItems);
     return {
       canQuery: input.canQuery ?? true,
       canInbound: Boolean(input.canInbound),
@@ -618,6 +621,7 @@ export class CompanyService {
       canStocktake: Boolean(input.canStocktake),
       canTransfer: Boolean(input.canTransfer),
       canManageOrg: manage,
+      canManageItems: manageItems,
     };
   }
 
@@ -663,6 +667,7 @@ export class CompanyService {
     canStocktake: boolean;
     canTransfer: boolean;
     canManageOrg: boolean;
+    canManageItems: boolean;
     warehouses: Array<{ warehouseId: string }>;
     user: { id: string; phone: string; displayName: string; enabled: boolean };
   }) {
@@ -684,6 +689,7 @@ export class CompanyService {
       canStocktake: row.canStocktake,
       canTransfer: row.canTransfer,
       canManageOrg: row.canManageOrg,
+      canManageItems: row.canManageItems,
       warehouseIds: row.warehouses.map((link) => link.warehouseId),
     };
   }

@@ -7,6 +7,11 @@ export const GRACE_DAYS = 30;
 export interface TenantScope {
   companyId: string | null;
   warehouseIds: string[];
+  /**
+   * 公司成员按勾选授权。为 true 时只允许 warehouseIds 里的仓库，空列表表示不能操作任何仓库。
+   * 未设置时不收窄（种子和测试里直接构造的公司范围）。
+   */
+  restrictWarehouses?: boolean;
 }
 
 export interface CompanyClock {
@@ -34,7 +39,8 @@ export function companyGate(company: CompanyClock, now = new Date()) {
  */
 export function tenantScope(user: { role: AppRole; companyId?: string | null; warehouseIds?: string[] }): TenantScope | undefined {
   if (isSuperAdmin(user.role)) return undefined;
-  return { companyId: user.companyId ?? null, warehouseIds: user.warehouseIds ?? [] };
+  const companyId = user.companyId ?? null;
+  return { companyId, warehouseIds: user.warehouseIds ?? [], restrictWarehouses: Boolean(companyId) };
 }
 
 /**
@@ -63,7 +69,8 @@ export function assertTenantWarehouse(
 ) {
   const companyId = requireCompanyId(scope);
   if (warehouse.companyId !== companyId) throw new ForbiddenException("仓库不属于当前公司");
-  if (scope!.warehouseIds.length && !scope!.warehouseIds.includes(warehouse.id)) {
+  const limited = scope!.restrictWarehouses || scope!.warehouseIds.length > 0;
+  if (limited && !scope!.warehouseIds.includes(warehouse.id)) {
     throw new ForbiddenException("没有该仓库的操作权限");
   }
 }
@@ -81,6 +88,6 @@ export function assertTenantCompany(scope: TenantScope | undefined, companyId: s
  */
 export function warehouseWhere(scope?: TenantScope): { companyId: string; id?: { in: string[] } } {
   const companyId = requireCompanyId(scope);
-  if (scope!.warehouseIds.length) return { companyId, id: { in: scope!.warehouseIds } };
+  if (scope!.restrictWarehouses || scope!.warehouseIds.length) return { companyId, id: { in: scope!.warehouseIds } };
   return { companyId };
 }

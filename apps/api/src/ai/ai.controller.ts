@@ -101,6 +101,7 @@ function assertAiAccess(user: AuthUser, channel: AiChannel) {
   if (channel === "admin") {
     const canAdmin =
       user.canManageOrg ||
+      user.canManageItems ||
       user.canInbound ||
       user.canOutbound ||
       user.canPurchase ||

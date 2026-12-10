@@ -18,6 +18,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { currentUser } from "../api";
+import { OrderActionConfirm, type OrderAction } from "../components/OrderActionConfirm";
 import { OrderLinesPreview } from "../components/OrderLinesPreview";
 import { useI18n } from "../i18n";
 import { orderStatusLabel } from "../orderStatus";
@@ -59,6 +60,7 @@ export function PurchaseOrdersPage() {
   const [sortSelected, setSortSelected] = useState<PoSort[]>(["createdAt desc"]);
   const [page, setPage] = useState(1);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
+  const [pending, setPending] = useState<{ id: string; docNo: string; action: OrderAction } | null>(null);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders });
@@ -200,12 +202,12 @@ export function PurchaseOrdersPage() {
               <IndexTable.Cell>
                 <InlineStack gap="200">
                   {canApprove && row.status === "draft" ? (
-                    <Button size="slim" onClick={() => void confirmMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "confirm" })}>
                       {t("admin.orders.confirm")}
                     </Button>
                   ) : null}
                   {canPurchase && row.status === "draft" ? (
-                    <Button size="slim" tone="critical" onClick={() => void cancelMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" tone="critical" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "cancel" })}>
                       {t("admin.orders.cancel")}
                     </Button>
                   ) : null}
@@ -215,12 +217,12 @@ export function PurchaseOrdersPage() {
                     </Button>
                   ) : null}
                   {canApprove && row.status === "confirmed" && row.lines.every((line) => (line.receivedQty ?? 0) === 0) ? (
-                    <Button size="slim" onClick={() => void unconfirmMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "unconfirm" })}>
                       {t("admin.orders.unconfirm")}
                     </Button>
                   ) : null}
                   {canApprove && (row.status === "confirmed" || row.status === "partial") ? (
-                    <Button size="slim" tone="critical" onClick={() => void closeMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" tone="critical" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "close" })}>
                       {t("admin.orders.close")}
                     </Button>
                   ) : null}
@@ -243,6 +245,37 @@ export function PurchaseOrdersPage() {
           </Box>
         ) : null}
       </Card>
+      <OrderActionConfirm
+        docNo={pending?.docNo ?? ""}
+        action={pending?.action ?? null}
+        side="purchase"
+        loading={
+          confirmMutation.isPending ||
+          cancelMutation.isPending ||
+          unconfirmMutation.isPending ||
+          closeMutation.isPending
+        }
+        onClose={() => setPending(null)}
+        onConfirm={() => void runPending()}
+      />
     </Page>
   );
+
+  async function runPending() {
+    if (!pending) return;
+    const run =
+      pending.action === "confirm"
+        ? confirmMutation.mutateAsync
+        : pending.action === "cancel"
+          ? cancelMutation.mutateAsync
+          : pending.action === "unconfirm"
+            ? unconfirmMutation.mutateAsync
+            : closeMutation.mutateAsync;
+    try {
+      await run(pending.id);
+      setPending(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+    }
+  }
 }

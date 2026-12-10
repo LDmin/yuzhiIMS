@@ -13,11 +13,12 @@ import {
   OrganizationIcon,
   ProductIcon,
 } from "@shopify/polaris-icons";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Outlet, RouterProvider, createBrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { adminHome, canEnterAdmin, clearSession, currentUser, getToken } from "./api";
+import { adminHome, canEnterAdmin, clearSession, currentUser, getToken, setSession } from "./api";
 import { queryClient } from "./query";
 import { useI18n } from "./i18n";
+import { fetchMe } from "./services/auth";
 import { AiPage } from "./pages/AiPage";
 import { CategoriesPage } from "./pages/CategoriesPage";
 import { CompanySetupPage } from "./pages/CompanySetupPage";
@@ -26,8 +27,13 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
 import { DocsPage } from "./pages/DocsPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
-import { FinancePage } from "./pages/FinancePage";
+import { JournalsPage } from "./pages/finance/JournalsPage";
+import { PayablesPage } from "./pages/finance/PayablesPage";
+import { PeriodsPage } from "./pages/finance/PeriodsPage";
+import { ReceivablesPage } from "./pages/finance/ReceivablesPage";
+import { ReportsPage } from "./pages/finance/ReportsPage";
 import { ItemDetailPage } from "./pages/ItemDetailPage";
+import { ItemProductPage } from "./pages/ItemProductPage";
 import { ItemsPage } from "./pages/ItemsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OrgDepartmentsPage } from "./pages/OrgDepartmentsPage";
@@ -54,8 +60,19 @@ function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
   const { locale, setLocale, t } = useI18n();
-  const user = currentUser();
+  const [user, setUser] = useState(() => currentUser());
   const [mobileNav, setMobileNav] = useState(false);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    void fetchMe()
+      .then((me) => {
+        setSession(token, me);
+        setUser(me);
+      })
+      .catch(() => undefined);
+  }, []);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const admin = Boolean(user?.canManageOrg);
@@ -84,6 +101,7 @@ function Shell() {
     admin || Boolean(user?.canInbound) || Boolean(user?.canOutbound) || Boolean(user?.canStocktake) || Boolean(user?.canTransfer);
   const canFinance = admin || Boolean(user?.canFinance);
   const canOrg = Boolean(user?.canManageOrg && user.companyId);
+  const canItems = Boolean(user?.canManageItems);
   const canDocuments = admin || Boolean(user?.canInbound) || Boolean(user?.canOutbound) || Boolean(user?.canAdjust);
   const canStocktake = admin || Boolean(user?.canStocktake);
   const canTransfer = admin || Boolean(user?.canTransfer) || Boolean(user?.canInbound) || Boolean(user?.canOutbound);
@@ -112,7 +130,7 @@ function Shell() {
 
   const productSubs = [
     { url: "/items", label: t("admin.menu.allItems"), onClick: () => go("/items") },
-    ...(admin
+    ...(canItems
       ? [{ url: "/categories", label: t("admin.menu.categories"), onClick: () => go("/categories") }]
       : []),
   ];
@@ -194,11 +212,18 @@ function Shell() {
         ...(canFinance
           ? [
               {
-                url: "/finance",
+                url: "/finance/receivables",
                 label: t("admin.menu.finance"),
                 icon: CashDollarIcon,
-                onClick: () => go("/finance"),
+                onClick: () => go("/finance/receivables"),
                 selected: inSection("/finance"),
+                subNavigationItems: [
+                  { url: "/finance/receivables", label: t("admin.menu.finance.receivables"), onClick: () => go("/finance/receivables") },
+                  { url: "/finance/payables", label: t("admin.menu.finance.payables"), onClick: () => go("/finance/payables") },
+                  { url: "/finance/journals", label: t("admin.menu.finance.journals"), onClick: () => go("/finance/journals") },
+                  { url: "/finance/reports", label: t("admin.menu.finance.reports"), onClick: () => go("/finance/reports") },
+                  { url: "/finance/periods", label: t("admin.menu.finance.periods"), onClick: () => go("/finance/periods") },
+                ],
               },
             ]
           : []),
@@ -362,6 +387,11 @@ function RequireCompanyAdmin(props: { children: ReactNode }) {
   return props.children;
 }
 
+function RequireItems(props: { children: ReactNode }) {
+  if (!currentUser()?.canManageItems) return <Navigate to={adminHome(currentUser())} replace />;
+  return props.children;
+}
+
 function RequireOrg(props: { children: ReactNode }) {
   const user = currentUser();
   if (user?.canManageOrg && user.companyId) return props.children;
@@ -414,6 +444,22 @@ const router = createBrowserRouter([
       { index: true, element: <Home /> },
       { path: "company/new", element: <CompanySetupPage /> },
       { path: "items", element: <ItemsPage /> },
+      {
+        path: "items/new",
+        element: (
+          <RequireItems>
+            <ItemProductPage />
+          </RequireItems>
+        ),
+      },
+      {
+        path: "items/products/:productId",
+        element: (
+          <RequireItems>
+            <ItemProductPage />
+          </RequireItems>
+        ),
+      },
       { path: "items/:id", element: <ItemDetailPage /> },
       {
         path: "documents",
@@ -536,11 +582,44 @@ const router = createBrowserRouter([
         ),
       },
       { path: "returns", element: <Navigate to="/sales-returns" replace /> },
+      { path: "finance", element: <Navigate to="/finance/receivables" replace /> },
       {
-        path: "finance",
+        path: "finance/receivables",
         element: (
           <RequirePerm anyOf={["canFinance"]}>
-            <FinancePage />
+            <ReceivablesPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "finance/payables",
+        element: (
+          <RequirePerm anyOf={["canFinance"]}>
+            <PayablesPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "finance/journals",
+        element: (
+          <RequirePerm anyOf={["canFinance"]}>
+            <JournalsPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "finance/reports",
+        element: (
+          <RequirePerm anyOf={["canFinance"]}>
+            <ReportsPage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "finance/periods",
+        element: (
+          <RequirePerm anyOf={["canFinance"]}>
+            <PeriodsPage />
           </RequirePerm>
         ),
       },
@@ -565,9 +644,9 @@ const router = createBrowserRouter([
       {
         path: "categories",
         element: (
-          <RequireCompanyAdmin>
+          <RequireItems>
             <CategoriesPage />
-          </RequireCompanyAdmin>
+          </RequireItems>
         ),
       },
       {

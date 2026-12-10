@@ -79,7 +79,8 @@ export class RolesGuard implements CanActivate {
             (perm === "adjust" && staff.canAdjust) ||
             (perm === "stocktake" && staff.canStocktake) ||
             (perm === "transfer" && staff.canTransfer) ||
-            (perm === "org" && staff.canManageOrg),
+            (perm === "org" && staff.canManageOrg) ||
+            (perm === "items" && staff.canManageItems),
         ),
     );
     if (!granted) throw new ForbiddenException("没有权限执行此操作");

@@ -49,7 +49,8 @@ type MemberPermKey =
   | "canFinance"
   | "canStocktake"
   | "canTransfer"
-  | "canManageOrg";
+  | "canManageOrg"
+  | "canManageItems";
 
 type MemberPerms = Record<MemberPermKey, boolean>;
 
@@ -92,6 +93,7 @@ export function UsersPage() {
     canStocktake: false,
     canTransfer: false,
     canManageOrg: false,
+    canManageItems: false,
   });
 
   useEffect(() => {
@@ -154,6 +156,7 @@ export function UsersPage() {
     { key: "canFinance", label: t("admin.users.col.finance") },
     { key: "canStocktake", label: t("admin.org.perm.stocktake") },
     { key: "canTransfer", label: t("admin.org.perm.transfer") },
+    { key: "canManageItems", label: t("admin.org.perm.items") },
     { key: "canManageOrg", label: t("admin.org.perm.org") },
   ];
 
@@ -226,6 +229,7 @@ export function UsersPage() {
       canStocktake: row.canStocktake,
       canTransfer: row.canTransfer,
       canManageOrg: row.canManageOrg,
+      canManageItems: row.canManageItems,
     });
     setEditOpen(true);
   }

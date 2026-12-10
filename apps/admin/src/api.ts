@@ -19,6 +19,7 @@ export interface SessionUser {
   canStocktake?: boolean;
   canTransfer?: boolean;
   canManageOrg?: boolean;
+  canManageItems?: boolean;
   companyId?: string | null;
   companyName?: string | null;
   companyExpiresAt?: string | null;
@@ -52,6 +53,7 @@ export function canEnterAdmin(user: SessionUser | null | undefined) {
         user.canStocktake ||
         user.canTransfer ||
         user.canManageOrg ||
+        user.canManageItems ||
         user.canApprovePurchase ||
         user.canApproveSales ||
         user.canApprove ||

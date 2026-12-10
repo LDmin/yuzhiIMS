@@ -323,6 +323,8 @@ model CompanyMember {
   canStocktake        Boolean           @default(false) @map("can_stocktake")
   canTransfer         Boolean           @default(false) @map("can_transfer")
   canManageOrg        Boolean           @default(false) @map("can_manage_org")
+  /// 商品主数据：新建商品、改资料、上下架、维护分类。
+  canManageItems      Boolean           @default(false) @map("can_manage_items")
   company             Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   department          Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)

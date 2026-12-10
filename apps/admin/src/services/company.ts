@@ -34,6 +34,7 @@ export interface MemberPerms {
   canStocktake: boolean;
   canTransfer: boolean;
   canManageOrg: boolean;
+  canManageItems: boolean;
 }
 
 export interface MemberRow extends MemberPerms {

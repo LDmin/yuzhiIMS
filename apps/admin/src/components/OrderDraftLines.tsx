@@ -117,6 +117,7 @@ export function OrderDraftLines(props: {
     if (!code) {
       return {
         onHand: item.onHand,
+        available: item.available,
         inTransit: item.inTransit,
         gap: item.gap,
         suggestedQty: item.suggestedQty,
@@ -127,6 +128,7 @@ export function OrderDraftLines(props: {
     if (wh) {
       return {
         onHand: wh.onHand,
+        available: wh.available,
         inTransit: wh.inTransit,
         gap: wh.gap,
         suggestedQty: wh.suggestedQty,
@@ -134,12 +136,13 @@ export function OrderDraftLines(props: {
       };
     }
     const onHand = 0;
+    const available = 0;
     const inTransit = 0;
     const rop = item.snapshot?.reorderPoint;
     const gap = rop != null ? Math.max(0, rop - onHand - inTransit) : null;
     const eoq = item.snapshot?.eoq;
     const suggestedQty = gap != null && eoq != null ? (gap > 0 ? Math.ceil(Math.max(gap, eoq)) : 0) : null;
-    return { onHand, inTransit, gap, suggestedQty, leadTimeDemand };
+    return { onHand, available, inTransit, gap, suggestedQty, leadTimeDemand };
   }
 
   function updateLine(index: number, patch: Partial<OrderDraftLine>) {
@@ -246,6 +249,7 @@ export function OrderDraftLines(props: {
               <Text as="p" tone="subdued" variant="bodySm">
                 {t("admin.orders.stockHint", {
                   onHand: qty(stock.onHand, 0),
+                  available: qty(stock.available, 0),
                   inTransit: qty(stock.inTransit, 0),
                   gap: qty(stock.gap, 0),
                   forecast: qty(stock.leadTimeDemand, 0),

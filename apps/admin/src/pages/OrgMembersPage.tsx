@@ -40,6 +40,7 @@ const EMPTY_PERMS: MemberPerms = {
   canStocktake: false,
   canTransfer: false,
   canManageOrg: false,
+  canManageItems: false,
 };
 
 type DeptNode = DepartmentRow & { children: DeptNode[] };
@@ -157,6 +158,7 @@ export function OrgMembersPage() {
     { key: "canFinance", label: t("admin.users.col.finance") },
     { key: "canStocktake", label: t("admin.org.perm.stocktake") },
     { key: "canTransfer", label: t("admin.org.perm.transfer") },
+    { key: "canManageItems", label: t("admin.org.perm.items") },
     { key: "canManageOrg", label: t("admin.org.perm.org") },
   ];
 
@@ -195,6 +197,7 @@ export function OrgMembersPage() {
       canStocktake: row.canStocktake,
       canTransfer: row.canTransfer,
       canManageOrg: row.canManageOrg,
+      canManageItems: row.canManageItems,
     });
     setMemberOpen(true);
   }
@@ -260,7 +263,7 @@ export function OrgMembersPage() {
                     {" · "}
                     {row.warehouseIds.length
                       ? t("admin.org.warehousesLimited", { count: String(row.warehouseIds.length) })
-                      : t("admin.org.warehousesAll")}
+                      : t("admin.org.warehousesNone")}
                   </Text>
                 </BlockStack>
                 <InlineStack gap="200">
@@ -322,9 +325,6 @@ export function OrgMembersPage() {
             <Select label={t("admin.org.department")} options={departmentOptions} value={departmentId} onChange={setDepartmentId} />
             <Text as="p" variant="bodyMd">
               {t("admin.org.warehouses")}
-            </Text>
-            <Text as="p" tone="subdued">
-              {t("admin.org.warehousesHint")}
             </Text>
             <InlineStack gap="200" wrap>
               {warehouses.map((wh) => (

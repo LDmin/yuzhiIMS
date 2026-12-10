@@ -49,6 +49,7 @@ type MembershipRecord = {
   canStocktake: boolean;
   canTransfer: boolean;
   canManageOrg: boolean;
+  canManageItems: boolean;
   warehouses: Array<{ warehouseId: string }>;
   company: { id: string; name: string; enabled: boolean; expiresAt: Date };
 };
@@ -82,6 +83,7 @@ export function presentUser(user: UserRecord, membership?: MembershipRecord | nu
     canStocktake: platform ? false : allow(Boolean(membership?.canStocktake)),
     canTransfer: platform ? false : allow(Boolean(membership?.canTransfer)),
     canManageOrg: platform ? false : companyAdmin || Boolean(membership?.canManageOrg),
+    canManageItems: platform ? false : companyAdmin || Boolean(membership?.canManageItems),
     companyId: membership?.company.id ?? null,
     companyName: membership?.company.name ?? null,
     companyExpiresAt: membership?.company.expiresAt.toISOString() ?? null,

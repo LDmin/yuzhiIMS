@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   EmptySearchResult,
-  FormLayout,
   IndexFilters,
   IndexFiltersMode,
   IndexTable,
@@ -21,8 +20,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { currentUser } from "../api";
-import { LocationCascadePicker } from "../components/LocationCascadePicker";
+import { currentUser, qty } from "../api";
+import { OrderActionConfirm, type OrderAction } from "../components/OrderActionConfirm";
 import { OrderLinesPreview } from "../components/OrderLinesPreview";
 import { useI18n } from "../i18n";
 import { orderStatusLabel } from "../orderStatus";
@@ -33,7 +32,7 @@ import {
   confirmSalesOrder,
   getSalesPicks,
   listSalesOrders,
-  listWarehouseLocations,
+  listWarehouseStockByLocation,
   rebuildSalesPicks,
   shipSalesOrder,
   unconfirmSalesOrder,
@@ -43,8 +42,9 @@ import {
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
-type PartialQty = Record<string, string>;
-type PartialLoc = Record<string, string>;
+/** lineId -> locationId -> qty string */
+type ShipAlloc = Record<string, Record<string, string>>;
+type LocStock = { locationId: string; locationCode: string; onHand: number };
 type SoSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc";
 type SoStatusTab = "all" | "draft" | "confirmed" | "partial" | "shipped" | "closed" | "cancelled";
 
@@ -76,13 +76,10 @@ export function SalesOrdersPage() {
   const [shipOrder, setShipOrder] = useState<SalesOrderRow | null>(null);
   const [pickOrder, setPickOrder] = useState<SalesOrderRow | null>(null);
   const [picks, setPicks] = useState<PickListRow | null>(null);
-  const [partialQty, setPartialQty] = useState<PartialQty>({});
-  const [partialLoc, setPartialLoc] = useState<PartialLoc>({});
-  const shipLocations = useQuery({
-    queryKey: queryKeys.warehouseLocations(shipOrder?.warehouse.id ?? ""),
-    queryFn: () => listWarehouseLocations(shipOrder!.warehouse.id),
-    enabled: Boolean(shipOrder?.warehouse.id),
-  });
+  const [shipStocks, setShipStocks] = useState<Record<string, LocStock[]>>({});
+  const [shipAlloc, setShipAlloc] = useState<ShipAlloc>({});
+  const [shipLoading, setShipLoading] = useState(false);
+  const [pending, setPending] = useState<{ id: string; docNo: string; action: OrderAction } | null>(null);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.salesOrders });
@@ -103,7 +100,52 @@ export function SalesOrdersPage() {
     }) => shipSalesOrder(id, shipLines),
     onSuccess: refresh,
   });
-  const shipLocationRows = shipLocations.data ?? [];
+
+  function closeShipModal() {
+    setShipOrder(null);
+    setShipStocks({});
+    setShipAlloc({});
+    setShipLoading(false);
+  }
+
+  async function openShipModal(row: SalesOrderRow) {
+    const lines = row.lines ?? [];
+    if (!row.warehouse?.id || !lines.length) {
+      toast.error(t("admin.orders.validation.lines"));
+      return;
+    }
+    setShipOrder(row);
+    setShipStocks({});
+    setShipAlloc({});
+    setShipLoading(true);
+    try {
+      const entries = await Promise.all(
+        lines.map(async (line) => {
+          const stocks = (await listWarehouseStockByLocation(row.warehouse.id, line.sku))
+            .filter((loc) => loc.onHand > 0)
+            .sort((a, b) => b.onHand - a.onHand || a.locationCode.localeCompare(b.locationCode))
+            .map((loc) => ({
+              locationId: loc.locationId,
+              locationCode: loc.locationCode,
+              onHand: loc.onHand,
+            }));
+          return [line.id, stocks] as const;
+        }),
+      );
+      const nextStocks = Object.fromEntries(entries);
+      const nextAlloc: ShipAlloc = {};
+      for (const line of lines) {
+        nextAlloc[line.id] = allocateShipQty(line.openQty, nextStocks[line.id] ?? []);
+      }
+      setShipStocks(nextStocks);
+      setShipAlloc(nextAlloc);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.loadFailed"));
+      setShipOrder(null);
+    } finally {
+      setShipLoading(false);
+    }
+  }
 
   const tabs: TabProps[] = useMemo(
     () =>
@@ -161,26 +203,59 @@ export function SalesOrdersPage() {
 
   async function submitShip() {
     if (!shipOrder) return;
-    const defaultLoc = shipLocationRows[0]?.id;
-    const partial = shipOrder.lines
-      .map((line) => ({
-        lineId: line.id,
-        qty: Number(partialQty[line.id] ?? "0"),
-        locationId: partialLoc[line.id] || defaultLoc,
-      }))
-      .filter((line) => line.qty > 0);
+    const partial: Array<{ lineId: string; qty: number; locationId: string }> = [];
+    for (const line of shipOrder.lines) {
+      const locs = shipStocks[line.id] ?? [];
+      const alloc = shipAlloc[line.id] ?? {};
+      let sum = 0;
+      for (const loc of locs) {
+        const value = Number(alloc[loc.locationId] ?? "0");
+        if (!(value > 0)) continue;
+        if (value > loc.onHand + 1e-9) {
+          toast.error(t("admin.orders.shipQtyExceedsLoc"));
+          return;
+        }
+        sum += value;
+        partial.push({ lineId: line.id, qty: value, locationId: loc.locationId });
+      }
+      if (sum > line.openQty + 1e-9) {
+        toast.error(t("admin.orders.shipQtyExceedsOpen"));
+        return;
+      }
+    }
+    if (!partial.length) {
+      toast.error(t("admin.orders.validation.lines"));
+      return;
+    }
     try {
-      await shipMutation.mutateAsync({ id: shipOrder.id, lines: partial.length ? partial : undefined });
-      setShipOrder(null);
-      setPartialQty({});
-      setPartialLoc({});
+      await shipMutation.mutateAsync({ id: shipOrder.id, lines: partial });
+      closeShipModal();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
     }
   }
 
+  function setLocQty(lineId: string, locationId: string, onHand: number, openQty: number, raw: string) {
+    setShipAlloc((prev) => {
+      const currentLine = { ...(prev[lineId] ?? {}) };
+      const others = Object.entries(currentLine)
+        .filter(([id]) => id !== locationId)
+        .reduce((sum, [, value]) => sum + (Number(value) || 0), 0);
+      const maxForLoc = Math.max(0, Math.min(onHand, openQty - others));
+      const n = Number(raw);
+      let next = raw;
+      if (Number.isFinite(n) && n > 0) {
+        next = String(Math.min(n, maxForLoc));
+      } else if (raw.trim() !== "" && Number.isFinite(n) && n <= 0) {
+        next = "0";
+      }
+      currentLine[locationId] = next;
+      return { ...prev, [lineId]: currentLine };
+    });
+  }
+
   async function shipByPick() {
-    if (!pickOrder || !picks?.lines.length) return;
+    if (!pickOrder || !(picks?.lines?.length)) return;
     try {
       for (const line of picks.lines) {
         await shipMutation.mutateAsync({
@@ -190,6 +265,24 @@ export function SalesOrdersPage() {
       }
       setPickOrder(null);
       setPicks(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+    }
+  }
+
+  async function runPending() {
+    if (!pending) return;
+    const run =
+      pending.action === "confirm"
+        ? confirmMutation.mutateAsync
+        : pending.action === "cancel"
+          ? cancelMutation.mutateAsync
+          : pending.action === "unconfirm"
+            ? unconfirmMutation.mutateAsync
+            : closeMutation.mutateAsync;
+    try {
+      await run(pending.id);
+      setPending(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
     }
@@ -262,7 +355,7 @@ export function SalesOrdersPage() {
               <IndexTable.Cell>{orderStatusLabel(t, row.status)}</IndexTable.Cell>
               <IndexTable.Cell>
                 <OrderLinesPreview
-                  lines={row.lines.map((line) => ({
+                  lines={(row.lines ?? []).map((line) => ({
                     id: line.id,
                     text: `${line.sku} ${line.shippedQty ?? 0}/${line.qty}`,
                   }))}
@@ -271,12 +364,12 @@ export function SalesOrdersPage() {
               <IndexTable.Cell>
                 <InlineStack gap="200">
                   {canApprove && row.status === "draft" ? (
-                    <Button size="slim" onClick={() => void confirmMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "confirm" })}>
                       {t("admin.orders.confirm")}
                     </Button>
                   ) : null}
                   {canSales && row.status === "draft" ? (
-                    <Button size="slim" tone="critical" onClick={() => void cancelMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" tone="critical" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "cancel" })}>
                       {t("admin.orders.cancel")}
                     </Button>
                   ) : null}
@@ -286,7 +379,7 @@ export function SalesOrdersPage() {
                       onClick={() => {
                         setPickOrder(row);
                         void getSalesPicks(row.id)
-                          .then((result) => setPicks(result))
+                          .then((result) => setPicks(result?.lines ? result : { id: "", status: "open", salesOrderId: row.id, lines: [] }))
                           .catch((e: unknown) => toast.error(e instanceof Error ? e.message : t("common.loadFailed")));
                       }}
                     >
@@ -294,24 +387,17 @@ export function SalesOrdersPage() {
                     </Button>
                   ) : null}
                   {canShip && (row.status === "confirmed" || row.status === "partial") ? (
-                    <Button
-                      size="slim"
-                      onClick={() => {
-                        setShipOrder(row);
-                        setPartialQty(Object.fromEntries(row.lines.map((line) => [line.id, String(line.openQty)])));
-                        setPartialLoc({});
-                      }}
-                    >
+                    <Button size="slim" onClick={() => void openShipModal(row)}>
                       {t("admin.orders.ship")}
                     </Button>
                   ) : null}
-                  {canApprove && row.status === "confirmed" && row.lines.every((line) => (line.shippedQty ?? 0) === 0) ? (
-                    <Button size="slim" onClick={() => void unconfirmMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                  {canApprove && row.status === "confirmed" && (row.lines ?? []).every((line) => (line.shippedQty ?? 0) === 0) ? (
+                    <Button size="slim" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "unconfirm" })}>
                       {t("admin.orders.unconfirm")}
                     </Button>
                   ) : null}
                   {canApprove && (row.status === "confirmed" || row.status === "partial") ? (
-                    <Button size="slim" tone="critical" onClick={() => void closeMutation.mutateAsync(row.id).catch((e) => toast.error(String(e.message)))}>
+                    <Button size="slim" tone="critical" onClick={() => setPending({ id: row.id, docNo: row.docNo, action: "close" })}>
                       {t("admin.orders.close")}
                     </Button>
                   ) : null}
@@ -337,48 +423,79 @@ export function SalesOrdersPage() {
 
       <Modal
         open={Boolean(shipOrder)}
-        onClose={() => {
-          setShipOrder(null);
-          setPartialQty({});
-          setPartialLoc({});
-        }}
+        onClose={closeShipModal}
         title={t("admin.orders.shipPartial")}
-        primaryAction={{ content: t("admin.orders.ship"), onAction: () => void submitShip(), loading: shipMutation.isPending }}
-        secondaryActions={[
-          {
-            content: t("common.cancel"),
-            onAction: () => {
-              setShipOrder(null);
-              setPartialQty({});
-              setPartialLoc({});
-            },
-          },
-        ]}
+        primaryAction={{
+          content: t("admin.orders.ship"),
+          onAction: () => void submitShip(),
+          loading: shipMutation.isPending || shipLoading,
+          disabled: shipLoading,
+        }}
+        secondaryActions={[{ content: t("common.cancel"), onAction: closeShipModal }]}
       >
         <Modal.Section>
-          <FormLayout>
+          <BlockStack gap="400">
             {shipOrder ? (
               <Text as="p" tone="subdued">
                 {t("admin.orders.warehouse")}：{shipOrder.warehouse.code} {shipOrder.warehouse.name}
               </Text>
             ) : null}
-            {(shipOrder?.lines ?? []).map((line) => (
-              <BlockStack key={line.id} gap="200">
-                <TextField
-                  label={`${line.sku} ${line.name}（未发 ${line.openQty}）`}
-                  value={partialQty[line.id] ?? "0"}
-                  onChange={(value) => setPartialQty((prev) => ({ ...prev, [line.id]: value }))}
-                  autoComplete="off"
-                />
-                <LocationCascadePicker
-                  t={t}
-                  locations={shipLocationRows}
-                  locationId={partialLoc[line.id] || ""}
-                  onChange={(value) => setPartialLoc((prev) => ({ ...prev, [line.id]: value }))}
-                />
-              </BlockStack>
-            ))}
-          </FormLayout>
+            {shipLoading ? <Text as="p">{t("common.loading")}</Text> : null}
+            {!shipLoading
+              ? (shipOrder?.lines ?? []).map((line) => {
+                  const locs = shipStocks[line.id] ?? [];
+                  const alloc = shipAlloc[line.id] ?? {};
+                  const sum = locs.reduce((total, loc) => total + (Number(alloc[loc.locationId] ?? "0") || 0), 0);
+                  return (
+                    <BlockStack key={line.id} gap="200">
+                      <InlineStack align="space-between" gap="200" wrap>
+                        <Text as="p" fontWeight="semibold">
+                          {line.sku} {line.name}（未发 {qty(line.openQty, 0)}）
+                        </Text>
+                        <Text as="p" tone={sum > line.openQty + 1e-9 ? "critical" : "subdued"}>
+                          {t("admin.orders.shipAllocTotal", {
+                            sum: qty(sum, 0),
+                            open: qty(line.openQty, 0),
+                          })}
+                        </Text>
+                      </InlineStack>
+                      {locs.length ? (
+                        locs.map((loc) => (
+                          <InlineStack key={loc.locationId} gap="300" wrap={false} blockAlign="center">
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <Text as="p" variant="bodyMd">
+                                {loc.locationCode}
+                              </Text>
+                              <Text as="p" tone="subdued" variant="bodySm">
+                                {t("admin.orders.shipLocOnHand", { n: qty(loc.onHand, 0) })}
+                              </Text>
+                            </div>
+                            <div style={{ width: 120 }}>
+                              <TextField
+                                label={t("admin.orders.shipLocQty")}
+                                labelHidden
+                                type="number"
+                                min={0}
+                                max={loc.onHand}
+                                step={1}
+                                inputMode="numeric"
+                                value={alloc[loc.locationId] ?? "0"}
+                                onChange={(value) => setLocQty(line.id, loc.locationId, loc.onHand, line.openQty, value)}
+                                autoComplete="off"
+                              />
+                            </div>
+                          </InlineStack>
+                        ))
+                      ) : (
+                        <Text as="p" tone="critical">
+                          {t("admin.orders.shipNoLocationStock")}
+                        </Text>
+                      )}
+                    </BlockStack>
+                  );
+                })
+              : null}
+          </BlockStack>
         </Modal.Section>
       </Modal>
 
@@ -391,7 +508,7 @@ export function SalesOrdersPage() {
         title={t("admin.orders.picks")}
         primaryAction={{
           content: t("admin.orders.shipByPick"),
-          disabled: !picks?.lines.length || pickOrder?.status === "partial",
+          disabled: !(picks?.lines?.length) || pickOrder?.status === "partial",
           loading: shipMutation.isPending,
           onAction: () => void shipByPick(),
         }}
@@ -401,7 +518,9 @@ export function SalesOrdersPage() {
             onAction: () => {
               if (!pickOrder) return;
               void rebuildSalesPicks(pickOrder.id)
-                .then((result) => setPicks(result))
+                .then((result) =>
+                  setPicks(result?.lines ? result : { id: "", status: "open", salesOrderId: pickOrder.id, lines: [] }),
+                )
                 .catch((error: unknown) => toast.error(error instanceof Error ? error.message : t("common.saveFailed")));
             },
           },
@@ -413,9 +532,34 @@ export function SalesOrdersPage() {
               {line.sku} · {line.locationCode} · {line.qty}
             </Text>
           ))}
-          {!picks?.lines.length ? <Text as="p">{t("common.noData")}</Text> : null}
+          {!(picks?.lines?.length) ? <Text as="p">{t("common.noData")}</Text> : null}
         </Modal.Section>
       </Modal>
+      <OrderActionConfirm
+        docNo={pending?.docNo ?? ""}
+        action={pending?.action ?? null}
+        side="sales"
+        loading={
+          confirmMutation.isPending ||
+          cancelMutation.isPending ||
+          unconfirmMutation.isPending ||
+          closeMutation.isPending
+        }
+        onClose={() => setPending(null)}
+        onConfirm={() => void runPending()}
+      />
     </Page>
   );
+}
+
+/** 按库位现存从多到少分摊未发数量（与拣货建议同策略）。 */
+function allocateShipQty(need: number, locations: LocStock[]) {
+  let remaining = Math.max(0, need);
+  const out: Record<string, string> = {};
+  for (const loc of locations) {
+    const take = Math.min(remaining, Math.max(0, loc.onHand));
+    out[loc.locationId] = take > 0 ? String(take) : "0";
+    remaining -= take;
+  }
+  return out;
 }

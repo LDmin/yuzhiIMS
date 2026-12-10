@@ -12,6 +12,7 @@ import {
   FormLayout,
   InlineGrid,
   InlineStack,
+  Modal,
   Page,
   Select,
   Text,
@@ -30,7 +31,8 @@ import {
   addItemImage,
   deleteItemImage,
   getItem,
-  updateItemCategory,
+  setItemListing,
+  updateItem,
   updateItemMetadata,
   updateItemPolicy,
   type ItemMetadataValue,
@@ -85,7 +87,8 @@ export function ItemDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { t, locale } = useI18n();
-  const admin = Boolean(currentUser()?.canManageOrg);
+  const canItems = Boolean(currentUser()?.canManageItems);
+  const canPlan = Boolean(currentUser()?.canManageOrg);
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: queryKeys.items.detail(id),
@@ -100,15 +103,27 @@ export function ItemDetailPage() {
   const categories = groupsQuery.data ?? [];
   useLoadError(detailQuery.error, detailQuery.errorUpdatedAt, t("common.loadFailed"));
   const [policy, setPolicy] = useState<PolicyForm | null>(null);
+  const [skuCode, setSkuCode] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [abcClass, setAbcClass] = useState("B");
+  const [unitCost, setUnitCost] = useState("");
   const [categoryGroupId, setCategoryGroupId] = useState("");
   const [metadataValues, setMetadataValues] = useState<Record<string, string | boolean>>({});
   const [uploading, setUploading] = useState(false);
+  const [listingOpen, setListingOpen] = useState(false);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.items.detail(id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.items.all });
   };
-  const categoryMutation = useMutation({
-    mutationFn: () => updateItemCategory(id, categoryGroupId || null),
+  const basicsMutation = useMutation({
+    mutationFn: () =>
+      updateItem(id, {
+        sku: skuCode.trim(),
+        name: itemName.trim(),
+        abcClass,
+        unitCost: Number(unitCost),
+        categoryGroupId: categoryGroupId || null,
+      }),
     onSuccess: refresh,
   });
   const policyMutation = useMutation({
@@ -126,9 +141,17 @@ export function ItemDetailPage() {
     mutationFn: (imageId: string) => deleteItemImage(id, imageId),
     onSuccess: refresh,
   });
+  const listingMutation = useMutation({
+    mutationFn: (status: "active" | "discontinued") => setItemListing(id, status),
+    onSuccess: refresh,
+  });
 
   useEffect(() => {
     if (!item) return;
+    setSkuCode(item.sku);
+    setItemName(item.name);
+    setAbcClass(item.abcClass);
+    setUnitCost(String(item.unitCost));
     setCategoryGroupId(item.category?.id ?? "");
     const nextPolicy = item.policy;
     if (nextPolicy) {
@@ -191,10 +214,18 @@ export function ItemDetailPage() {
     },
   ];
 
-  async function saveCategory() {
+  async function saveBasics() {
+    if (!skuCode.trim() || !itemName.trim()) {
+      toast.error(t("admin.items.skuRequired"));
+      return;
+    }
+    if (!(Number(unitCost) >= 0)) {
+      toast.error(t("admin.items.unitCostInvalid"));
+      return;
+    }
     try {
-      await categoryMutation.mutateAsync();
-      toast.success(t("admin.items.categorySaved"));
+      await basicsMutation.mutateAsync();
+      toast.success(t("admin.items.saved"));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
     }
@@ -241,7 +272,7 @@ export function ItemDetailPage() {
   }
 
   async function onDropZoneDrop(_dropFiles: File[], acceptedFiles: File[]) {
-    if (!admin || !acceptedFiles.length) return;
+    if (!canItems || !acceptedFiles.length) return;
     setUploading(true);
     try {
       for (const file of acceptedFiles) {
@@ -261,11 +292,32 @@ export function ItemDetailPage() {
       subtitle={item.product ? `${item.product.code} · ${item.product.name}` : undefined}
       backAction={{ url: "/items" }}
       titleMetadata={
-        item.belowReorder ? (
-          <Badge tone="warning">{t("common.status.belowReorder")}</Badge>
-        ) : (
-          <Badge tone="success">{t("admin.item.status.ok")}</Badge>
-        )
+        <InlineStack gap="200">
+          {item.status === "active" ? (
+            <Badge tone="success">{t("admin.items.status.listed")}</Badge>
+          ) : (
+            <Badge>{t("admin.items.status.unlisted")}</Badge>
+          )}
+          {item.belowReorder ? (
+            <Badge tone="warning">{t("common.status.belowReorder")}</Badge>
+          ) : (
+            <Badge tone="success">{t("admin.item.status.ok")}</Badge>
+          )}
+        </InlineStack>
+      }
+      secondaryActions={
+        canItems
+          ? [
+              ...(item.product
+                ? [{ content: t("admin.items.editTitle"), onAction: () => navigate(`/items/products/${item.product!.id}`) }]
+                : []),
+              {
+                content: item.status === "active" ? t("admin.items.action.unlist") : t("admin.items.action.list"),
+                destructive: item.status === "active",
+                onAction: () => setListingOpen(true),
+              },
+            ]
+          : undefined
       }
     >
       <BlockStack gap="400">
@@ -359,17 +411,20 @@ export function ItemDetailPage() {
           </BlockStack>
         </Card>
 
-        {admin ? (
+        {canItems ? (
           <Card>
             <BlockStack gap="300">
               <Text as="h2" variant="headingSm">
-                {t("admin.items.category")}
+                {t("admin.items.basic")}
               </Text>
-              <InlineStack gap="300" blockAlign="end" wrap>
-                <div style={{ minWidth: 240, flex: 1 }}>
+              <FormLayout>
+                <FormLayout.Group>
+                  <TextField label={t("common.col.sku")} value={skuCode} onChange={setSkuCode} autoComplete="off" />
+                  <TextField label={t("common.col.name")} value={itemName} onChange={setItemName} autoComplete="off" />
+                </FormLayout.Group>
+                <FormLayout.Group>
                   <Select
                     label={t("admin.items.category")}
-                    labelHidden
                     options={[
                       { label: t("admin.items.categoryNone"), value: "" },
                       ...categories.map((row) => ({ label: `${row.name} (${row.code})`, value: row.id })),
@@ -377,13 +432,23 @@ export function ItemDetailPage() {
                     value={categoryGroupId}
                     onChange={setCategoryGroupId}
                   />
-                </div>
-                <Button
-                  variant="primary"
-                  loading={categoryMutation.isPending}
-                  disabled={categoryGroupId === (item.category?.id ?? "")}
-                  onClick={() => void saveCategory()}
-                >
+                  <Select
+                    label={t("common.col.abc")}
+                    options={["A", "B", "C"].map((value) => ({ value, label: value }))}
+                    value={abcClass}
+                    onChange={setAbcClass}
+                  />
+                  <TextField
+                    label={t("admin.items.unitCost")}
+                    type="number"
+                    value={unitCost}
+                    onChange={setUnitCost}
+                    autoComplete="off"
+                  />
+                </FormLayout.Group>
+              </FormLayout>
+              <InlineStack align="end">
+                <Button variant="primary" loading={basicsMutation.isPending} onClick={() => void saveBasics()}>
                   {t("common.save")}
                 </Button>
               </InlineStack>
@@ -405,7 +470,7 @@ export function ItemDetailPage() {
                     }
                     options={FORECAST_METHODS.map((value) => ({ value, label: forecastMethodLabel(value, locale) }))}
                     value={policy.forecastMethod}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, forecastMethod: value as ForecastMethod })}
                   />
                   <Select
@@ -415,14 +480,14 @@ export function ItemDetailPage() {
                       { value: "month", label: t("admin.item.policy.month") },
                     ]}
                     value={policy.forecastInterval}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, forecastInterval: value as "week" | "month" })}
                   />
                   <TextField
                     label={<FieldLabel text={t("admin.item.policy.serviceLevel")} hint={t("admin.item.hint.serviceLevel")} />}
                     type="number"
                     value={policy.serviceLevel}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, serviceLevel: value })}
                     autoComplete="off"
                   />
@@ -430,7 +495,7 @@ export function ItemDetailPage() {
                     label={<FieldLabel text={t("admin.item.policy.leadTimeDays")} hint={t("admin.item.hint.leadTimeDays")} />}
                     type="number"
                     value={policy.leadTimeDays}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, leadTimeDays: value })}
                     autoComplete="off"
                   />
@@ -440,7 +505,7 @@ export function ItemDetailPage() {
                     label={<FieldLabel text={t("admin.item.policy.orderCycleDays")} hint={t("admin.item.hint.orderCycleDays")} />}
                     type="number"
                     value={policy.orderCycleDays}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, orderCycleDays: value })}
                     autoComplete="off"
                   />
@@ -448,7 +513,7 @@ export function ItemDetailPage() {
                     label={<FieldLabel text={t("admin.item.policy.alpha")} hint={t("admin.item.hint.alpha")} />}
                     type="number"
                     value={policy.alpha}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, alpha: value })}
                     autoComplete="off"
                   />
@@ -456,7 +521,7 @@ export function ItemDetailPage() {
                     label={<FieldLabel text={t("admin.item.policy.beta")} hint={t("admin.item.hint.beta")} />}
                     type="number"
                     value={policy.beta}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, beta: value })}
                     autoComplete="off"
                   />
@@ -464,7 +529,7 @@ export function ItemDetailPage() {
                     label={<FieldLabel text={t("admin.item.policy.moveWindow")} hint={t("admin.item.hint.moveWindow")} />}
                     type="number"
                     value={policy.movingWindow}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, movingWindow: value })}
                     autoComplete="off"
                   />
@@ -474,7 +539,7 @@ export function ItemDetailPage() {
                     label={<FieldLabel text={t("admin.item.policy.orderCost")} hint={t("admin.item.hint.orderCost")} />}
                     type="number"
                     value={policy.orderCost}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, orderCost: value })}
                     autoComplete="off"
                   />
@@ -484,12 +549,12 @@ export function ItemDetailPage() {
                     }
                     type="number"
                     value={policy.carryingCostRate}
-                    disabled={!admin}
+                    disabled={!canPlan}
                     onChange={(value) => setPolicy({ ...policy, carryingCostRate: value })}
                     autoComplete="off"
                   />
                 </FormLayout.Group>
-                {admin ? (
+                {canPlan ? (
                   <InlineStack>
                     <Button variant="primary" loading={policyMutation.isPending} onClick={() => void savePolicy()}>
                       {t("admin.item.policy.submit")}
@@ -508,7 +573,7 @@ export function ItemDetailPage() {
             <Text as="h2" variant="headingSm">
               {t("admin.item.images.title")}
             </Text>
-            {admin ? (
+            {canItems ? (
               <DropZone
                 accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
                 type="image"
@@ -525,7 +590,7 @@ export function ItemDetailPage() {
                   <a href={image.url} target="_blank" rel="noreferrer">
                     <img src={image.url} alt={item.name} width={160} height={100} style={{ objectFit: "cover", borderRadius: 8 }} />
                   </a>
-                  {admin ? (
+                  {canItems ? (
                     <Button
                       variant="plain"
                       tone="critical"
@@ -550,7 +615,7 @@ export function ItemDetailPage() {
               <Text as="h2" variant="headingSm">
                 {t("admin.item.metadata.title")}
               </Text>
-              {admin && item.metadata.length > 0 ? (
+              {canItems && item.metadata.length > 0 ? (
                 <Button variant="primary" loading={metadataMutation.isPending} onClick={() => void saveMetadata()}>
                   {t("admin.item.metadata.save")}
                 </Button>
@@ -567,7 +632,7 @@ export function ItemDetailPage() {
                     <MetadataControl
                       key={field.code}
                       field={field}
-                      disabled={!admin}
+                      disabled={!canItems}
                       value={metadataValues[field.code]}
                       onChange={(value) => setMetadataValues((current) => ({ ...current, [field.code]: value }))}
                     />
@@ -688,6 +753,41 @@ export function ItemDetailPage() {
           </IndexTable>
         </Card>
       </BlockStack>
+      <Modal
+        open={listingOpen}
+        onClose={() => {
+          if (!listingMutation.isPending) setListingOpen(false);
+        }}
+        title={item.status === "active" ? t("admin.items.listing.unlistTitle") : t("admin.items.listing.listTitle")}
+        primaryAction={{
+          content: item.status === "active" ? t("admin.items.action.unlist") : t("admin.items.action.list"),
+          destructive: item.status === "active",
+          loading: listingMutation.isPending,
+          onAction: () => {
+            const next = item.status === "active" ? "discontinued" : "active";
+            void listingMutation
+              .mutateAsync(next)
+              .then(() => {
+                toast.success(next === "active" ? t("admin.items.listing.doneList") : t("admin.items.listing.doneUnlist"));
+                setListingOpen(false);
+              })
+              .catch((error: unknown) => {
+                toast.error(error instanceof Error ? error.message : t("admin.items.listing.failed"));
+              });
+          },
+        }}
+        secondaryActions={[
+          { content: t("common.cancel"), disabled: listingMutation.isPending, onAction: () => setListingOpen(false) },
+        ]}
+      >
+        <Modal.Section>
+          <Text as="p">
+            {item.status === "active"
+              ? t("admin.items.listing.unlistSku", { sku: item.sku })
+              : t("admin.items.listing.listSku", { sku: item.sku })}
+          </Text>
+        </Modal.Section>
+      </Modal>
     </Page>
   );
 }

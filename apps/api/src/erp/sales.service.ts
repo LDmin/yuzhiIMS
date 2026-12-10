@@ -97,6 +97,7 @@ export class SalesService {
         if (!Number.isFinite(line.qty) || line.qty <= 0) throw new BadRequestException("数量必须大于 0");
         const item = await tx.item.findUnique({ where: { companyId_sku: { companyId, sku: line.sku } } });
         if (!item) throw new NotFoundException(`物料不存在：${line.sku}`);
+        if (item.status !== "active") throw new BadRequestException(`物料已下架，不能销售：${line.sku}`);
         lines.push({
           itemId: item.id,
           qty: line.qty,
@@ -141,6 +142,7 @@ export class SalesService {
       assertTenantWarehouse(scope, order.warehouse);
       if (order.status !== "draft") throw new BadRequestException("只有草稿可以确认");
       for (const line of order.lines) {
+        if (line.item.status !== "active") throw new BadRequestException(`物料已下架，不能销售：${line.item.sku}`);
         const balance = await lockBalance(tx, order.warehouseId, line.itemId);
         const { onHand, allocated } = balanceQty(balance);
         const available = onHand - allocated;
@@ -354,25 +356,42 @@ export class SalesService {
       assertTenantWarehouse(scope, order.warehouse);
       if (!["confirmed", "partial"].includes(order.status)) throw new BadRequestException("订单状态不能发货");
 
-      const shipMap = new Map(lines?.map((line) => [line.lineId, line]) ?? []);
-      const toShip = order.lines
-        .map((line) => {
-          const open = num(line.qty) - num(line.shippedQty);
-          const override = shipMap.get(line.id);
-          const qty = shipMap.size ? override?.qty ?? 0 : open;
-          return {
+      type ShipRow = {
+        line: (typeof order.lines)[number];
+        qty: number;
+        locationId?: string;
+        locationCode?: string;
+      };
+      const toShip: ShipRow[] = [];
+      if (lines?.length) {
+        // 同一订单行可拆到多个库位，按条目累加。
+        for (const override of lines) {
+          if (!(override.qty > 0)) continue;
+          const line = order.lines.find((row) => row.id === override.lineId);
+          if (!line) throw new BadRequestException("发货明细不属于本订单");
+          toShip.push({
             line,
-            qty,
-            locationId: override?.locationId,
-            locationCode: override?.locationCode,
-          };
-        })
-        .filter((row) => row.qty > 0);
+            qty: override.qty,
+            locationId: override.locationId,
+            locationCode: override.locationCode,
+          });
+        }
+      } else {
+        for (const line of order.lines) {
+          const open = num(line.qty) - num(line.shippedQty);
+          if (open > 0) toShip.push({ line, qty: open });
+        }
+      }
 
       if (!toShip.length) throw new BadRequestException("没有可发货数量");
+      const shipSumByLine = new Map<string, number>();
       for (const row of toShip) {
-        const open = num(row.line.qty) - num(row.line.shippedQty);
-        if (row.qty > open + 1e-9) throw new BadRequestException(`${row.line.item.sku} 发货超过未发数量`);
+        shipSumByLine.set(row.line.id, (shipSumByLine.get(row.line.id) ?? 0) + row.qty);
+      }
+      for (const [lineId, total] of shipSumByLine) {
+        const line = order.lines.find((row) => row.id === lineId)!;
+        const open = num(line.qty) - num(line.shippedQty);
+        if (total > open + 1e-9) throw new BadRequestException(`${line.item.sku} 发货超过未发数量`);
       }
 
       const posted = await postStockDocument(tx, {
@@ -397,10 +416,11 @@ export class SalesService {
         })),
       });
 
-      for (const row of toShip) {
+      for (const [lineId, total] of shipSumByLine) {
+        const line = order.lines.find((row) => row.id === lineId)!;
         await tx.salesOrderLine.update({
-          where: { id: row.line.id },
-          data: { shippedQty: num(row.line.shippedQty) + row.qty },
+          where: { id: lineId },
+          data: { shippedQty: num(line.shippedQty) + total },
         });
       }
 

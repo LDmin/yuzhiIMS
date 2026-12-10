@@ -1,4 +1,5 @@
 import {
+  ActionList,
   Badge,
   Box,
   Button,
@@ -13,6 +14,7 @@ import {
   Modal,
   Page,
   Pagination,
+  Popover,
   Select,
   Text,
   TextField,
@@ -23,9 +25,9 @@ import {
   type IndexTableProps,
   type TabProps,
 } from "@shopify/polaris";
-import { ImageIcon } from "@shopify/polaris-icons";
+import { ImageIcon, MenuHorizontalIcon } from "@shopify/polaris-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { currentUser, qty } from "../api";
 import { useI18n } from "../i18n";
@@ -38,7 +40,13 @@ import {
   listWarehouses,
 } from "../services/erp";
 import { listGroups } from "../services/groups";
-import { createItem, listItems, type ItemListRow, type ProductListRow } from "../services/items";
+import {
+  listItems,
+  setItemListing,
+  setProductListing,
+  type ItemListRow,
+  type ProductListRow,
+} from "../services/items";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
@@ -49,6 +57,84 @@ type SortKey = "name" | "sku" | "onHand" | "available" | "inTransit" | "reorderP
 type SortDir = "asc" | "desc";
 type ItemSort = `${SortKey} ${SortDir}`;
 type QuickOrderKind = "purchase" | "sales";
+type ListingStatus = "active" | "discontinued";
+type ListingTarget =
+  | { kind: "product"; id: string; label: string; next: ListingStatus }
+  | { kind: "sku"; id: string; label: string; next: ListingStatus }
+  | { kind: "products"; ids: string[]; next: ListingStatus };
+
+type RowAction = {
+  content: string;
+  tone?: "critical";
+  onAction: () => void;
+};
+
+let openMenuId: string | null = null;
+const menuListeners = new Set<(id: string | null) => void>();
+
+function setOpenMenu(id: string | null) {
+  openMenuId = id;
+  menuListeners.forEach((listener) => listener(id));
+}
+
+/** 超过两个操作时，优先露出 primary，其余收进三个点。同时只打开一个菜单。 */
+function RowActions({ primary, more }: { primary: RowAction[]; more: RowAction[] }) {
+  const { t } = useI18n();
+  const menuId = useId();
+  const [activeId, setActiveId] = useState(openMenuId);
+  const actions = [...primary, ...more];
+  const inline = actions.length <= 2 ? actions : primary.length > 0 && primary.length <= 2 ? primary : actions.slice(0, 2);
+  const overflow = actions.length <= 2 ? [] : primary.length > 0 && primary.length <= 2 ? more : actions.slice(2);
+  const open = activeId === menuId;
+
+  useEffect(() => {
+    menuListeners.add(setActiveId);
+    return () => {
+      menuListeners.delete(setActiveId);
+    };
+  }, []);
+
+  if (!actions.length) return null;
+
+  return (
+    <InlineStack gap="200" wrap={false} blockAlign="center">
+      {inline.map((action) => (
+        <Button key={action.content} size="slim" tone={action.tone} onClick={action.onAction}>
+          {action.content}
+        </Button>
+      ))}
+      {overflow.length ? (
+        <Popover
+          active={open}
+          preferredAlignment="right"
+          onClose={() => {
+            if (openMenuId === menuId) setOpenMenu(null);
+          }}
+          activator={
+            <Button
+              size="slim"
+              icon={MenuHorizontalIcon}
+              accessibilityLabel={t("admin.items.moreActions")}
+              onClick={() => setOpenMenu(open ? null : menuId)}
+            />
+          }
+        >
+          <ActionList
+            actionRole="menuitem"
+            items={overflow.map((action) => ({
+              content: action.content,
+              destructive: action.tone === "critical",
+              onAction: () => {
+                setOpenMenu(null);
+                action.onAction();
+              },
+            }))}
+          />
+        </Popover>
+      ) : null}
+    </InlineStack>
+  );
+}
 
 const UNCATEGORIZED = "none";
 const PAGE_SIZE = 50;
@@ -65,11 +151,12 @@ export function ItemsPage() {
   const { t } = useI18n();
   const user = currentUser();
   const admin = Boolean(user?.canManageOrg);
+  const canItems = Boolean(user?.canManageItems);
   const canPurchase = admin || Boolean(user?.canPurchase);
   const canSales = admin || Boolean(user?.canSales);
   const canPlan = canPurchase;
   const canSeeAvailable = admin || Boolean(user?.canSales) || Boolean(user?.canOutbound) || Boolean(user?.canQuery);
-  const showActions = canPurchase || canSales;
+  const showActions = canPurchase || canSales || canItems;
   const queryClient = useQueryClient();
   const skipUrlWrite = useRef(true);
   const hydratingRef = useRef(false);
@@ -84,14 +171,6 @@ export function ItemsPage() {
   const [page, setPage] = useState(1);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
 
-  const [open, setOpen] = useState(false);
-  const [sku, setSku] = useState("");
-  const [name, setName] = useState("");
-  const [productCode, setProductCode] = useState("");
-  const [productName, setProductName] = useState("");
-  const [abcClass, setAbcClass] = useState("B");
-  const [unitCost, setUnitCost] = useState("10");
-  const [categoryGroupId, setCategoryGroupId] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const [quickKind, setQuickKind] = useState<QuickOrderKind | null>(null);
@@ -101,6 +180,7 @@ export function ItemsPage() {
   const [quickQty, setQuickQty] = useState<Record<string, string>>({});
   const [quickPrice, setQuickPrice] = useState<Record<string, string>>({});
   const [quickNote, setQuickNote] = useState("");
+  const [listing, setListing] = useState<ListingTarget | null>(null);
 
   useEffect(() => {
     const next = parseItemsSearchParams(searchParams);
@@ -225,8 +305,12 @@ export function ItemsPage() {
     [warehousesQuery.data],
   );
 
-  const createMutation = useMutation({
-    mutationFn: createItem,
+  const listingMutation = useMutation({
+    mutationFn: async (target: ListingTarget) => {
+      if (target.kind === "sku") return setItemListing(target.id, target.next);
+      if (target.kind === "product") return setProductListing(target.id, target.next);
+      await Promise.all(target.ids.map((id) => setProductListing(id, target.next)));
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.items.all }),
   });
   const purchaseMutation = useMutation({
@@ -389,17 +473,37 @@ export function ItemsPage() {
     navigate(`/purchase-orders/new?${params.toString()}`);
   }
 
+  function warehouseStock(item: ItemListRow, warehouseCode: string) {
+    const code = warehouseCode.trim();
+    if (!code) {
+      return { onHand: item.onHand, available: item.available };
+    }
+    const wh = item.warehouseBalances?.find((row) => row.warehouseCode === code);
+    if (wh) return { onHand: wh.onHand, available: wh.available };
+    return { onHand: 0, available: 0 };
+  }
+
+  function clampSalesQty(raw: string, available: number) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return raw;
+    const max = Math.max(0, Math.floor(available));
+    if (n > max) return String(max);
+    return raw;
+  }
+
   function openQuickOrder(kind: QuickOrderKind, items: ItemListRow[]) {
     if (!items.length) return;
     if (kind === "purchase") {
       goPurchase(items);
       return;
     }
+    const warehouse = warehouseOptions[0]?.value || "";
     const qtyMap: Record<string, string> = {};
     const priceMap: Record<string, string> = {};
     for (const item of items) {
-      qtyMap[item.id] = "1";
-      const price = item.unitCost;
+      const available = warehouseStock(item, warehouse).available;
+      qtyMap[item.id] = available > 0 ? "1" : "0";
+      const price = item.listPrice || item.unitCost;
       priceMap[item.id] = price ? String(price) : "";
     }
     setQuickItems(items);
@@ -408,7 +512,20 @@ export function ItemsPage() {
     setQuickPrice(priceMap);
     setQuickNote("");
     setQuickPartner(customerOptions[0]?.value || "");
-    setQuickWarehouse(warehouseOptions[0]?.value || "");
+    setQuickWarehouse(warehouse);
+  }
+
+  function onQuickWarehouseChange(code: string) {
+    setQuickWarehouse(code);
+    if (quickKind !== "sales") return;
+    setQuickQty((current) => {
+      const next: Record<string, string> = { ...current };
+      for (const item of quickItems) {
+        const available = warehouseStock(item, code).available;
+        next[item.id] = clampSalesQty(current[item.id] ?? "0", available);
+      }
+      return next;
+    });
   }
 
   function closeQuickOrder() {
@@ -428,6 +545,17 @@ export function ItemsPage() {
     if (!quickPartner || !orderLines.length) {
       toast.error(t("admin.orders.validation.lines"));
       return;
+    }
+    if (quickKind === "sales") {
+      const over = quickItems.some((item) => {
+        const line = orderLines.find((row) => row.sku === item.sku);
+        if (!line) return false;
+        return line.qty > warehouseStock(item, quickWarehouse).available + 1e-9;
+      });
+      if (over) {
+        toast.error(t("admin.items.quick.qtyExceedsAvailable"));
+        return;
+      }
     }
     try {
       if (quickKind === "purchase") {
@@ -453,32 +581,6 @@ export function ItemsPage() {
       navigate("/sales-orders");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-    }
-  }
-
-  async function submitItem() {
-    try {
-      const created = await createMutation.mutateAsync({
-        sku,
-        name,
-        abcClass,
-        unitCost: Number(unitCost),
-        ...(categoryGroupId ? { categoryGroupId } : {}),
-        ...(productCode.trim() ? { productCode: productCode.trim() } : {}),
-        ...(productName.trim() ? { productName: productName.trim() } : {}),
-      });
-      toast.success(t("admin.items.createSuccess"));
-      setOpen(false);
-      setSku("");
-      setName("");
-      setProductCode("");
-      setProductName("");
-      setAbcClass("B");
-      setUnitCost("10");
-      setCategoryGroupId("");
-      navigate(`/items/${created.id}`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("admin.items.createFailed"));
     }
   }
 
@@ -621,18 +723,47 @@ export function ItemsPage() {
         {showActions ? (
           <IndexTable.Cell>
             <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-              <InlineStack gap="200" wrap={false}>
-                {canPurchase ? (
-                  <Button size="slim" onClick={() => openQuickOrder("purchase", product.skus)}>
-                    {t("admin.items.action.purchase")}
-                  </Button>
-                ) : null}
-                {canSales ? (
-                  <Button size="slim" onClick={() => openQuickOrder("sales", product.skus)}>
-                    {t("admin.items.action.sales")}
-                  </Button>
-                ) : null}
-              </InlineStack>
+              <RowActions
+                primary={[
+                  ...(canPurchase
+                    ? [{ content: t("admin.items.action.purchase"), onAction: () => openQuickOrder("purchase", product.skus) }]
+                    : []),
+                  ...(canSales && product.skus.some((row) => row.status === "active")
+                    ? [
+                        {
+                          content: t("admin.items.action.sales"),
+                          onAction: () => openQuickOrder("sales", product.skus.filter((row) => row.status === "active")),
+                        },
+                      ]
+                    : []),
+                ]}
+                more={
+                  canItems
+                    ? [
+                        {
+                          content: t("admin.items.edit"),
+                          onAction: () =>
+                            navigate(
+                              product.skus[0]?.productId
+                                ? `/items/products/${product.id}`
+                                : `/items/${product.skus[0]?.id ?? product.id}`,
+                            ),
+                        },
+                        {
+                          content: product.status === "active" ? t("admin.items.action.unlist") : t("admin.items.action.list"),
+                          tone: product.status === "active" ? "critical" : undefined,
+                          onAction: () =>
+                            setListing({
+                              kind: "product",
+                              id: product.id,
+                              label: product.name,
+                              next: product.status === "active" ? "discontinued" : "active",
+                            }),
+                        },
+                      ]
+                    : []
+                }
+              />
             </div>
           </IndexTable.Cell>
         ) : null}
@@ -674,18 +805,37 @@ export function ItemsPage() {
         {showActions ? (
           <IndexTable.Cell>
             <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-              <InlineStack gap="200" wrap={false}>
-                {canPurchase ? (
-                  <Button size="slim" onClick={() => openQuickOrder("purchase", [skuRow])}>
-                    {t("admin.items.action.purchase")}
-                  </Button>
-                ) : null}
-                {canSales ? (
-                  <Button size="slim" onClick={() => openQuickOrder("sales", [skuRow])}>
-                    {t("admin.items.action.sales")}
-                  </Button>
-                ) : null}
-              </InlineStack>
+              <RowActions
+                primary={[
+                  ...(canPurchase
+                    ? [{ content: t("admin.items.action.purchase"), onAction: () => openQuickOrder("purchase", [skuRow]) }]
+                    : []),
+                  ...(canSales && skuRow.status === "active"
+                    ? [{ content: t("admin.items.action.sales"), onAction: () => openQuickOrder("sales", [skuRow]) }]
+                    : []),
+                ]}
+                more={
+                  canItems
+                    ? [
+                        {
+                          content: t("admin.items.edit"),
+                          onAction: () => navigate(`/items/${skuRow.id}`),
+                        },
+                        {
+                          content: skuRow.status === "active" ? t("admin.items.action.unlist") : t("admin.items.action.list"),
+                          tone: skuRow.status === "active" ? "critical" : undefined,
+                          onAction: () =>
+                            setListing({
+                              kind: "sku",
+                              id: skuRow.id,
+                              label: skuRow.sku,
+                              next: skuRow.status === "active" ? "discontinued" : "active",
+                            }),
+                        },
+                      ]
+                    : []
+                }
+              />
             </div>
           </IndexTable.Cell>
         ) : null}
@@ -724,26 +874,80 @@ export function ItemsPage() {
             onAction: () => {
               const selected = pageProducts
                 .filter((row) => selectedResources.includes(row.id))
-                .flatMap((row) => row.skus);
+                .flatMap((row) => row.skus)
+                .filter((row) => row.status === "active");
               openQuickOrder("sales", selected);
             },
           },
         ]
       : []),
+    ...(canItems && pageProducts.some((row) => selectedResources.includes(row.id) && row.status !== "active")
+      ? [
+          {
+            content: t("admin.items.bulk.list"),
+            onAction: () =>
+              setListing({
+                kind: "products",
+                ids: pageProducts
+                  .filter((row) => selectedResources.includes(row.id) && row.status !== "active")
+                  .map((row) => row.id),
+                next: "active",
+              }),
+          },
+        ]
+      : []),
+    ...(canItems && pageProducts.some((row) => selectedResources.includes(row.id) && row.status === "active")
+      ? [
+          {
+            content: t("admin.items.bulk.unlist"),
+            onAction: () =>
+              setListing({
+                kind: "products",
+                ids: pageProducts
+                  .filter((row) => selectedResources.includes(row.id) && row.status === "active")
+                  .map((row) => row.id),
+                next: "discontinued",
+              }),
+          },
+        ]
+      : []),
   ];
+
+  async function confirmListing() {
+    if (!listing) return;
+    try {
+      await listingMutation.mutateAsync(listing);
+      toast.success(listing.next === "active" ? t("admin.items.listing.doneList") : t("admin.items.listing.doneUnlist"));
+      setListing(null);
+      clearSelection();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("admin.items.listing.failed"));
+    }
+  }
+
+  const listingMessage = !listing
+    ? ""
+    : listing.kind === "products"
+      ? t(listing.next === "active" ? "admin.items.listing.listBulk" : "admin.items.listing.unlistBulk", {
+          n: listing.ids.length,
+        })
+      : listing.kind === "sku"
+        ? t(listing.next === "active" ? "admin.items.listing.listSku" : "admin.items.listing.unlistSku", {
+            sku: listing.label,
+          })
+        : t(listing.next === "active" ? "admin.items.listing.listProduct" : "admin.items.listing.unlistProduct", {
+            name: listing.label,
+          });
 
   return (
     <Page
       fullWidth
       title={t("admin.menu.items")}
       primaryAction={
-        admin
+        canItems
           ? {
               content: t("admin.items.create"),
-              onAction: () => {
-                void groupsQuery.refetch();
-                setOpen(true);
-              },
+              onAction: () => navigate("/items/new"),
             }
           : undefined
       }
@@ -820,52 +1024,23 @@ export function ItemsPage() {
       </Card>
 
       <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title={t("admin.items.createTitle")}
-        primaryAction={{ content: t("common.save"), onAction: () => void submitItem(), loading: createMutation.isPending }}
-        secondaryActions={[{ content: t("common.cancel"), onAction: () => setOpen(false) }]}
+        open={listing != null}
+        onClose={() => {
+          if (!listingMutation.isPending) setListing(null);
+        }}
+        title={listing?.next === "discontinued" ? t("admin.items.listing.unlistTitle") : t("admin.items.listing.listTitle")}
+        primaryAction={{
+          content: listing?.next === "discontinued" ? t("admin.items.action.unlist") : t("admin.items.action.list"),
+          destructive: listing?.next === "discontinued",
+          loading: listingMutation.isPending,
+          onAction: () => void confirmListing(),
+        }}
+        secondaryActions={[
+          { content: t("common.cancel"), disabled: listingMutation.isPending, onAction: () => setListing(null) },
+        ]}
       >
         <Modal.Section>
-          <FormLayout>
-            <TextField
-              label={t("admin.items.col.productCode")}
-              value={productCode}
-              onChange={setProductCode}
-              autoComplete="off"
-              helpText={t("admin.items.productCodeHelp")}
-            />
-            <TextField
-              label={t("admin.items.productName")}
-              value={productName}
-              onChange={setProductName}
-              autoComplete="off"
-            />
-            <TextField label={t("common.col.sku")} value={sku} onChange={setSku} autoComplete="off" />
-            <TextField label={t("common.col.name")} value={name} onChange={setName} autoComplete="off" />
-            <Select
-              label={t("admin.items.category")}
-              options={[
-                { label: t("admin.items.categoryNone"), value: "" },
-                ...categories.map((row) => ({ label: `${row.name} (${row.code})`, value: row.id })),
-              ]}
-              value={categoryGroupId}
-              onChange={setCategoryGroupId}
-            />
-            <Select
-              label={t("common.col.abc")}
-              options={["A", "B", "C"].map((value) => ({ value, label: value }))}
-              value={abcClass}
-              onChange={setAbcClass}
-            />
-            <TextField
-              label={t("admin.items.unitCost")}
-              type="number"
-              value={unitCost}
-              onChange={setUnitCost}
-              autoComplete="off"
-            />
-          </FormLayout>
+          <Text as="p">{listingMessage}</Text>
         </Modal.Section>
       </Modal>
 
@@ -892,35 +1067,62 @@ export function ItemsPage() {
               label={t("admin.orders.warehouse")}
               options={warehouseOptions}
               value={quickWarehouse}
-              onChange={setQuickWarehouse}
+              onChange={onQuickWarehouseChange}
             />
             <TextField label={t("admin.orders.note")} value={quickNote} onChange={setQuickNote} autoComplete="off" />
-            {quickItems.map((item) => (
-              <InlineStack key={item.id} gap="300" wrap={false} blockAlign="end">
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <Text as="p" variant="bodyMd" fontWeight="semibold" truncate>
-                    {item.name}
-                  </Text>
-                  <Text as="p" tone="subdued" variant="bodySm">
-                    {item.sku}
-                  </Text>
-                </div>
-                <TextField
-                  label={t("admin.orders.qty")}
-                  type="number"
-                  value={quickQty[item.id] ?? ""}
-                  onChange={(value) => setQuickQty((current) => ({ ...current, [item.id]: value }))}
-                  autoComplete="off"
-                />
-                <TextField
-                  label={t("admin.orders.price")}
-                  type="number"
-                  value={quickPrice[item.id] ?? ""}
-                  onChange={(value) => setQuickPrice((current) => ({ ...current, [item.id]: value }))}
-                  autoComplete="off"
-                />
-              </InlineStack>
-            ))}
+            {quickItems.map((item) => {
+              const stock = warehouseStock(item, quickWarehouse);
+              const maxQty = Math.max(0, Math.floor(stock.available));
+              return (
+                <InlineStack key={item.id} gap="300" wrap={false} blockAlign="end">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Text as="p" variant="bodyMd" fontWeight="semibold" truncate>
+                      {item.name}
+                    </Text>
+                    <Text as="p" tone="subdued" variant="bodySm">
+                      {item.sku}
+                    </Text>
+                    {quickKind === "sales" ? (
+                      <Text as="p" tone={stock.available <= 0 ? "critical" : "subdued"} variant="bodySm">
+                        {t("admin.items.quick.warehouseStock", {
+                          onHand: qty(stock.onHand, 0),
+                          available: qty(stock.available, 0),
+                        })}
+                      </Text>
+                    ) : null}
+                  </div>
+                  <TextField
+                    label={t("admin.orders.qty")}
+                    type="number"
+                    min={quickKind === "sales" ? 0 : 1}
+                    max={quickKind === "sales" ? maxQty : undefined}
+                    step={1}
+                    inputMode="numeric"
+                    value={quickQty[item.id] ?? ""}
+                    onChange={(value) =>
+                      setQuickQty((current) => ({
+                        ...current,
+                        [item.id]:
+                          quickKind === "sales" ? clampSalesQty(value, stock.available) : value,
+                      }))
+                    }
+                    autoComplete="off"
+                    error={
+                      quickKind === "sales" && Number(quickQty[item.id] ?? "0") > maxQty
+                        ? t("admin.items.quick.qtyExceedsAvailable")
+                        : undefined
+                    }
+                  />
+                  <TextField
+                    label={t("admin.orders.price")}
+                    type="number"
+                    value={quickPrice[item.id] ?? ""}
+                    onChange={(value) => setQuickPrice((current) => ({ ...current, [item.id]: value }))}
+                    autoComplete="off"
+                  />
+                </InlineStack>
+              );
+            })}
           </FormLayout>
         </Modal.Section>
       </Modal>

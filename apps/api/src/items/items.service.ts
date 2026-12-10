@@ -21,6 +21,16 @@ const itemInclude = {
 type ItemRecord = Prisma.ItemGetPayload<{ include: typeof itemInclude }>;
 type ItemCard = ReturnType<ItemsService["card"]>;
 
+type SkuWrite = {
+  id?: string;
+  sku: string;
+  name: string;
+  abcClass: AbcClass;
+  unitCost: number;
+  uom?: string;
+  categoryGroupId?: string | null;
+};
+
 export type ItemListQuery = {
   q?: string;
   status?: "active" | "discontinued";
@@ -444,6 +454,235 @@ export class ItemsService {
   }
 
   /**
+   * 新建产品，并一次写入多条规格。
+   */
+  async createProduct(
+    input: { code?: string; name?: string; skus: SkuWrite[] },
+    scope?: TenantScope,
+  ) {
+    const companyId = requireCompanyId(scope);
+    const skus = this.normalizeSkuWrites(input.skus);
+    await this.assertSkuCodesFree(companyId, skus.map((row) => row.sku));
+    const code = (input.code?.trim() || skus[0]!.sku).slice(0, 64);
+    const name = (input.name?.trim() || skus[0]!.name).slice(0, 200);
+    const taken = await this.prisma.product.findUnique({ where: { companyId_code: { companyId, code } } });
+    if (taken) throw new BadRequestException("产品编码已存在");
+    const forecastGroupId = await this.forecastGroupId(companyId);
+    const product = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
+        data: { companyId, code, name, status: ItemStatus.active },
+      });
+      for (const sku of skus) {
+        await this.insertSku(tx, companyId, created.id, sku, forecastGroupId);
+      }
+      return created;
+    });
+    return { id: product.id, code: product.code, name: product.name };
+  }
+
+  /**
+   * 读取产品及其规格的基本资料，供编辑页使用。
+   */
+  async getProduct(id: string, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+      include: {
+        items: {
+          orderBy: { sku: "asc" },
+          include: { groups: { include: { group: true } } },
+        },
+      },
+    });
+    if (!product || product.companyId !== companyId) throw new NotFoundException("产品不存在");
+    return {
+      id: product.id,
+      code: product.code,
+      name: product.name,
+      skus: product.items.map((item) => ({
+        id: item.id,
+        sku: item.sku,
+        name: item.name,
+        abcClass: item.abcClass,
+        unitCost: num(item.unitCost),
+        uom: item.uom,
+        categoryGroupId: item.groups.find((row) => row.group.type === "seasonal")?.groupId ?? "",
+      })),
+    };
+  }
+
+  /**
+   * 修改产品编码、名称，并更新或追加规格。
+   */
+  async updateProduct(id: string, input: { code?: string; name?: string; skus?: SkuWrite[] }, scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+      include: { items: { select: { id: true, sku: true } } },
+    });
+    if (!product || product.companyId !== companyId) throw new NotFoundException("产品不存在");
+    const code = input.code?.trim();
+    const name = input.name?.trim();
+    if (code && code !== product.code) {
+      const taken = await this.prisma.product.findUnique({ where: { companyId_code: { companyId, code } } });
+      if (taken) throw new BadRequestException("产品编码已存在");
+    }
+    const skus = input.skus ? this.normalizeSkuWrites(input.skus) : [];
+    const owned = new Set(product.items.map((item) => item.id));
+    for (const sku of skus) {
+      if (sku.id && !owned.has(sku.id)) throw new BadRequestException("规格不属于该产品");
+    }
+    if (skus.length) {
+      await this.assertSkuCodesFree(
+        companyId,
+        skus.map((row) => row.sku),
+        product.items.map((item) => item.id),
+      );
+    }
+    const forecastGroupId = await this.forecastGroupId(companyId);
+    await this.prisma.$transaction(async (tx) => {
+      if (code || name) {
+        await tx.product.update({
+          where: { id: product.id },
+          data: { ...(code ? { code } : {}), ...(name ? { name } : {}) },
+        });
+      }
+      for (const sku of skus) {
+        if (sku.id) {
+          await tx.item.update({
+            where: { id: sku.id },
+            data: {
+              sku: sku.sku,
+              name: sku.name,
+              abcClass: sku.abcClass,
+              unitCost: sku.unitCost,
+              uom: sku.uom?.trim() || "件",
+            },
+          });
+          await this.replaceCategory(tx, sku.id, companyId, sku.categoryGroupId ?? "");
+        } else {
+          await this.insertSku(tx, companyId, product.id, sku, forecastGroupId);
+        }
+      }
+    });
+    return this.getProduct(id, scope);
+  }
+
+  /**
+   * 修改单条规格的基本资料。
+   */
+  async updateItem(
+    id: string,
+    input: {
+      sku?: string;
+      name?: string;
+      abcClass?: AbcClass;
+      unitCost?: number;
+      uom?: string;
+      categoryGroupId?: string | null;
+    },
+    scope?: TenantScope,
+  ) {
+    const item = await this.requireItem(id, scope);
+    const sku = input.sku?.trim();
+    if (sku && sku !== item.sku) {
+      const exists = await this.prisma.item.findUnique({
+        where: { companyId_sku: { companyId: item.companyId, sku } },
+      });
+      if (exists) throw new BadRequestException("SKU 已存在");
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.item.update({
+        where: { id: item.id },
+        data: {
+          ...(sku ? { sku } : {}),
+          ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+          ...(input.abcClass ? { abcClass: input.abcClass } : {}),
+          ...(input.unitCost != null ? { unitCost: input.unitCost } : {}),
+          ...(input.uom?.trim() ? { uom: input.uom.trim() } : {}),
+        },
+      });
+      if (input.categoryGroupId !== undefined) {
+        await this.replaceCategory(tx, item.id, item.companyId, input.categoryGroupId);
+      }
+    });
+    return this.get(id, scope);
+  }
+
+  private normalizeSkuWrites(rows: SkuWrite[]) {
+    const skus = rows.map((row) => ({
+      ...row,
+      sku: row.sku.trim(),
+      name: row.name.trim(),
+      categoryGroupId: row.categoryGroupId?.trim() || "",
+    }));
+    if (skus.some((row) => !row.sku || !row.name)) throw new BadRequestException("请填写规格编码和名称");
+    if (new Set(skus.map((row) => row.sku)).size !== skus.length) throw new BadRequestException("规格编码重复");
+    return skus;
+  }
+
+  /** exceptIds 里的规格可以继续占用自己的编码（编辑时改名或保持不变）。 */
+  private async assertSkuCodesFree(companyId: string, skus: string[], exceptIds: string[] = []) {
+    const taken = await this.prisma.item.findMany({
+      where: {
+        companyId,
+        sku: { in: skus },
+        ...(exceptIds.length ? { id: { notIn: exceptIds } } : {}),
+      },
+      select: { sku: true },
+    });
+    if (taken.length) throw new BadRequestException(`SKU 已存在：${taken.map((row) => row.sku).join("、")}`);
+  }
+
+  private async forecastGroupId(companyId: string) {
+    const forecastConfig = await this.prisma.itemGroup.findFirst({
+      where: { companyId, type: "forecast_config" },
+      orderBy: { code: "asc" },
+    });
+    return forecastConfig?.id ?? null;
+  }
+
+  private async insertSku(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    productId: string,
+    input: SkuWrite,
+    forecastGroupId: string | null,
+  ) {
+    const categoryId = input.categoryGroupId?.trim() || "";
+    if (categoryId) await this.requireSeasonalGroup(categoryId, companyId);
+    const serviceLevel = input.abcClass === "A" ? 0.99 : input.abcClass === "B" ? 0.95 : 0.9;
+    const groupIds = [...(categoryId ? [categoryId] : []), ...(forecastGroupId ? [forecastGroupId] : [])];
+    await tx.item.create({
+      data: {
+        companyId,
+        productId,
+        sku: input.sku.trim(),
+        name: input.name.trim(),
+        abcClass: input.abcClass,
+        unitCost: input.unitCost,
+        uom: input.uom?.trim() || "件",
+        status: ItemStatus.active,
+        policy: {
+          create: {
+            serviceLevel,
+            orderCycleDays: 28,
+            leadTimeDays: 7,
+            forecastInterval: "week",
+            forecastMethod: "eight_step",
+            alpha: 0.3,
+            beta: 0.4,
+            movingWindow: 3,
+            orderCost: 50,
+            carryingCostRate: 0.2,
+          },
+        },
+        groups: groupIds.length ? { create: groupIds.map((groupId) => ({ groupId })) } : undefined,
+      },
+    });
+  }
+
+  /**
    * 设置物料商品分类：替换现有 seasonal 分组，保留其它类型分组。
    * @param id 物料主键
    * @param categoryGroupId seasonal 分组主键；null 表示清空
@@ -451,24 +690,29 @@ export class ItemsService {
    */
   async updateCategory(id: string, categoryGroupId: string | null, scope?: TenantScope) {
     const item = await this.requireItem(id, scope);
+    await this.prisma.$transaction((tx) => this.replaceCategory(tx, id, item.companyId, categoryGroupId));
+    return this.get(id, scope);
+  }
+
+  private async replaceCategory(
+    tx: Prisma.TransactionClient,
+    itemId: string,
+    companyId: string,
+    categoryGroupId: string | null,
+  ) {
     const nextId = categoryGroupId?.trim() || "";
-    if (nextId) await this.requireSeasonalGroup(nextId, item.companyId);
-    const current = await this.prisma.itemGroupMember.findMany({
-      where: { itemId: id },
+    if (nextId) await this.requireSeasonalGroup(nextId, companyId);
+    const current = await tx.itemGroupMember.findMany({
+      where: { itemId },
       include: { group: true },
     });
-    const removeIds = current.filter((row) => row.group.type === "seasonal").map((row) => row.groupId);
-    await this.prisma.$transaction(async (tx) => {
-      if (removeIds.length) {
-        await tx.itemGroupMember.deleteMany({
-          where: { itemId: id, groupId: { in: removeIds } },
-        });
-      }
-      if (nextId) {
-        await tx.itemGroupMember.create({ data: { itemId: id, groupId: nextId } });
-      }
-    });
-    return this.get(id, scope);
+    const removeIds = current.filter((row) => row.group.type === "seasonal" && row.groupId !== nextId).map((row) => row.groupId);
+    if (removeIds.length) {
+      await tx.itemGroupMember.deleteMany({ where: { itemId, groupId: { in: removeIds } } });
+    }
+    if (nextId && !current.some((row) => row.groupId === nextId)) {
+      await tx.itemGroupMember.create({ data: { itemId, groupId: nextId } });
+    }
   }
 
   private async requireSeasonalGroup(id: string, companyId: string) {
@@ -477,6 +721,53 @@ export class ItemsService {
     if (group.companyId !== companyId) throw new BadRequestException("分类不属于当前公司");
     if (group.type !== "seasonal") throw new BadRequestException("只能绑定商品分类（seasonal）");
     return group;
+  }
+
+  /**
+   * 单个规格上下架，并按剩余在售规格回写产品状态。
+   * @param id 物料主键
+   * @param status active 上架，discontinued 下架
+   * @param scope 租户范围
+   * @returns 更新后的物料详情
+   */
+  async setItemListing(id: string, status: "active" | "discontinued", scope?: TenantScope) {
+    const item = await this.requireItem(id, scope);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.item.update({ where: { id: item.id }, data: { status } });
+      if (!item.productId) return;
+      const activeCount = await tx.item.count({
+        where: { productId: item.productId, companyId: item.companyId, status: ItemStatus.active },
+      });
+      await tx.product.update({
+        where: { id: item.productId },
+        data: { status: activeCount > 0 ? ItemStatus.active : ItemStatus.discontinued },
+      });
+    });
+    return this.get(id, scope);
+  }
+
+  /**
+   * 整款上下架。产品和全部规格写成同一状态。
+   * 找不到产品时按孤立 SKU 处理（列表行 id 就是物料 id）。
+   * @param productId 产品主键，或孤立物料主键
+   * @param status active 上架，discontinued 下架
+   * @param scope 租户范围
+   */
+  async setProductListing(productId: string, status: "active" | "discontinued", scope?: TenantScope) {
+    const companyId = requireCompanyId(scope);
+    const product = await this.prisma.product.findUnique({ where: { id: productId } });
+    if (!product) {
+      const item = await this.requireItem(productId, scope);
+      await this.prisma.item.update({ where: { id: item.id }, data: { status } });
+      return { id: item.id, status };
+    }
+    assertTenantCompany(scope, product.companyId);
+    if (product.companyId !== companyId) throw new NotFoundException("产品不存在");
+    await this.prisma.$transaction([
+      this.prisma.product.update({ where: { id: product.id }, data: { status } }),
+      this.prisma.item.updateMany({ where: { productId: product.id, companyId }, data: { status } }),
+    ]);
+    return { id: product.id, status };
   }
 
   private async requireItem(id: string, scope?: TenantScope) {
@@ -649,11 +940,11 @@ export class ItemsService {
     const scopedBalances = companyId
       ? item.balances.filter((row) => row.warehouse.companyId === companyId)
       : item.balances;
-    const balance = scopedBalances[0];
     const snapshot = item.snapshots[0];
-    const onHand = num(balance?.onHand);
-    const allocated = num(balance?.allocated);
-    const inTransit = num(balance?.inTransit);
+    // 列表抬头按本公司各仓合计；分仓数量见 warehouseBalances（销售确认按单仓校验）。
+    const onHand = scopedBalances.reduce((sum, row) => sum + num(row.onHand), 0);
+    const allocated = scopedBalances.reduce((sum, row) => sum + num(row.allocated), 0);
+    const inTransit = scopedBalances.reduce((sum, row) => sum + num(row.inTransit), 0);
     const reorderPoint = snapshot ? num(snapshot.reorderPoint) : null;
     const eoq = snapshot ? num(snapshot.eoq) : null;
     const leadTimeDemand = snapshot ? num(snapshot.leadTimeDemand) : null;

@@ -14,7 +14,8 @@ export type StaffPermission =
   | "adjust"
   | "stocktake"
   | "transfer"
-  | "org";
+  | "org"
+  | "items";
 
 export interface AuthUser {
   id: string;
@@ -35,6 +36,7 @@ export interface AuthUser {
   canStocktake: boolean;
   canTransfer: boolean;
   canManageOrg: boolean;
+  canManageItems: boolean;
   companyId: string | null;
   companyName: string | null;
   companyExpiresAt: string | null;

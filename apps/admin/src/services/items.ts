@@ -148,6 +148,7 @@ export interface ItemDetail {
   }>;
   metadata: ItemMetadataValue[];
   product?: { id: string; code: string; name: string; status: string } | null;
+  status: "active" | "discontinued";
   variants?: ItemListRow[];
 }
 
@@ -219,11 +220,73 @@ export function createItem(body: CreateItemInput) {
   return api<ItemListRow>("/api/items", { method: "POST", body: JSON.stringify(body) });
 }
 
+export interface ProductSkuInput {
+  id?: string;
+  sku: string;
+  name: string;
+  abcClass: string;
+  unitCost: number;
+  categoryGroupId?: string;
+}
+
+export interface ProductDetail {
+  id: string;
+  code: string;
+  name: string;
+  skus: Array<ProductSkuInput & { id: string; unitCost: number; uom: string; categoryGroupId: string }>;
+}
+
+/** 新建产品，一次写入多条规格。 */
+export function createProduct(body: { code?: string; name?: string; skus: ProductSkuInput[] }) {
+  return api<{ id: string; code: string; name: string }>("/api/items/products", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** 读取产品及规格基本资料。 */
+export function getProduct(id: string) {
+  return api<ProductDetail>(`/api/items/products/${id}`);
+}
+
+/** 修改产品，并更新或追加规格。 */
+export function updateProduct(id: string, body: { code?: string; name?: string; skus?: ProductSkuInput[] }) {
+  return api<ProductDetail>(`/api/items/products/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+/** 修改单条规格的基本资料。 */
+export function updateItem(
+  id: string,
+  body: {
+    sku?: string;
+    name?: string;
+    abcClass?: string;
+    unitCost?: number;
+    categoryGroupId?: string | null;
+  },
+) {
+  return api<ItemDetail>(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
 /**
  * 设置物料所属分类。传 null 表示不分类。
  */
 export function updateItemCategory(id: string, categoryGroupId: string | null) {
   return api(`/api/items/${id}/category`, { method: "PATCH", body: JSON.stringify({ categoryGroupId }) });
+}
+
+/**
+ * 单个规格上下架。
+ */
+export function setItemListing(id: string, status: "active" | "discontinued") {
+  return api(`/api/items/${id}/listing`, { method: "PATCH", body: JSON.stringify({ status }) });
+}
+
+/**
+ * 整款上下架，产品和全部规格一起改。
+ */
+export function setProductListing(id: string, status: "active" | "discontinued") {
+  return api(`/api/items/products/${id}/listing`, { method: "PATCH", body: JSON.stringify({ status }) });
 }
 
 /**

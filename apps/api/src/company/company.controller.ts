@@ -77,6 +77,7 @@ class MemberDto {
   @IsOptional() @IsBoolean() canStocktake?: boolean;
   @IsOptional() @IsBoolean() canTransfer?: boolean;
   @IsOptional() @IsBoolean() canManageOrg?: boolean;
+  @IsOptional() @IsBoolean() canManageItems?: boolean;
 }
 
 class MemberPatchDto {
@@ -96,6 +97,7 @@ class MemberPatchDto {
   @IsOptional() @IsBoolean() canStocktake?: boolean;
   @IsOptional() @IsBoolean() canTransfer?: boolean;
   @IsOptional() @IsBoolean() canManageOrg?: boolean;
+  @IsOptional() @IsBoolean() canManageItems?: boolean;
 }
 
 class PlatformCompanyDto {
@@ -132,6 +134,7 @@ class PlatformMemberPatchDto {
   @IsOptional() @IsBoolean() canStocktake?: boolean;
   @IsOptional() @IsBoolean() canTransfer?: boolean;
   @IsOptional() @IsBoolean() canManageOrg?: boolean;
+  @IsOptional() @IsBoolean() canManageItems?: boolean;
 }
 
 @Controller()

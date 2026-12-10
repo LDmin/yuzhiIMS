@@ -120,7 +120,9 @@ export function SalesOrderCreatePage() {
               lines={lines}
               products={products}
               onChange={setLines}
-              defaultPrice={(item) => (item.unitCost ? String(item.unitCost) : "")}
+              warehouseCode={warehouseCode}
+              showStockHint
+              defaultPrice={(item) => (item.listPrice ? String(item.listPrice) : item.unitCost ? String(item.unitCost) : "")}
             />
           </BlockStack>
         </Card>

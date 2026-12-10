@@ -3,7 +3,7 @@ import { Prisma } from "../generated/prisma/client";
 import { num } from "../common/numbers";
 import { PrismaService } from "../prisma/prisma.module";
 import { DEFAULT_LOCATION_CODE, ensureDefaultLocation } from "./balance";
-import { assertTenantWarehouse, requireCompanyId, type TenantScope } from "../company/tenant";
+import { assertTenantWarehouse, requireCompanyId, warehouseWhere, type TenantScope } from "../company/tenant";
 
 type LayoutPoint = { x: number; y: number };
 type LayoutOverlay =
@@ -227,12 +227,8 @@ export class WarehousesService {
    * 列出仓库。
    */
   async list(scope?: TenantScope) {
-    const companyId = requireCompanyId(scope);
     const rows = await this.prisma.warehouse.findMany({
-      where: {
-        companyId,
-        ...(scope!.warehouseIds.length ? { id: { in: scope!.warehouseIds } } : {}),
-      },
+      where: warehouseWhere(scope),
       orderBy: { code: "asc" },
       include: {
         _count: { select: { locations: true, racks: true, zones: true } },

@@ -32,6 +32,7 @@ export interface PlatformCompanyMember {
   canStocktake: boolean;
   canTransfer: boolean;
   canManageOrg: boolean;
+  canManageItems: boolean;
   warehouseIds: string[];
 }
 
@@ -68,6 +69,7 @@ export type PlatformMemberPatch = {
   canStocktake?: boolean;
   canTransfer?: boolean;
   canManageOrg?: boolean;
+  canManageItems?: boolean;
 };
 
 /**

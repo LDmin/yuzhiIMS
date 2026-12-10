@@ -14,34 +14,34 @@ export class GroupsController {
   /**
    * 列出分组/分类。有查询权限即可读取，供物料下拉使用。
    */
-  @Staff("query", "inbound", "outbound")
+  @Staff("query", "inbound", "outbound", "items")
   @Get()
   list(@CurrentUser() user: AuthUser, @Query("type") type?: GroupType) {
     return this.groups.list(type, tenantScope(user));
   }
 
   /**
-   * 新建分类。仅管理员可调用。
+   * 新建分类。需要商品管理权限。
    */
-  @Staff("org")
+  @Staff("items")
   @Post()
   create(@Body() dto: CreateGroupDto, @CurrentUser() user: AuthUser) {
     return this.groups.create(dto, tenantScope(user));
   }
 
   /**
-   * 更新分类。仅管理员可调用。
+   * 更新分类。需要商品管理权限。
    */
-  @Staff("org")
+  @Staff("items")
   @Patch(":id")
   update(@Param("id") id: string, @Body() dto: UpdateGroupDto, @CurrentUser() user: AuthUser) {
     return this.groups.update(id, dto, tenantScope(user));
   }
 
   /**
-   * 删除分类。仅管理员可调用。
+   * 删除分类。需要商品管理权限。
    */
-  @Staff("org")
+  @Staff("items")
   @Delete(":id")
   remove(@Param("id") id: string, @CurrentUser() user: AuthUser) {
     return this.groups.remove(id, tenantScope(user));
