@@ -52,6 +52,14 @@ export class FinanceService {
         if (!stockLine || stockLine.document.sourceType !== "purchase_receipt") {
           throw new BadRequestException("只能对采购入库明细开票");
         }
+        if (!stockLine.document.sourceId) throw new BadRequestException("入库明细不属于该供应商");
+        const order = await tx.purchaseOrder.findUnique({
+          where: { id: stockLine.document.sourceId },
+          include: { warehouse: true },
+        });
+        if (!order || order.warehouse.companyId !== companyId || order.supplierId !== supplier.id) {
+          throw new BadRequestException("入库明细不属于该供应商");
+        }
         const open = num(stockLine.qty) - num(stockLine.invoicedQty) - num(stockLine.returnedQty);
         if (line.qty <= 0 || line.qty > open + 1e-9) throw new BadRequestException("开票数量不合法");
         const price = line.price ?? num(stockLine.price);
@@ -180,6 +188,14 @@ export class FinanceService {
         });
         if (!stockLine || stockLine.document.sourceType !== "sales_delivery") {
           throw new BadRequestException("只能对销售出库明细开票");
+        }
+        if (!stockLine.document.sourceId) throw new BadRequestException("出库明细不属于该客户");
+        const order = await tx.salesOrder.findUnique({
+          where: { id: stockLine.document.sourceId },
+          include: { warehouse: true },
+        });
+        if (!order || order.warehouse.companyId !== companyId || order.customerId !== customer.id) {
+          throw new BadRequestException("出库明细不属于该客户");
         }
         const open = num(stockLine.qty) - num(stockLine.invoicedQty) - num(stockLine.returnedQty);
         if (line.qty <= 0 || line.qty > open + 1e-9) throw new BadRequestException("开票数量不合法");
@@ -467,6 +483,14 @@ export class FinanceService {
       orderBy: { document: { createdAt: "desc" } },
       take: 200,
     });
+    const sourceIds = [...new Set(rows.map((row) => row.document.sourceId).filter((id): id is string => Boolean(id)))];
+    const orders = sourceIds.length
+      ? await this.prisma.purchaseOrder.findMany({
+          where: { id: { in: sourceIds }, warehouse: { companyId } },
+          include: { supplier: true },
+        })
+      : [];
+    const partnerByOrder = new Map(orders.map((order) => [order.id, order.supplier.code]));
     return rows
       .map((row) => {
         const open = num(row.qty) - num(row.invoicedQty) - num(row.returnedQty);
@@ -474,6 +498,7 @@ export class FinanceService {
           stockLineId: row.id,
           docNo: row.document.docNo,
           warehouseCode: row.document.warehouse.code,
+          partnerCode: partnerByOrder.get(row.document.sourceId ?? "") ?? "",
           sku: row.item.sku,
           name: row.item.name,
           openQty: open,
@@ -499,6 +524,14 @@ export class FinanceService {
       orderBy: { document: { createdAt: "desc" } },
       take: 200,
     });
+    const sourceIds = [...new Set(rows.map((row) => row.document.sourceId).filter((id): id is string => Boolean(id)))];
+    const orders = sourceIds.length
+      ? await this.prisma.salesOrder.findMany({
+          where: { id: { in: sourceIds }, warehouse: { companyId } },
+          include: { customer: true },
+        })
+      : [];
+    const partnerByOrder = new Map(orders.map((order) => [order.id, order.customer.code]));
     return rows
       .map((row) => {
         const open = num(row.qty) - num(row.invoicedQty) - num(row.returnedQty);
@@ -506,6 +539,7 @@ export class FinanceService {
           stockLineId: row.id,
           docNo: row.document.docNo,
           warehouseCode: row.document.warehouse.code,
+          partnerCode: partnerByOrder.get(row.document.sourceId ?? "") ?? "",
           sku: row.item.sku,
           name: row.item.name,
           openQty: open,
@@ -535,6 +569,7 @@ export class FinanceService {
           stockLineId: row.id,
           stockDocumentId: row.documentId,
           docNo: row.document.docNo,
+          createdAt: row.document.createdAt.toISOString(),
           sku: row.item.sku,
           name: row.item.name,
           openQty: open,
@@ -563,6 +598,7 @@ export class FinanceService {
           stockLineId: row.id,
           stockDocumentId: row.documentId,
           docNo: row.document.docNo,
+          createdAt: row.document.createdAt.toISOString(),
           sku: row.item.sku,
           name: row.item.name,
           openQty: open,

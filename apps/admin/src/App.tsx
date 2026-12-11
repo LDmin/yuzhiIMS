@@ -46,6 +46,7 @@ import { ReturnsPage } from "./pages/ReturnsPage";
 import { SalesOrderCreatePage } from "./pages/SalesOrderCreatePage";
 import { SalesOrdersPage } from "./pages/SalesOrdersPage";
 import { SsoPage } from "./pages/SsoPage";
+import { StocktakeCountPage } from "./pages/StocktakeCountPage";
 import { StocktakePage } from "./pages/StocktakePage";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { TransfersPage } from "./pages/TransfersPage";
@@ -474,6 +475,14 @@ const router = createBrowserRouter([
         element: (
           <RequirePerm anyOf={["canStocktake"]}>
             <StocktakePage />
+          </RequirePerm>
+        ),
+      },
+      {
+        path: "stocktakes/:id",
+        element: (
+          <RequirePerm anyOf={["canStocktake"]}>
+            <StocktakeCountPage />
           </RequirePerm>
         ),
       },

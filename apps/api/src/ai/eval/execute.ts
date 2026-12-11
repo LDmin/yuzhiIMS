@@ -4,6 +4,7 @@ import { EvalCase } from "./cases";
 import { ObservedCall, scoreCase } from "./score";
 import { suggest, Suggestion } from "./advice";
 import { loadSystemPrompts } from "../prompts";
+import { skillFilterFor, skills } from "../skills.service";
 import { WRITE_TOOLS, buildToolSchemas } from "../tools";
 
 export interface EvalCaseResult {
@@ -88,8 +89,13 @@ async function collectCalls(
   signal?: AbortSignal,
 ): Promise<{ calls: ObservedCall[]; reply: string }> {
   const tools = buildToolSchemas(testCase.channel, testCase.role);
+  const systemContent = skills.compose(
+    systemPrompt(testCase.channel, testCase.role),
+    testCase.message,
+    skillFilterFor(testCase.channel),
+  );
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-    { role: "system", content: systemPrompt(testCase.channel, testCase.role) },
+    { role: "system", content: systemContent },
     { role: "user", content: testCase.message },
   ];
   const observed: ObservedCall[] = [];

@@ -18,6 +18,7 @@ import {
 } from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { OrderLinesPreview } from "../components/OrderLinesPreview";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import {
@@ -31,11 +32,12 @@ import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
 type ReturnKind = "purchase" | "sales";
-type ReturnSort = "docNo asc" | "docNo desc" | "openQty asc" | "openQty desc";
+type ReturnSort = "createdAt desc" | "createdAt asc" | "docNo asc" | "docNo desc" | "openQty asc" | "openQty desc";
 
 type ReturnDocRow = {
   stockDocumentId: string;
   docNo: string;
+  createdAt: string;
   openQty: number;
   lines: ReturnableLine[];
 };
@@ -59,7 +61,7 @@ export function ReturnsPage({ kind }: { kind: ReturnKind }) {
   useLoadError(list.error, list.errorUpdatedAt, t("common.loadFailed"));
 
   const [search, setSearch] = useState("");
-  const [sortSelected, setSortSelected] = useState<ReturnSort[]>(["docNo desc"]);
+  const [sortSelected, setSortSelected] = useState<ReturnSort[]>(["createdAt desc"]);
   const [page, setPage] = useState(1);
   const { mode, setMode } = useSetIndexFiltersMode(IndexFiltersMode.Default);
   const [open, setOpen] = useState(false);
@@ -89,6 +91,7 @@ export function ReturnsPage({ kind }: { kind: ReturnKind }) {
       map.set(line.stockDocumentId, {
         stockDocumentId: line.stockDocumentId,
         docNo: line.docNo,
+        createdAt: line.createdAt,
         openQty: line.openQty,
         lines: [line],
       });
@@ -106,10 +109,11 @@ export function ReturnsPage({ kind }: { kind: ReturnKind }) {
       });
     }
     const [sort] = sortSelected;
-    const [field, direction] = (sort ?? "docNo desc").split(" ") as ["docNo" | "openQty", "asc" | "desc"];
+    const [field, direction] = (sort ?? "createdAt desc").split(" ") as ["createdAt" | "docNo" | "openQty", "asc" | "desc"];
     const factor = direction === "desc" ? -1 : 1;
     return [...next].sort((left, right) => {
       if (field === "openQty") return (left.openQty - right.openQty) * factor;
+      if (field === "createdAt") return (new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()) * factor;
       return left.docNo.localeCompare(right.docNo, undefined, { sensitivity: "base" }) * factor;
     });
   }, [docRows, search, sortSelected]);
@@ -144,6 +148,8 @@ export function ReturnsPage({ kind }: { kind: ReturnKind }) {
 
   const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
     () => [
+      { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
       { label: t("admin.returns.openQty"), value: "openQty asc", directionLabel: t("admin.items.sort.asc") },
@@ -200,6 +206,7 @@ export function ReturnsPage({ kind }: { kind: ReturnKind }) {
           headings={[
             { title: t("admin.orders.col.docNo") },
             { title: t("admin.orders.col.lines") },
+            { title: t("admin.documents.col.time") },
             { title: t("admin.returns.openQty") },
             { title: t("common.actions") },
           ]}
@@ -220,10 +227,14 @@ export function ReturnsPage({ kind }: { kind: ReturnKind }) {
                 </Text>
               </IndexTable.Cell>
               <IndexTable.Cell>
-                <Text as="span" variant="bodySm">
-                  {row.lines.map((line) => `${line.sku} ${line.openQty}`).join("；")}
-                </Text>
+                <OrderLinesPreview
+                  lines={row.lines.map((line) => ({
+                    id: line.stockLineId,
+                    text: `${line.sku} ${line.openQty}`,
+                  }))}
+                />
               </IndexTable.Cell>
+              <IndexTable.Cell>{new Date(row.createdAt).toLocaleString()}</IndexTable.Cell>
               <IndexTable.Cell>{row.openQty}</IndexTable.Cell>
               <IndexTable.Cell>
                 <InlineStack>

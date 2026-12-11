@@ -1,4 +1,4 @@
-import { AiChannel, AppRole, isToolAllowed } from "@yuzhi/shared";
+import { AiChannel, AiToolCaps, AppRole, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 
 /** 会改库存或生成草稿采购单的工具。评测里，只读问题碰到它们即判失败。 */
@@ -11,12 +11,16 @@ export const WRITE_TOOLS = [
 ] as const;
 
 /**
- * 按入口和角色筛出模型可以调用的工具定义。对话和评测共用这一份。
+ * 按入口、平台角色和公司权限筛出模型可以调用的工具定义。
  * @param channel 对话入口
  * @param role 当前用户角色
- * @returns 工具的 JSON Schema 列表
+ * @param caps 公司 can*；评测可不传
  */
-export function buildToolSchemas(channel: AiChannel, role: AppRole): OpenAI.Chat.Completions.ChatCompletionTool[] {
+export function buildToolSchemas(
+  channel: AiChannel,
+  role: AppRole,
+  caps?: AiToolCaps | null,
+): OpenAI.Chat.Completions.ChatCompletionTool[] {
   const all: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     tool("search_items", "按 SKU 或名称搜索物料和库存", { query: { type: "string" } }, ["query"]),
     tool("get_stock", "查看一个 SKU 的库存、再订货点和 EOQ", { sku: { type: "string" } }, ["sku"]),
@@ -108,7 +112,9 @@ export function buildToolSchemas(channel: AiChannel, role: AppRole): OpenAI.Chat
       ["filename", "format"],
     ),
   ];
-  return all.filter((item) => item.type === "function" && isToolAllowed(channel, role, item.function.name));
+  return all.filter(
+    (item) => item.type === "function" && isToolAllowed(channel, role, item.function.name, caps),
+  );
 }
 
 /**

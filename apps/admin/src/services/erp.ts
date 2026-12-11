@@ -143,6 +143,7 @@ export interface UninvoicedLine {
   stockLineId: string;
   docNo: string;
   warehouseCode: string;
+  partnerCode: string;
   sku: string;
   name: string;
   openQty: number;
@@ -154,6 +155,7 @@ export interface ReturnableLine {
   stockLineId: string;
   stockDocumentId: string;
   docNo: string;
+  createdAt: string;
   sku: string;
   name: string;
   openQty: number;
@@ -585,6 +587,10 @@ export interface StocktakeRow {
 
 export function listStocktakes() {
   return api<StocktakeRow[]>("/api/stocktakes");
+}
+
+export function getStocktake(id: string) {
+  return api<StocktakeRow>(`/api/stocktakes/${id}`);
 }
 
 export function createStocktake(body: { warehouseId: string; note?: string }) {

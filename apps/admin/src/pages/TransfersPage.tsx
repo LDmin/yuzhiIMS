@@ -19,6 +19,7 @@ import {
 } from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { OrderLinesPreview } from "../components/OrderLinesPreview";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import { createTransfer, listTransfers, listWarehouseLocations, listWarehouses } from "../services/erp";
@@ -219,9 +220,12 @@ export function TransfersPage() {
               <IndexTable.Cell>{row.fromWarehouse.name}</IndexTable.Cell>
               <IndexTable.Cell>{row.toWarehouse.name}</IndexTable.Cell>
               <IndexTable.Cell>
-                <Text as="span" variant="bodySm">
-                  {row.lines.map((line) => `${line.sku} ${line.qty}`).join("；")}
-                </Text>
+                <OrderLinesPreview
+                  lines={row.lines.map((line, lineIndex) => ({
+                    id: `${row.id}-${lineIndex}`,
+                    text: `${line.sku} ${line.qty}`,
+                  }))}
+                />
               </IndexTable.Cell>
             </IndexTable.Row>
           ))}

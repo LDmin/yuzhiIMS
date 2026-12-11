@@ -193,8 +193,8 @@ export function SalesOrdersPage() {
 
   const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
     () => [
-      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
     ],
@@ -337,6 +337,7 @@ export function SalesOrdersPage() {
             { title: t("admin.orders.col.partner") },
             { title: t("common.col.status") },
             { title: t("admin.orders.col.lines") },
+            { title: t("admin.documents.col.time") },
             { title: t("common.actions") },
           ]}
           loading={query.isLoading}
@@ -361,6 +362,7 @@ export function SalesOrdersPage() {
                   }))}
                 />
               </IndexTable.Cell>
+              <IndexTable.Cell>{new Date(row.createdAt).toLocaleString()}</IndexTable.Cell>
               <IndexTable.Cell>
                 <InlineStack gap="200">
                   {canApprove && row.status === "draft" ? (

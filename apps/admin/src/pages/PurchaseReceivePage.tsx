@@ -24,8 +24,17 @@ import { useToast } from "../toast";
 type PartialQty = Record<string, string>;
 type PartialLoc = Record<string, string>;
 
+function clampReceiveQty(raw: string, openQty: number) {
+  if (raw.trim() === "") return "";
+  const max = Math.max(0, openQty);
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n > max) return String(max);
+  return raw;
+}
+
 /**
- * 采购收货详情页：按行填写数量与级联库位。
+ * 采购收货详情页：按行填写数量与级联库位。数量不超过该行未收数量。
  */
 export function PurchaseReceivePage() {
   const { id = "" } = useParams();
@@ -77,7 +86,7 @@ export function PurchaseReceivePage() {
     const lines = order.lines
       .map((line) => ({
         lineId: line.id,
-        qty: Number(partialQty[line.id] ?? "0"),
+        qty: Math.min(line.openQty, Math.max(0, Number(partialQty[line.id] ?? "0") || 0)),
         locationId: partialLoc[line.id] || defaultLoc,
       }))
       .filter((line) => line.qty > 0);
@@ -153,10 +162,14 @@ export function PurchaseReceivePage() {
                     <TextField
                       label={t("admin.orders.qty")}
                       type="number"
+                      min={0}
+                      max={line.openQty}
                       value={partialQty[line.id] ?? "0"}
-                      onChange={(value) => setPartialQty((prev) => ({ ...prev, [line.id]: value }))}
+                      onChange={(value) =>
+                        setPartialQty((prev) => ({ ...prev, [line.id]: clampReceiveQty(value, line.openQty) }))
+                      }
                       autoComplete="off"
-                      disabled={!canReceive || !receivable}
+                      disabled={!canReceive || !receivable || line.openQty <= 0}
                     />
                     <LocationCascadePicker
                       t={t}

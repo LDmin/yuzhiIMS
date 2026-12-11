@@ -1,0 +1,39 @@
+{
+  "name": "@yzhi/agent-skills",
+  "version": "0.2.0",
+  "description": "Load Agent Skills (SKILL.md) and compose them into LLM system prompts for production agents.",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "skill.md",
+    "llm",
+    "agents",
+    "system-prompt"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts",
+    "prepublishOnly": "pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "tsx": "latest",
+    "typescript": "^6.0.0"
+  }
+}

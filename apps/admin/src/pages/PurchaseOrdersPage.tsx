@@ -118,8 +118,8 @@ export function PurchaseOrdersPage() {
 
   const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
     () => [
-      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
     ],
@@ -174,7 +174,9 @@ export function PurchaseOrdersPage() {
             { title: t("admin.orders.col.docNo") },
             { title: t("admin.orders.col.partner") },
             { title: t("common.col.status") },
+            { title: t("admin.orders.note") },
             { title: t("admin.orders.col.lines") },
+            { title: t("admin.documents.col.time") },
             { title: t("common.actions") },
           ]}
           loading={query.isLoading}
@@ -192,6 +194,13 @@ export function PurchaseOrdersPage() {
               <IndexTable.Cell>{row.supplier.name}</IndexTable.Cell>
               <IndexTable.Cell>{orderStatusLabel(t, row.status)}</IndexTable.Cell>
               <IndexTable.Cell>
+                <div style={{ maxWidth: 240 }}>
+                  <PolarisText as="span" truncate tone={row.note?.trim() ? undefined : "subdued"}>
+                    {row.note?.trim() || "—"}
+                  </PolarisText>
+                </div>
+              </IndexTable.Cell>
+              <IndexTable.Cell>
                 <OrderLinesPreview
                   lines={row.lines.map((line) => ({
                     id: line.id,
@@ -199,6 +208,7 @@ export function PurchaseOrdersPage() {
                   }))}
                 />
               </IndexTable.Cell>
+              <IndexTable.Cell>{new Date(row.createdAt).toLocaleString()}</IndexTable.Cell>
               <IndexTable.Cell>
                 <InlineStack gap="200">
                   {canApprove && row.status === "draft" ? (

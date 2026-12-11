@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isToolAllowed } from "../../shared/src/index";
+import { isToolAllowed, toolsFor } from "../../shared/src/index";
 import {
   addPeriods,
   adjustedServiceLevel,
@@ -150,5 +150,23 @@ describe("讲稿例题", () => {
     expect(isToolAllowed("admin", "viewer", "audit_master_data")).toBe(true);
     expect(isToolAllowed("portal", "viewer", "create_inbound")).toBe(false);
     expect(isToolAllowed("admin", "super_admin", "adjust_stock")).toBe(false);
+  });
+
+  it("公司权限裁剪 AI 写工具：采购员不能出入库", () => {
+    const purchaser = { canPurchase: true, canInbound: false, canOutbound: false, canAdjust: false };
+    expect(isToolAllowed("admin", "viewer", "create_purchase_draft", purchaser)).toBe(true);
+    expect(isToolAllowed("admin", "viewer", "create_inbound", purchaser)).toBe(false);
+    expect(isToolAllowed("admin", "viewer", "create_outbound", purchaser)).toBe(false);
+    expect(isToolAllowed("admin", "viewer", "adjust_stock", purchaser)).toBe(false);
+    expect(isToolAllowed("admin", "viewer", "post_stock_batch", purchaser)).toBe(false);
+    expect(isToolAllowed("admin", "viewer", "get_stock", purchaser)).toBe(true);
+
+    const stockClerk = { canInbound: true, canOutbound: true, canAdjust: false, canPurchase: false };
+    const names = toolsFor("admin", "viewer", stockClerk);
+    expect(names).toContain("create_inbound");
+    expect(names).toContain("create_outbound");
+    expect(names).toContain("post_stock_batch");
+    expect(names).not.toContain("adjust_stock");
+    expect(names).not.toContain("create_purchase_draft");
   });
 });

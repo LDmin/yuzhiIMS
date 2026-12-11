@@ -6,12 +6,12 @@
     "onlyBuiltDependencies": ["@prisma/client", "@prisma/engines", "prisma", "esbuild"]
   },
   "scripts": {
-    "build:packages": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build",
+    "build:packages": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build && pnpm --filter @yzhi/agent-skills build",
     "build:frontend": "pnpm --filter @yuzhi/shared build && pnpm --parallel --filter @yuzhi/admin --filter @yuzhi/super-admin --filter @yuzhi/web build",
     "deploy:frontend": "bash scripts/deploy-frontend.sh",
     "deploy:api": "bash scripts/deploy-api.sh",
     "deploy:all": "pnpm deploy:frontend && pnpm deploy:api",
-    "test": "pnpm --filter @yuzhi/planning test && pnpm --filter @yuzhi/api eval:score && pnpm --filter @yuzhi/api test:erp",
+    "test": "pnpm --filter @yuzhi/planning test && pnpm --filter @yzhi/agent-skills test && pnpm --filter @yuzhi/api eval:score && pnpm --filter @yuzhi/api test:erp",
     "eval": "pnpm --filter @yuzhi/api eval",
     "dev": "pnpm build:packages && pnpm --filter @yuzhi/api exec prisma generate && pnpm --parallel --filter \"./apps/*\" --config.enable-pre-post-scripts=false run dev",
     "dev:api": "pnpm --filter @yuzhi/api dev",

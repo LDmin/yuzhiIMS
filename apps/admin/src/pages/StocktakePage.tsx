@@ -13,25 +13,16 @@ import {
   Select,
   Tabs,
   Text,
-  TextField,
   useSetIndexFiltersMode,
   type IndexFiltersProps,
   type TabProps,
 } from "@shopify/polaris";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
-import {
-  cancelStocktake,
-  createStocktake,
-  listStocktakes,
-  listWarehouses,
-  postStocktake,
-  reconcileBalances,
-  updateStocktakeLines,
-  type StocktakeRow,
-} from "../services/erp";
+import { createStocktake, listStocktakes, listWarehouses, reconcileBalances } from "../services/erp";
 import { queryKeys } from "../services/keys";
 import { useToast } from "../toast";
 
@@ -54,11 +45,10 @@ function stocktakeStatusLabel(t: (key: string) => string, status: string) {
 export function StocktakePage() {
   const { t } = useI18n();
   const toast = useToast();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState(0);
   const [warehouseId, setWarehouseId] = useState("");
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [counts, setCounts] = useState<Record<string, string>>({});
 
   const [search, setSearch] = useState("");
   const [selectedStatusTab, setSelectedStatusTab] = useState(0);
@@ -76,7 +66,6 @@ export function StocktakePage() {
   useLoadError(warehouses.error ?? stocktakes.error ?? reconcile.error, stocktakes.errorUpdatedAt, t("common.loadFailed"));
 
   const rows = stocktakes.data ?? [];
-  const active = rows.find((row) => row.id === activeId) ?? null;
   const warehouseOptions = useMemo(
     () => (warehouses.data ?? []).map((row) => ({ label: `${row.code} ${row.name}`, value: row.id })),
     [warehouses.data],
@@ -125,8 +114,8 @@ export function StocktakePage() {
 
   const sortOptions: IndexFiltersProps["sortOptions"] = useMemo(
     () => [
-      { label: t("admin.documents.col.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
-      { label: t("admin.documents.col.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.stocktake.time"), value: "createdAt desc", directionLabel: t("admin.items.sort.desc") },
+      { label: t("admin.stocktake.time"), value: "createdAt asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo asc", directionLabel: t("admin.items.sort.asc") },
       { label: t("admin.orders.col.docNo"), value: "docNo desc", directionLabel: t("admin.items.sort.desc") },
     ],
@@ -141,55 +130,13 @@ export function StocktakePage() {
   const createMutation = useMutation({
     mutationFn: () => createStocktake({ warehouseId: warehouseId || warehouseOptions[0]?.value || "" }),
     onSuccess: (row) => {
-      setActiveId(row.id);
-      setCounts(Object.fromEntries(row.lines.map((line) => [line.id, line.countedQty == null ? String(line.bookQty) : String(line.countedQty)])));
       refresh();
+      navigate(`/stocktakes/${row.id}`);
     },
   });
-  const saveMutation = useMutation({
-    mutationFn: (row: StocktakeRow) =>
-      updateStocktakeLines(
-        row.id,
-        row.lines.map((line) => ({ id: line.id, countedQty: Number(counts[line.id] ?? line.bookQty) })),
-      ),
-    onSuccess: refresh,
-  });
-  const postMutation = useMutation({
-    mutationFn: async (row: StocktakeRow) => {
-      await updateStocktakeLines(
-        row.id,
-        row.lines.map((line) => ({ id: line.id, countedQty: Number(counts[line.id] ?? line.bookQty) })),
-      );
-      return postStocktake(row.id);
-    },
-    onSuccess: refresh,
-  });
-  const cancelMutation = useMutation({ mutationFn: cancelStocktake, onSuccess: refresh });
-
-  function openRow(row: StocktakeRow) {
-    setActiveId(row.id);
-    setCounts(Object.fromEntries(row.lines.map((line) => [line.id, line.countedQty == null ? String(line.bookQty) : String(line.countedQty)])));
-  }
-
-  const open = active && (active.status === "draft" || active.status === "counting");
 
   return (
-    <Page
-      fullWidth
-      title={t("admin.menu.stocktake")}
-      primaryAction={
-        tab === 0
-          ? {
-              content: t("admin.stocktake.create"),
-              loading: createMutation.isPending,
-              onAction: () =>
-                void createMutation.mutateAsync().catch((error: unknown) => {
-                  toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-                }),
-            }
-          : undefined
-      }
-    >
+    <Page fullWidth title={t("admin.menu.stocktake")}>
       <Tabs
         tabs={[
           { id: "count", content: t("admin.menu.stocktake") },
@@ -202,14 +149,27 @@ export function StocktakePage() {
       {tab === 0 ? (
         <>
           <Card>
-            <FormLayout>
-              <Select
-                label={t("admin.orders.warehouse")}
-                options={warehouseOptions}
-                value={warehouseId || warehouseOptions[0]?.value || ""}
-                onChange={setWarehouseId}
-              />
-            </FormLayout>
+            <InlineStack gap="300" blockAlign="end" wrap={false}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <Select
+                  label={t("admin.orders.warehouse")}
+                  options={warehouseOptions}
+                  value={warehouseId || warehouseOptions[0]?.value || ""}
+                  onChange={setWarehouseId}
+                />
+              </div>
+              <Button
+                variant="primary"
+                loading={createMutation.isPending}
+                onClick={() =>
+                  void createMutation.mutateAsync().catch((error: unknown) => {
+                    toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
+                  })
+                }
+              >
+                {t("admin.stocktake.create")}
+              </Button>
+            </InlineStack>
           </Card>
           <div style={{ height: 16 }} />
           <Card padding="0">
@@ -246,6 +206,7 @@ export function StocktakePage() {
               headings={[
                 { title: t("admin.orders.col.docNo") },
                 { title: t("admin.orders.warehouse") },
+                { title: t("admin.stocktake.time") },
                 { title: t("common.col.status") },
                 { title: t("common.actions") },
               ]}
@@ -255,16 +216,17 @@ export function StocktakePage() {
               }
             >
               {pageRows.map((row, index) => (
-                <IndexTable.Row id={row.id} key={row.id} position={index} selected={row.id === activeId}>
+                <IndexTable.Row id={row.id} key={row.id} position={index}>
                   <IndexTable.Cell>
                     <Text as="span" variant="bodyMd" fontWeight="semibold">
                       {row.docNo}
                     </Text>
                   </IndexTable.Cell>
                   <IndexTable.Cell>{row.warehouse.code}</IndexTable.Cell>
+                  <IndexTable.Cell>{new Date(row.createdAt).toLocaleString()}</IndexTable.Cell>
                   <IndexTable.Cell>{stocktakeStatusLabel(t, row.status)}</IndexTable.Cell>
                   <IndexTable.Cell>
-                    <Button size="slim" onClick={() => openRow(row)}>
+                    <Button size="slim" onClick={() => navigate(`/stocktakes/${row.id}`)}>
                       {t("common.edit")}
                     </Button>
                   </IndexTable.Cell>
@@ -285,93 +247,6 @@ export function StocktakePage() {
               </Box>
             ) : null}
           </Card>
-          {active ? (
-            <>
-              <div style={{ height: 16 }} />
-              <Card>
-                <InlineStack align="space-between" blockAlign="center">
-                  <Text as="h2" variant="headingMd">
-                    {active.docNo} · {stocktakeStatusLabel(t, active.status)}
-                    {active.postedDocNo ? ` · ${active.postedDocNo}` : ""}
-                  </Text>
-                  {open ? (
-                    <InlineStack gap="200">
-                      <Button
-                        onClick={() =>
-                          void saveMutation.mutateAsync(active).catch((error: unknown) => {
-                            toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-                          })
-                        }
-                        loading={saveMutation.isPending}
-                      >
-                        {t("admin.stocktake.saveCounts")}
-                      </Button>
-                      <Button
-                        variant="primary"
-                        loading={postMutation.isPending}
-                        onClick={() =>
-                          void postMutation.mutateAsync(active).catch((error: unknown) => {
-                            toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-                          })
-                        }
-                      >
-                        {t("admin.stocktake.post")}
-                      </Button>
-                      <Button
-                        tone="critical"
-                        onClick={() =>
-                          void cancelMutation.mutateAsync(active.id).catch((error: unknown) => {
-                            toast.error(error instanceof Error ? error.message : t("common.saveFailed"));
-                          })
-                        }
-                      >
-                        {t("common.cancel")}
-                      </Button>
-                    </InlineStack>
-                  ) : null}
-                </InlineStack>
-                <IndexTable
-                  itemCount={active.lines.length}
-                  selectable={false}
-                  headings={[
-                    { title: t("common.col.sku") },
-                    { title: t("admin.stocktake.location") },
-                    { title: t("admin.stocktake.book"), alignment: "end" },
-                    { title: t("admin.stocktake.counted") },
-                    { title: t("admin.stocktake.variance"), alignment: "end" },
-                  ]}
-                >
-                  {active.lines.map((line, index) => {
-                    const counted = Number(counts[line.id] ?? line.countedQty ?? line.bookQty);
-                    const variance = Number.isFinite(counted) ? counted - line.bookQty : line.varianceQty;
-                    return (
-                      <IndexTable.Row id={line.id} key={line.id} position={index}>
-                        <IndexTable.Cell>
-                          {line.sku} {line.name}
-                        </IndexTable.Cell>
-                        <IndexTable.Cell>{line.locationCode}</IndexTable.Cell>
-                        <IndexTable.Cell>{line.bookQty}</IndexTable.Cell>
-                        <IndexTable.Cell>
-                          {open ? (
-                            <TextField
-                              label={t("admin.stocktake.counted")}
-                              labelHidden
-                              value={counts[line.id] ?? ""}
-                              onChange={(value) => setCounts((prev) => ({ ...prev, [line.id]: value }))}
-                              autoComplete="off"
-                            />
-                          ) : (
-                            line.countedQty ?? t("common.emDash")
-                          )}
-                        </IndexTable.Cell>
-                        <IndexTable.Cell>{variance}</IndexTable.Cell>
-                      </IndexTable.Row>
-                    );
-                  })}
-                </IndexTable>
-              </Card>
-            </>
-          ) : null}
         </>
       ) : (
         <Card>
@@ -386,15 +261,16 @@ export function StocktakePage() {
           {(reconcile.data?.mismatches.length ?? 0) === 0 ? (
             <Text as="p">{t("admin.stocktake.noMismatch")}</Text>
           ) : (
+            <div className="stocktake-lines">
             <IndexTable
               itemCount={reconcile.data?.mismatches.length ?? 0}
               selectable={false}
               headings={[
                 { title: t("admin.orders.warehouse") },
                 { title: t("common.col.sku") },
-                { title: t("admin.stocktake.warehouseOnHand"), alignment: "end" },
-                { title: t("admin.stocktake.locationOnHand"), alignment: "end" },
-                { title: t("admin.stocktake.txnOnHand"), alignment: "end" },
+                { title: t("admin.stocktake.warehouseOnHand") },
+                { title: t("admin.stocktake.locationOnHand") },
+                { title: t("admin.stocktake.txnOnHand") },
               ]}
               loading={reconcile.isLoading}
             >
@@ -410,6 +286,7 @@ export function StocktakePage() {
                 </IndexTable.Row>
               ))}
             </IndexTable>
+            </div>
           )}
         </Card>
       )}

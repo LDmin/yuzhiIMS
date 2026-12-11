@@ -1,0 +1,11 @@
+---
+description: 表格列标题左对齐，并保留上下间距
+alwaysApply: true
+---
+
+# 表格列标题左对齐
+
+- 列表和弹窗里的表格列标题一律左对齐，包括数量、金额这类数字列。
+- 不要给 `IndexTable` heading 设置 `alignment: "end"` 或 `alignment: "center"`。
+- 列标题和下面的单元格内容从同一侧起排。
+- 列标题上下留出间距。新表格容器加上 `table-labels`。

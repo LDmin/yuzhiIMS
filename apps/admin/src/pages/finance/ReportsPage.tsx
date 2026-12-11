@@ -22,13 +22,14 @@ export function ReportsPage() {
             {t("admin.finance.trialBalance")}
           </Text>
         <Card padding="0">
+          <div className="table-labels">
           <IndexTable
             itemCount={trial.data?.length ?? 0}
             selectable={false}
             headings={[
               { title: t("admin.finance.account") },
-              { title: t("admin.finance.debit"), alignment: "end" },
-              { title: t("admin.finance.credit"), alignment: "end" },
+              { title: t("admin.finance.debit") },
+              { title: t("admin.finance.credit") },
             ]}
             loading={trial.isLoading}
           >
@@ -42,6 +43,7 @@ export function ReportsPage() {
               </IndexTable.Row>
             ))}
           </IndexTable>
+          </div>
         </Card>
         </BlockStack>
         <Card>
@@ -81,12 +83,13 @@ function StatementTable(props: { title: string; rows: StatementLine[] }) {
       <Text as="h3" variant="headingSm">
         {props.title}
       </Text>
+    <div className="table-labels">
     <IndexTable
       itemCount={props.rows.length}
       selectable={false}
       headings={[
         { title: t("admin.finance.account") },
-        { title: t("admin.finance.amount"), alignment: "end" },
+        { title: t("admin.finance.amount") },
       ]}
     >
       {props.rows.map((row, index) => (
@@ -98,6 +101,7 @@ function StatementTable(props: { title: string; rows: StatementLine[] }) {
         </IndexTable.Row>
       ))}
     </IndexTable>
+    </div>
     </BlockStack>
   );
 }

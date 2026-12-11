@@ -76,6 +76,17 @@ export type AiChannel = "admin" | "portal";
 export type AppRole = "viewer" | "super_admin";
 
 /**
+ * 公司成员业务权限。用于裁剪 AI 写工具，与页面接口 can* 对齐。
+ * 未传时不做 can* 过滤（兼容旧调用 / 评测只测 channel）。
+ */
+export interface AiToolCaps {
+  canInbound?: boolean;
+  canOutbound?: boolean;
+  canPurchase?: boolean;
+  canAdjust?: boolean;
+}
+
+/**
  * 是否平台超级管理员（只管租户，不办业务）。
  */
 export function isSuperAdmin(role: AppRole): boolean {
@@ -104,24 +115,45 @@ export function isValidPhone(phone: string): boolean {
 }
 
 /**
- * 按入口返回允许调用的 AI 工具名。
- * 业务后台入口可用完整工具；前台仅查询。超级管理员不走业务后台。
- * @param channel 对话入口，admin 为业务后台，portal 为前台
- * @param role 当前用户角色
- * @returns 允许的工具名列表
+ * 写类 AI 工具是否被公司权限允许。
+ * `post_stock_batch` 在 schema 层：有入库或出库权即可出现；执行时再按 type 细查。
  */
-export function toolsFor(channel: AiChannel, role: AppRole): readonly string[] {
-  if (channel === "admin" && !isSuperAdmin(role)) return ADMIN_TOOL_NAMES;
-  return PORTAL_TOOL_NAMES;
+export function toolPermittedByCaps(name: string, caps: AiToolCaps): boolean {
+  if (name === "create_inbound") return Boolean(caps.canInbound);
+  if (name === "create_outbound") return Boolean(caps.canOutbound);
+  if (name === "adjust_stock") return Boolean(caps.canAdjust);
+  if (name === "create_purchase_draft") return Boolean(caps.canPurchase);
+  if (name === "post_stock_batch") return Boolean(caps.canInbound || caps.canOutbound);
+  return true;
 }
 
 /**
- * 判断当前入口和角色能否调用指定工具。
- * @param channel 对话入口
- * @param role 当前用户角色
- * @param name 工具名
- * @returns 允许调用时为 true
+ * 批量出入库按单据类型校验权限。
  */
-export function isToolAllowed(channel: AiChannel, role: AppRole, name: string): boolean {
-  return toolsFor(channel, role).includes(name);
+export function batchStockPermitted(type: string, caps: AiToolCaps): boolean {
+  if (type === "inbound") return Boolean(caps.canInbound);
+  if (type === "outbound") return Boolean(caps.canOutbound);
+  return false;
+}
+
+/**
+ * 按入口返回允许调用的 AI 工具名；可选再按公司 can* 收紧写工具。
+ * 业务后台入口可用完整工具；前台仅查询。超级管理员不走业务后台。
+ */
+export function toolsFor(channel: AiChannel, role: AppRole, caps?: AiToolCaps | null): readonly string[] {
+  const base = channel === "admin" && !isSuperAdmin(role) ? ADMIN_TOOL_NAMES : PORTAL_TOOL_NAMES;
+  if (!caps) return base;
+  return base.filter((name) => toolPermittedByCaps(name, caps));
+}
+
+/**
+ * 判断当前入口、平台角色与公司权限能否调用指定工具。
+ */
+export function isToolAllowed(
+  channel: AiChannel,
+  role: AppRole,
+  name: string,
+  caps?: AiToolCaps | null,
+): boolean {
+  return toolsFor(channel, role, caps).includes(name);
 }

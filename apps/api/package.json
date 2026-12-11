@@ -3,13 +3,13 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "predev": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build && prisma generate",
+    "predev": "pnpm --filter @yuzhi/shared build && pnpm --filter @yuzhi/planning build && pnpm --filter @yzhi/agent-skills build && prisma generate",
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "node dist/main.js",
     "db:setup": "prisma generate && prisma migrate deploy && prisma db seed",
     "eval": "tsx src/ai/eval/run.ts",
-    "eval:score": "tsx --test src/ai/eval/score.test.ts src/ai/eval/file.test.ts",
+    "eval:score": "tsx --test src/ai/eval/score.test.ts src/ai/eval/file.test.ts src/ai/tools.perm.test.ts",
     "test:erp": "tsx --test --test-concurrency=1 src/erp/erp.flow.test.ts src/erp/tenant-isolation.test.ts src/company/org.flow.test.ts"
   },
   "prisma": {
@@ -24,6 +24,7 @@
     "@nestjs/platform-express": "latest",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "7.10.1",
+    "@yzhi/agent-skills": "workspace:*",
     "@yuzhi/planning": "workspace:*",
     "@yuzhi/shared": "workspace:*",
     "bcryptjs": "latest",

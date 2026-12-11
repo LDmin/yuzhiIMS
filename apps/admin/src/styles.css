@@ -500,3 +500,50 @@
   border: none;
   border-top: 1px solid var(--p-color-border-secondary, #e3e3e3);
 }
+
+.stocktake-lines {
+  margin-top: var(--p-space-300);
+}
+
+.table-labels [class*="IndexTable__TableHeading"],
+.stocktake-lines [class*="IndexTable__TableHeading"] {
+  text-align: left;
+  padding-top: var(--p-space-400);
+  padding-bottom: var(--p-space-400);
+}
+
+.period-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--p-color-bg-fill-tertiary, #e3e3e3);
+  cursor: pointer;
+}
+
+.period-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.period-switch.is-on {
+  background: var(--p-color-bg-fill-success, #29845a);
+}
+
+.period-switch.is-on::after {
+  transform: translateX(16px);
+}
+
+.period-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { AiChannel, AppRole, isToolAllowed } from "@yuzhi/shared";
+import { AiChannel, AiToolCaps, AppRole, batchStockPermitted, isToolAllowed } from "@yuzhi/shared";
 import OpenAI from "openai";
 import { AuthUser } from "../auth/auth.decorators";
 import { requireCompanyId, tenantScope } from "../company/tenant";
@@ -16,6 +16,7 @@ import { IncomingAttachment, prepareAttachments } from "./attachments";
 import { purgeExpiredDownloads, writeDownload } from "./downloads";
 import { auditMasterData, listExceptions } from "./insights";
 import { loadSystemPrompts } from "./prompts";
+import { skillFilterFor, skills } from "./skills.service";
 import { buildToolSchemas } from "./tools";
 
 export type ChatEvent =
@@ -183,8 +184,9 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       orderBy: { createdAt: "asc" },
     });
     const systemPrompt = await loadSystemPrompts(this.prisma);
+    const systemContent = skills.compose(systemPrompt(channel, role), prepared.prompt, skillFilterFor(channel));
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-      { role: "system", content: systemPrompt(channel, role) },
+      { role: "system", content: systemContent },
       ...history.map((message) => ({ role: message.role as "user" | "assistant", content: message.content })),
     ];
     if (prepared.images.length && messages.at(-1)?.role === "user") {
@@ -202,7 +204,8 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       baseURL: this.config.get<string>("AI_BASE_URL") || "https://api.openai.com/v1",
     });
     const model = this.config.get<string>("AI_MODEL") || "gpt-4o-mini";
-    const tools = buildToolSchemas(channel, role);
+    const caps = aiToolCaps(user);
+    const tools = buildToolSchemas(channel, role, caps);
     let reply = "";
     let saved = false;
     const usage = emptyUsage();
@@ -343,9 +346,11 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       const parsed = JSON.parse(call.arguments || "{}") as unknown;
       args = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
       if (!call.name) throw new BadRequestException("工具名为空");
-      if (!isToolAllowed(channel, role, call.name)) {
-        throw new BadRequestException("前台只能查询库存，不能办理出入库");
+      const caps = aiToolCaps(user);
+      if (!isToolAllowed(channel, role, call.name, caps)) {
+        throw new BadRequestException("没有权限执行此操作");
       }
+      assertWriteToolCaps(call.name, args, caps);
       result = await this.runTool(call.name, args, user, conversationId);
     } catch (error) {
       status = "error";
@@ -372,9 +377,11 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
    * @returns 工具结果
    */
   private async runTool(name: string, args: Record<string, unknown>, user: AuthUser, conversationId: string) {
-    if (!READ_TOOLS.has(name) && !isToolAllowed("admin", user.role, name)) {
-      throw new BadRequestException("前台只能查询库存，不能办理出入库");
+    const caps = aiToolCaps(user);
+    if (!READ_TOOLS.has(name) && !isToolAllowed("admin", user.role, name, caps)) {
+      throw new BadRequestException("没有权限执行此操作");
     }
+    assertWriteToolCaps(name, args, caps);
     const scope = tenantScope(user);
     if (name === "search_items") return this.items.list(String(args.query ?? ""), scope);
     if (name === "get_stock" || name === "explain_planning") return this.explain(String(args.sku ?? ""), scope);
@@ -680,4 +687,37 @@ function toolSummary(result: unknown): { docNo?: string; error?: string; sku?: s
 function visionRejected(error: unknown) {
   const text = error instanceof Error ? error.message : "";
   return /image|vision|multimodal|image_url/i.test(text);
+}
+
+/** 从登录用户抽出 AI 写工具所需的公司权限。 */
+function aiToolCaps(user: AuthUser): AiToolCaps {
+  return {
+    canInbound: user.canInbound,
+    canOutbound: user.canOutbound,
+    canPurchase: user.canPurchase,
+    canAdjust: user.canAdjust,
+  };
+}
+
+/**
+ * 写工具在入口校验通过后，再按 can* 与批量类型细查（与库存 HTTP 接口一致）。
+ */
+function assertWriteToolCaps(name: string, args: Record<string, unknown>, caps: AiToolCaps) {
+  if (name === "post_stock_batch") {
+    const type = String(args.type ?? "");
+    if (!batchStockPermitted(type, caps)) {
+      throw new BadRequestException("没有权限执行此操作");
+    }
+    return;
+  }
+  if (
+    name === "create_inbound" ||
+    name === "create_outbound" ||
+    name === "adjust_stock" ||
+    name === "create_purchase_draft"
+  ) {
+    if (!isToolAllowed("admin", "viewer", name, caps)) {
+      throw new BadRequestException("没有权限执行此操作");
+    }
+  }
 }

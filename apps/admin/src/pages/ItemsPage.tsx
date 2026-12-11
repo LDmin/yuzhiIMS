@@ -491,6 +491,16 @@ export function ItemsPage() {
     return raw;
   }
 
+  function openProduct(product: ProductListRow) {
+    const first = product.skus[0];
+    if (!first) return;
+    if (canItems && first.productId) {
+      navigate(`/items/products/${product.id}`);
+      return;
+    }
+    navigate(`/items/${first.id}`);
+  }
+
   function openQuickOrder(kind: QuickOrderKind, items: ItemListRow[]) {
     if (!items.length) return;
     if (kind === "purchase") {
@@ -684,10 +694,7 @@ export function ItemsPage() {
         key={product.id}
         position={rowPosition++}
         selected={selectedResources.includes(product.id)}
-        onClick={() => {
-          const first = product.skus[0];
-          if (first) navigate(`/items/${first.id}`);
-        }}
+        onClick={() => setExpanded((current) => ({ ...current, [product.id]: !current[product.id] }))}
       >
         <IndexTable.Cell>
           <InlineStack gap="200" blockAlign="center" wrap={false}>
@@ -772,11 +779,14 @@ export function ItemsPage() {
 
     if (!isOpen) return [productRow];
 
-    const skuRows = product.skus.map((skuRow) => (
+    const skuRows = product.skus.map((skuRow) => {
+      const skuKey = `${product.id}:${skuRow.id}`;
+      return (
       <IndexTable.Row
-        id={`${product.id}:${skuRow.id}`}
-        key={`${product.id}:${skuRow.id}`}
+        id={skuKey}
+        key={skuKey}
         position={rowPosition++}
+        selected={selectedResources.includes(product.id) || selectedResources.includes(skuKey)}
         onClick={() => navigate(`/items/${skuRow.id}`)}
       >
         <IndexTable.Cell>
@@ -840,30 +850,44 @@ export function ItemsPage() {
           </IndexTable.Cell>
         ) : null}
       </IndexTable.Row>
-    ));
+      );
+    });
 
     return [productRow, ...skuRows];
   });
+
+  function selectedSkuRows() {
+    const rows: ItemListRow[] = [];
+    const seen = new Set<string>();
+    for (const product of pageProducts) {
+      const whole = selectedResources.includes(product.id);
+      for (const sku of product.skus) {
+        if (!whole && !selectedResources.includes(`${product.id}:${sku.id}`)) continue;
+        if (seen.has(sku.id)) continue;
+        seen.add(sku.id);
+        rows.push(sku);
+      }
+    }
+    return rows;
+  }
 
   const bulkActions = [
     {
       content: t("admin.items.bulk.open"),
       onAction: () => {
-        const product = pageProducts.find((row) => row.id === selectedResources[0]);
-        const first = product?.skus[0];
-        if (first) navigate(`/items/${first.id}`);
+        const picked = selectedSkuRows();
+        const first = picked[0];
+        if (!first) return;
+        const product = pageProducts.find((row) => row.id === first.productId || row.skus.some((sku) => sku.id === first.id));
+        if (product && selectedResources.includes(product.id)) openProduct(product);
+        else navigate(`/items/${first.id}`);
       },
     },
     ...(canPurchase
       ? [
           {
             content: t("admin.items.bulk.purchase"),
-            onAction: () => {
-              const selected = pageProducts
-                .filter((row) => selectedResources.includes(row.id))
-                .flatMap((row) => row.skus);
-              openQuickOrder("purchase", selected);
-            },
+            onAction: () => openQuickOrder("purchase", selectedSkuRows()),
           },
         ]
       : []),
@@ -871,13 +895,7 @@ export function ItemsPage() {
       ? [
           {
             content: t("admin.items.bulk.sales"),
-            onAction: () => {
-              const selected = pageProducts
-                .filter((row) => selectedResources.includes(row.id))
-                .flatMap((row) => row.skus)
-                .filter((row) => row.status === "active");
-              openQuickOrder("sales", selected);
-            },
+            onAction: () => openQuickOrder("sales", selectedSkuRows().filter((row) => row.status === "active")),
           },
         ]
       : []),

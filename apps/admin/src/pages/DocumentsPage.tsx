@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { currentUser, qty } from "../api";
 import { LocationCascadePicker } from "../components/LocationCascadePicker";
+import { OrderLinesPreview } from "../components/OrderLinesPreview";
 import { useI18n } from "../i18n";
 import { useLoadError } from "../query";
 import { listDocuments, postDocument, type DocumentRow } from "../services/inventory";
@@ -247,7 +248,14 @@ export function DocumentsPage() {
       <IndexTable.Cell>
         <Badge>{row.source === "ai" ? t("common.source.ai") : t("common.source.manual")}</Badge>
       </IndexTable.Cell>
-      <IndexTable.Cell>{row.lines.map((line) => `${line.sku} ${qty(line.qty)}`).join("，")}</IndexTable.Cell>
+      <IndexTable.Cell>
+        <OrderLinesPreview
+          lines={row.lines.map((line, lineIndex) => ({
+            id: `${row.id}-${lineIndex}`,
+            text: `${line.sku} ${qty(line.qty)}`,
+          }))}
+        />
+      </IndexTable.Cell>
       <IndexTable.Cell>
         <Text as="span" tone="subdued">
           {row.note ?? ""}
